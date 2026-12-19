@@ -545,6 +545,26 @@ pub(crate) fn conflict_reason(
     ))
 }
 
+/// The files `head` changed since its merge base with `tip` that the commits the tip gained since
+/// that base changed too, sorted and once each (SPEC-20261219-land-queue-auto-rejoin REQ-7, REQ-8):
+/// the paths on which a clean join of the two puts a change of the tip next to a change of the
+/// head. Empty when the two share no file; an error names why git could not say.
+pub(crate) fn tip_shared_files(project: &Path, tip: &str, head: &str) -> Result<Vec<String>> {
+    let base = landcore::merge_base_text(project, tip, head)
+        .map_err(|why| format!("no merge base of the tip and {head}: {why}"))?
+        .trim()
+        .to_string();
+    let names = |to: &str| -> Result<Vec<String>> {
+        let text = landcore::changed_names(project, &base, to)?;
+        Ok(text
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect())
+    };
+    Ok(common_files(&names(head)?, &names(tip)?))
+}
+
 /// The join judgment a `stale_base` refusal carries (REQ-11, REQ-12): `join: clean`, `join:
 /// conflict in <paths>` or `join: unjudged (<why>)`, from `git merge-tree` of the tip and the
 /// head, before any work tree is made.
@@ -594,6 +614,52 @@ mod tests {
             .collect();
         assert_eq!(common_files(&a, &b), vec!["a.rs", "z.rs"]);
         assert!(common_files(&a, &[]).is_empty());
+    }
+
+    /// SPEC-20261219-land-queue-auto-rejoin REQ-7, REQ-8: the files a head and the tip both changed
+    /// since their merge base, and none when each changed its own file.
+    #[test]
+    fn tip_shared_files_names_the_files_both_sides_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let g = |args: &[&str]| -> String {
+            let mut all = vec![
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ];
+            all.extend_from_slice(args);
+            landcore::git_text(p, &all).unwrap().trim().to_string()
+        };
+        g(&["init", "-q", "-b", "main"]);
+        std::fs::write(p.join("shared.txt"), "1\n2\n3\n").unwrap();
+        std::fs::write(p.join("own.txt"), "x\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "base"]);
+        let base = g(&["rev-parse", "HEAD"]);
+        g(&["checkout", "-q", "-b", "lane"]);
+        std::fs::write(p.join("shared.txt"), "1\n2 lane\n3\n").unwrap();
+        std::fs::write(p.join("lane-only.txt"), "y\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "lane"]);
+        let head = g(&["rev-parse", "HEAD"]);
+        g(&["checkout", "-q", "main"]);
+        std::fs::write(p.join("shared.txt"), "1\n2\n3 tip\n").unwrap();
+        g(&["commit", "-q", "-a", "-m", "tip"]);
+        let tip = g(&["rev-parse", "HEAD"]);
+        assert_eq!(
+            tip_shared_files(p, &tip, &head).unwrap(),
+            vec!["shared.txt".to_string()]
+        );
+        // A tip that only changed another file shares nothing with the head.
+        g(&["checkout", "-q", "-b", "other", &base]);
+        std::fs::write(p.join("own.txt"), "z\n").unwrap();
+        g(&["commit", "-q", "-a", "-m", "other tip"]);
+        let other = g(&["rev-parse", "HEAD"]);
+        assert!(tip_shared_files(p, &other, &head).unwrap().is_empty());
+        // A name that is no commit is an error, not an empty list.
+        assert!(tip_shared_files(p, "no-such-rev", &head).is_err());
     }
 
     /// REQ-6: a card in review ranks before an active card.

@@ -26,6 +26,9 @@
 //! read-only sorting of the cards of an ended holder by what is left to do
 //! (`card stats --ended-holders`, SPEC-20261213-ended-holder-cards). `status` is one read-only
 //! line per lane and open card with its stage (`card status`, SPEC-20261215-lane-status-line).
+//! `rejoin` is the leader's one step that puts a stale head on the new tip as a join, clean or
+//! resolved, keeps it under `refs/moai/rejoin/` and assigns the reviewer of the changed lines
+//! (`card rejoin`, SPEC-20261219-land-queue-auto-rejoin).
 
 pub mod adopt;
 pub mod auditor_candidates;
@@ -58,6 +61,9 @@ pub mod precheck;
 pub mod query;
 pub mod ready_leftovers;
 pub mod ready_receipt;
+// Under `land/` so the tier 2 floor prefix `src/card/land` covers it; the path stays `card::rejoin`.
+#[path = "land/rejoin.rs"]
+pub mod rejoin;
 pub mod remote_copy;
 pub mod repair;
 pub mod rescue;

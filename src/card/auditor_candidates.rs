@@ -88,15 +88,26 @@ impl Evaluation {
     }
 }
 
-/// The newest hand-back note (`LANE-READY-INTEGRATION`, `REPAIRED` or `READY`) of the card that
-/// names a head: that head and its base. The same notes, read the same way, as the plan's
-/// `ready_heads`.
+/// Whether `body` is a `REJOIN` note of `card rejoin`: its first line, blanks before it skipped,
+/// starts with the marker and a space. The note names the join as its `head=` and the tip as its
+/// `base=`, so the READY range reads it like a hand-back note (SPEC-20261219-land-queue-auto-rejoin).
+pub(super) fn is_rejoin_note(body: &str) -> bool {
+    body.lines()
+        .next()
+        .unwrap_or("")
+        .trim_start()
+        .starts_with("REJOIN ")
+}
+
+/// The newest hand-back note (`LANE-READY-INTEGRATION`, `REPAIRED`, `READY` or the `REJOIN` of a
+/// join) of the card that names a head: that head and its base. The same notes, read the same
+/// way, as the plan's `ready_heads`, with the `REJOIN` note added.
 pub(super) fn ready_range(conn: &Connection, card_id: i64) -> Result<Option<Range>> {
     let mut stmt = conn
         .prepare(
             "SELECT substr(body, 1, ?2) FROM card_note \
               WHERE card_id = ?1 AND origin = 'local' \
-                AND (body LIKE '%READY%' OR body LIKE '%REPAIRED%') \
+                AND (body LIKE '%READY%' OR body LIKE '%REPAIRED%' OR body LIKE 'REJOIN %') \
               ORDER BY note_id",
         )
         .map_err(db)?;
@@ -108,7 +119,7 @@ pub(super) fn ready_range(conn: &Connection, card_id: i64) -> Result<Option<Rang
     let mut out = None;
     for row in rows {
         let body = row.map_err(db)?;
-        if !hands_back(&body) {
+        if !hands_back(&body) && !is_rejoin_note(&body) {
             continue;
         }
         // The newest note wins; a note with no head names nothing and hides no older one.
@@ -251,8 +262,27 @@ pub fn evaluate(
     now: i64,
     entries: &std::result::Result<Vec<SessionEntry>, String>,
 ) -> Result<Evaluation> {
+    evaluate_with(project, conn, card_id, now, entries, None, &[])
+}
+
+/// [`evaluate`] with the range given instead of read from the card's notes, and with sessions
+/// that count as authors beside the card's own holders: the rule of a join's reviewer
+/// (SPEC-20261219-land-queue-auto-rejoin), whose range is `tip..join` and whose builder never
+/// reviews it.
+pub(super) fn evaluate_with(
+    project: &Path,
+    conn: &Connection,
+    card_id: i64,
+    now: i64,
+    entries: &std::result::Result<Vec<SessionEntry>, String>,
+    range_override: Option<Range>,
+    extra_authors: &[String],
+) -> Result<Evaluation> {
     let assigned = assigned_auditor(conn, card_id)?;
-    let range = ready_range(conn, card_id)?;
+    let range = match range_override {
+        Some(range) => Some(range),
+        None => ready_range(conn, card_id)?,
+    };
     let (range_note, range_error, commit_by) = match &range {
         None => (Some("no_ready_range"), None, None),
         Some(r) => match commit_authors(project, r) {
@@ -277,7 +307,8 @@ pub fn evaluate(
             return Ok(ev);
         }
     };
-    let holders = author_sessions(conn, card_id)?;
+    let mut holders = author_sessions(conn, card_id)?;
+    holders.extend(extra_authors.iter().cloned());
     let elsewhere = holders_elsewhere(conn, card_id)?;
     let open = open_assignments(conn, card_id)?;
     for entry in entries
@@ -482,4 +513,127 @@ pub fn auto_assign(project: &Path, home: &Path, card_id: i64) -> Result<Value> {
         }),
         None => skip("already_assigned"),
     })
+}
+
+/// The reviewer of a join of `card rejoin` (SPEC-20261219-land-queue-auto-rejoin REQ-6, REQ-7,
+/// REQ-10): the same candidate rule as [`auto_assign`], applied to `range` (`tip..join`, so the
+/// commit authors are the card's own commits only), with `extra_authors` — the session that built
+/// the join — counted as authors. The card may already have an auditor: the join is a new head to
+/// review, so the newest assignment is replaced, never skipped. The payload names the join.
+///
+/// With `preflight` the ledger is opened read-only and nothing is written; the answer is the same
+/// (`assigned` is the session that would be assigned). Without a candidate the answer is
+/// `{"assigned": null, "reason": ..}` and nothing is written.
+pub(super) fn assign_for_join(
+    project: &Path,
+    home: &Path,
+    card_id: i64,
+    range: &Range,
+    extra_authors: &[String],
+    preflight: bool,
+) -> Result<Value> {
+    let skip = |reason: &str| json!({"assigned": null, "reason": reason});
+    let entries = lane_registry::session_entries(project);
+    let pick = |ev: &Evaluation| -> std::result::Result<(String, String), Value> {
+        if ev.registry_error.is_some() {
+            return Err(skip("registry_unread"));
+        }
+        if let Some(why) = &ev.range_error {
+            let mut answer = skip("range_unreadable");
+            answer["range_error"] = json!(why);
+            return Err(answer);
+        }
+        match ev.candidates.first() {
+            Some(first) => Ok((first.lane.clone(), first.session.clone())),
+            None => {
+                let mut answer = skip("no_candidate");
+                answer["excluded"] = json!(ev
+                    .excluded
+                    .iter()
+                    .map(|e| json!({"lane": e.lane, "reason": e.reason}))
+                    .collect::<Vec<_>>());
+                Err(answer)
+            }
+        }
+    };
+    if preflight {
+        let id = ledger::command::project_id_of(project)?;
+        let reader = ledger::open_read_only(home, &id).map_err(|e| match e {
+            LedgerError::Absent => super::command::ABSENT_HINT.to_string(),
+            other => other.to_string(),
+        })?;
+        let conn = reader.conn();
+        let now: i64 = conn
+            .query_row("SELECT unixepoch()", [], |r| r.get(0))
+            .map_err(db)?;
+        let ev = evaluate_with(
+            project,
+            conn,
+            card_id,
+            now,
+            &entries,
+            Some(range.clone()),
+            extra_authors,
+        )?;
+        return Ok(match pick(&ev) {
+            Ok((lane, session)) => json!({"assigned": session, "lane": lane, "by": AUTO_BY}),
+            Err(answer) => answer,
+        });
+    }
+    let (_id, mut writer) = open_for_write(project, home)?;
+    let conn = writer.conn();
+    let now: i64 = conn
+        .query_row("SELECT unixepoch()", [], |r| r.get(0))
+        .map_err(db)?;
+    let ev = evaluate_with(
+        project,
+        conn,
+        card_id,
+        now,
+        &entries,
+        Some(range.clone()),
+        extra_authors,
+    )?;
+    let (lane, session) = match pick(&ev) {
+        Ok(found) => found,
+        Err(answer) => return Ok(answer),
+    };
+    let name = input::card_name(card_id);
+    let join = range.head.clone();
+    let extra = extra_authors.to_vec();
+    let written = writer
+        .with_write_tx(|tx, now| {
+            let state = match roles::state_of(tx, "rejoin", card_id) {
+                Ok(s) => s,
+                Err(e) => return Ok(Err(e)),
+            };
+            if state != "review" {
+                return Ok(Err(format!(
+                    "card conflict in rejoin: {name} is {state}; a reviewer is assigned to a \
+                     card in `review`; nothing was written"
+                )));
+            }
+            let mut holders = match author_sessions(tx, card_id) {
+                Ok(h) => h,
+                Err(e) => return Ok(Err(e)),
+            };
+            holders.extend(extra);
+            if holders.iter().any(|h| same_identity(h, &session)) {
+                return Ok(Err(format!(
+                    "card conflict in rejoin: {session} held or was offered {name}, or built \
+                     this join, and a reviewer is never one of its authors; nothing was written"
+                )));
+            }
+            let payload = json!({
+                "auditor": session, "by": AUTO_BY, "lane": lane,
+                "for": "rejoin", "join": join,
+            });
+            Ok(Ok(roles::insert_assignment(
+                tx, now, card_id, AUTO_BY, &payload,
+            )?))
+        })
+        .map_err(|e| e.to_string())??;
+    Ok(json!({
+        "assigned": session, "lane": lane, "by": AUTO_BY, "event_id": written,
+    }))
 }

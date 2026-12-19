@@ -3075,3 +3075,21 @@ fn mutants_without_a_script_line_stands_in_the_two_rule_texts() {
         "{missing:?} lack the line {MUTANTS_WITHOUT_A_SCRIPT:?}"
     );
 }
+
+/// SPEC-20261219-land-queue-auto-rejoin AC-10: the flow reference names the order of a stale
+/// head: `card land-queue`, then `card rejoin`, then the reviewer's `card verdict`, then the
+/// landing.
+#[test]
+fn flow_reference_names_the_rejoin_order() {
+    let flow = read(FLOW_REF);
+    let queue = flow.find("card land-queue").expect("names card land-queue");
+    let rejoin = flow[queue..]
+        .find("card rejoin")
+        .map(|i| i + queue)
+        .expect("names card rejoin after card land-queue");
+    let verdict = flow[rejoin..]
+        .find("card verdict")
+        .map(|i| i + rejoin)
+        .expect("names card verdict after card rejoin");
+    assert!(flow[verdict..].contains("land"), "the landing follows");
+}
