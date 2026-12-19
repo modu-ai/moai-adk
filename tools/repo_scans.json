@@ -4060,6 +4060,104 @@
         }
       ],
       "rejects": "a release workflow or install script change that the glibc baseline guard did not re-read at run time (SPEC-20261217-linux-glibc-baseline)"
+    },
+    {
+      "id": "help-table-names-every-command",
+      "tests": [
+        "src/main.rs::tests::help_table_names_every_command_once"
+      ],
+      "checks": [
+        "cargo test --offline --locked --bin moai help_table_names_every_command_once"
+      ],
+      "rules": [
+        "src/help.rs",
+        "src/main.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/ops/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "src/main.rs"
+        },
+        {
+          "prefix": "src/help.rs"
+        }
+      ],
+      "rejects": "a command added to the binary without its line in the help table, or a table edit that drops one, found only on the merge of two heads (SPEC-20261218-card-check-merged-registry)"
+    },
+    {
+      "id": "card-land-boundary-keys",
+      "tests": [
+        "tests/card/card_land_boundary_cli.rs::card_land_boundary_land_success_keys_and_events",
+        "tests/card/card_land_boundary_cli.rs::card_land_boundary_batch_success_keys_and_events"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_land_boundary_cli::"
+      ],
+      "rules": [
+        "tests/card/card_land_boundary_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/card/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "src/landcore/"
+        }
+      ],
+      "rejects": "an answer key or event added to the landing without the exact key set pinned by tests/card/card_land_boundary_cli.rs, found only on the merge of two heads (SPEC-20261218-card-check-merged-registry)"
+    },
+    {
+      "id": "doctor-pipe-golden-lists-every-check",
+      "tests": [
+        "tests/cli_success_terminal.rs::pipe_golden_doctor_is_todays_bytes"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test cli_success_terminal pipe_golden_doctor_is_todays_bytes"
+      ],
+      "rules": [
+        "tests/cli_success_terminal.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/moai_doctor"
+        }
+      ],
+      "rejects": "a doctor check added or changed without its row in DOCTOR_GOLDEN of tests/cli_success_terminal.rs, found only on the merge of two heads (SPEC-20261218-card-check-merged-registry)"
+    },
+    {
+      "id": "terminal-walk-has-a-row-per-command",
+      "tests": [
+        "tests/cli_success_terminal.rs::every_enumerated_command_reads_human_at_a_terminal"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test cli_success_terminal every_enumerated_command_reads_human_at_a_terminal"
+      ],
+      "rules": [
+        "tests/cli_success_terminal.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/ops/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "src/main.rs"
+        },
+        {
+          "prefix": "src/help.rs"
+        }
+      ],
+      "rejects": "a command added to the binary without its row in the walk table of tests/cli_success_terminal.rs (REQ-7 of SPEC-20261210-tty-success-text), found only on the merge of two heads (SPEC-20261218-card-check-merged-registry)"
     }
   ]
 }

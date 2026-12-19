@@ -454,7 +454,9 @@ pub struct Needed {
 
 /// The scans one pair of refs needs: the hits across the two sides and the own hits of `head_rev`.
 /// `Ok(None)` when neither ref holds a table; a table that is there and cannot be read is an error.
-fn needed_between(
+/// The pair is judged as one change: the tip's changes and the head's changes since their merge
+/// base meet in one scan's rule files and scope (`None` = no table at either ref).
+pub fn needed_between(
     repo: &Path,
     tip_rev: &str,
     head_rev: &str,

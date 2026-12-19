@@ -393,6 +393,8 @@ fn the_summary_line_has_no_new_word() {
         "bash_n",
         "clippy",
         "test",
+        // The merged-tree registry word of a card run (SPEC-20261218-card-check-merged-registry).
+        "merged",
         "result",
     ];
     for word in line.split(' ').skip(1) {
