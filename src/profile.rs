@@ -498,6 +498,14 @@ pub struct WorkFlowSettings {
     /// the key: declare it only after the installed binary is updated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deny_python: Option<String>,
+    /// Whether the project's integration branch is one developer's own `next/<name>` branch whose
+    /// landed work goes to the default branch by pull request (SPEC-20261218-project-team-mode
+    /// REQ-5, REQ-6); no key means solo. Held as a JSON value so a value of another type is
+    /// refused with the `invalid work_flow setting` reason of this file, not the reader's generic
+    /// one; [`validate`] accepts a boolean only. As with `card_check`, an installed moai older
+    /// than this field refuses a profile that holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_mode: Option<serde_json::Value>,
     /// A key an earlier moai wrote (`work_flow.leader_autocompact`); the launcher no longer reads
     /// it (SPEC-20261215-launcher-no-default-autocompact D-1). The field stays so a profile that
     /// still holds the key reads without failure; it takes any JSON value and nothing writes it.
@@ -961,6 +969,13 @@ fn validate(p: &Profile) -> Result<()> {
                 "invalid work_flow setting: card_check must be {}; no values were logged",
                 CARD_CHECK_MODES.join(" or ")
             ));
+        }
+        // The reason names the key and the two words, never the value that was read.
+        if w.team_mode.as_ref().is_some_and(|v| !v.is_boolean()) {
+            return Err(
+                "invalid work_flow setting: team_mode must be true or false; no values were logged"
+                    .into(),
+            );
         }
         if w.land_gate
             .as_deref()
@@ -2244,6 +2259,7 @@ mod tests {
                 land_gate: None,
                 guard: None,
                 deny_python: None,
+                team_mode: None,
                 leader_autocompact: None,
             }),
             lane_run: Some(LaneRunSettings {
@@ -2891,6 +2907,47 @@ mod tests {
             let (profile, _) = read_profile(tmp.path())
                 .unwrap_or_else(|e| panic!("a held key must read: {held}: {e}"));
             assert_eq!(profile.work_flow.unwrap().leader_autocompact, Some(held));
+        }
+    }
+
+    /// SPEC-20261218-project-team-mode REQ-5, REQ-6, AC-4: `team_mode` reads as a boolean and
+    /// every other value is refused with the key named and the value never echoed.
+    #[test]
+    fn team_mode_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for held in [true, false] {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = json!({
+                "flow": "next-flow", "integration_branch": "next/ada", "team_mode": held,
+            });
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let kept = serde_json::to_value(&profile).unwrap();
+            assert_eq!(kept["work_flow"]["team_mode"], json!(held));
+        }
+        for bad in [
+            json!("yes"),
+            json!("true"),
+            json!(1),
+            json!(["sentinel-word-not-echoed"]),
+        ] {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = json!({
+                "flow": "next-flow", "integration_branch": "next/ada", "team_mode": bad,
+            });
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.unwrap_or_else(|| panic!("{bad} must be refused"));
+            assert!(
+                why.contains("invalid work_flow setting") && why.contains("team_mode"),
+                "the reason names the key: {why}"
+            );
+            assert!(!why.contains("sentinel-word-not-echoed"), "{why}");
         }
     }
 
