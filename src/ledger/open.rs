@@ -241,26 +241,29 @@ pub fn open_read_only_within(
 /// a backup copy beside it ([`migrate::upgrade_done_guard`]); the open fails, and the ledger is
 /// left as it was, when that cannot be done. A HOME that [`check_ready`] refuses is not opened.
 pub fn open_write(home: &Path, project_id: &str) -> Result<WriteLedger, LedgerError> {
-    open_write_within(home, project_id, BUSY_TIMEOUT, WRITE_BUSY_TOTAL)
+    // The HOME is resolved and checked here, in the entry function (tests/home_write_scan.rs holds
+    // this function to the write check); the seam below only gets the ledger's path.
+    let path = location::ledger_path(home, project_id)?;
+    check_ready(home, project_id)?;
+    open_write_within(&path, project_id, BUSY_TIMEOUT, WRITE_BUSY_TOTAL)
 }
 
-/// [`open_write`] with the wait of one attempt and the total wait given (the seam the tests use).
+/// [`open_write`] after the HOME check, with the wait of one attempt and the total wait given
+/// (the seam the tests use).
 fn open_write_within(
-    home: &Path,
+    path: &Path,
     project_id: &str,
     attempt: Duration,
     total: Duration,
 ) -> Result<WriteLedger, LedgerError> {
-    let path = location::ledger_path(home, project_id)?;
-    check_ready(home, project_id)?;
     // Every step that can meet another process's lock is tried again on its own within the one
     // total, so a step that already finished (and told the person about it) is never run twice.
     let start = Instant::now();
     let (mut conn, _) = retry_busy(start, total, || {
-        open_at_timeout(&path, project_id, true, attempt)
+        open_at_timeout(path, project_id, true, attempt)
     })?;
     let done_guard_upgrade = retry_busy(start, total, || {
-        migrate::upgrade_done_guard(&mut conn, &path)
+        migrate::upgrade_done_guard(&mut conn, path)
     })?
     .map(|upgraded| upgraded.backup);
     // The index of events by card and kind (SPEC-20261126-card-next-speed): a ledger made before
@@ -269,7 +272,7 @@ fn open_write_within(
     // A `card_link` that takes only github and gitlab hosts gets the host `other`
     // (SPEC-20261218-card-pr-merged-record): a rebuild after a backup, once per ledger.
     if let Some(upgraded) = retry_busy(start, total, || {
-        migrate::upgrade_card_link_hosts(&mut conn, &path)
+        migrate::upgrade_card_link_hosts(&mut conn, path)
     })? {
         eprintln!(
             "moai: the ledger's pull request links now accept any code host; the old ledger is kept at {}",
@@ -657,10 +660,10 @@ mod busy_retry_tests {
 
     #[test]
     fn an_open_waits_past_one_busy_wait() {
-        let (home, path) = ledger_home();
+        let (_home, path) = ledger_home();
         let released = hold_lock(&path, "BEGIN EXCLUSIVE", Duration::from_millis(600));
         let out = open_write_within(
-            home.path(),
+            &path,
             "demo",
             Duration::from_millis(100),
             Duration::from_secs(20),
