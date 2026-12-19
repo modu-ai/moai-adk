@@ -1103,7 +1103,7 @@ mod merged_registry {
         git_ok(p, &["init", "-q", "-b", "main"]);
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
-        put(p, "README.md", "x\n");
+        put(p, "notes/first.txt", "x\n");
         put(p, "Cargo.toml", crate::common::FIXTURE_MANIFEST);
         put(p, "tools/repo_scans.json", TABLE);
         put(p, "src/ops/a.rs", "// a\n");
@@ -1130,7 +1130,7 @@ mod merged_registry {
         match shape {
             Shape::Break => put(p, "src/ops/new_cmd.rs", "// a command\n"),
             Shape::Conflict => put(p, "src/ops/a.rs", "// tip\n"),
-            Shape::OutOfScope => put(p, "README.md", "the tip moved on\n"),
+            Shape::OutOfScope => put(p, "notes/first.txt", "the tip moved on\n"),
             Shape::OnTip => {}
         }
         let tip = if on_tip {
