@@ -61,6 +61,8 @@ pub mod precheck;
 pub mod query;
 pub mod ready_leftovers;
 pub mod ready_receipt;
+// Under `land/` so the tier 2 floor prefix `src/card/land` covers it; the path stays `card::rejoin`.
+#[path = "land/rejoin.rs"]
 pub mod rejoin;
 pub mod remote_copy;
 pub mod repair;

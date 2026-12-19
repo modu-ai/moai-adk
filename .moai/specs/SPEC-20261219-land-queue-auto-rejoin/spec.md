@@ -75,14 +75,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `src/card/rejoin.rs` (new), `src/card/mod.rs`, `src/card/land/queue.rs`, `src/card/overlap.rs`, `src/card/auditor_candidates.rs`, `src/ops/card.rs` (shared: written through `card line-lease`), `tests/card/land_rejoin_cli.rs`, `tests/card/main.rs`, `tests/fixtures/help/*.txt` (shared: only the `card rejoin` and `card land-queue` fixtures, through `card line-lease`), `docs/design-review/appendix/operations/card.md` (shared: through `card line-lease`), `skills/moai/references/flows/next-flow.md`, `skills/moai/workflows/leader.md`
+- write: `src/card/land/rejoin.rs` (new; the module path stays `card::rejoin`, and the tier 2 floor prefix `src/card/land` covers it), `src/card/mod.rs`, `src/card/land/queue.rs`, `src/card/overlap.rs`, `src/card/auditor_candidates.rs`, `src/ops/card.rs` (shared: written through `card line-lease`), `tests/card/land_rejoin_cli.rs`, `tests/card/main.rs`, `tests/fixtures/help/*.txt` (shared: only the `card rejoin` and `card land-queue` fixtures, through `card line-lease`), `docs/design-review/appendix/operations/card.md` (shared: through `card line-lease`), `skills/moai/references/flows/next-flow.md`, `skills/moai/workflows/leader.md`
 - read-only: `src/card/land.rs`, `src/card/land/batch.rs`, `src/card/landed.rs`, `src/landcore.rs`, `src/card/roles.rs`
 - forbidden: the landing, the join and `conflict_reason` of `src/card/land.rs` and `src/card/land/batch.rs`, the guard, gate and verdict rules
 
 ## Plan
 
 1. Write the failing tests of AC-1 to AC-9 in `tests/card/land_rejoin_cli.rs` on a temporary git repository and a temporary home (a clean stale head, a conflicting one, two lanes that held or wrote the card, one lane that did not).
-2. In `src/card/rejoin.rs` build the join with the same plumbing `card land` uses (`landcore::merge_tree`, `commit_tree`, the batch join message), the ref, the `REJOIN` note and the assignment; the reviewer rule comes from `auditor_candidates::evaluate` with the join's own range (tip..join, so only the card's own commits name its authors).
+2. In `src/card/land/rejoin.rs` build the join with the same plumbing `card land` uses (`landcore::merge_tree`, `commit_tree`, the batch join message), the ref, the `REJOIN` note and the assignment; the reviewer rule comes from `auditor_candidates::evaluate` with the join's own range (tip..join, so only the card's own commits name its authors).
 3. In `src/card/auditor_candidates.rs` accept the `REJOIN` note as a hand-back note that names a head and a base, so the existing assignment and `card wait --as reviewer` need no new path.
 4. In `src/card/land/queue.rs` call the same function for each stale pick and add `rejoined`, `needs_resolution` and `rejoin_waiting` to the answer; a join with a PASS is picked through the existing `choose_head`.
 5. In `src/ops/card.rs` add the `Rejoin` action, then the help fixture and the card operations appendix; write the flow text.
