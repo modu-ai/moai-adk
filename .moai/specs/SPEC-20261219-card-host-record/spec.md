@@ -83,3 +83,13 @@ none: 사용자가 읽는 문서나 명령 도움말이 바뀌지 않아요. 원
 | D-2 | 값 목록(기본): `claude`, `glm`, `unknown` 셋이고 그 밖의 값은 `unknown` 으로 적어요. 대안: 값을 그대로 적어요 | Codex 는 지원하지 않는다는 카드 본문, 긴 문자열이나 비밀이 payload 에 들어오지 않게 해요 | 목록에 값을 더해요 |
 | D-3 | 표시 모양(기본): `roles.author_host` 와 `roles.auditor_host` 두 칸이에요(새 이벤트가 없는 쪽은 null). 대안: 이벤트마다 host 를 보여 주는 목록을 더해요 | `roles` 가 이미 작성자, 감사자, 착지자를 보여 줘서 같은 자리에 두면 읽는 쪽이 한 곳만 봐요 | 칸을 지우거나 목록으로 바꿔요 |
 | D-4 | 되풀이 검사(기본): payload 비교에 host 를 포함해요. 대안: host 를 비교에서 빼요 | 같은 세션의 되풀이는 host 가 같아서 동작이 그대로이고 구현이 가장 작아요 | 비교에서 host 키를 걸러요 |
+
+## Result
+
+구현 커밋 `9bcd7816ec`. launcher 가 두 호스트의 프로세스에 `MOAI_SESSION_HOST`(`claude`·`glm`)를 넘기고, `reserve` 와 `card.verdict` 이벤트가 `host` 를 남겨요. `claude`·`glm` 말고는 모두 `unknown` 이에요. `card show` 의 `roles` 에 `author_host`·`auditor_host` 가 늘었고, 이벤트가 없으면 null, `host` 키가 없는 옛 이벤트는 `unknown` 이에요. 호스트를 넣는 명령 옵션은 없어요.
+
+테스트(heavy slot 안, 모두 exit 0): `card_host_record` 7개, `--lib card_host_env` 2개, `card_roles_cli` 11개, `card_verdict_cli` 14개. `cli_success_terminal` 의 `card show` 골든 한 줄을 `roles` 두 칸에 맞춰 고쳤고(`pipe_golden_card_show_c1_is_todays_bytes` 통과), 같은 파일의 `pipe_golden_doctor_is_todays_bytes`(`config_dir_link` 검사)와 `every_enumerated_command_reads_human_at_a_terminal`(`throwaway-repo` 행 없음)은 이 변경과 닿지 않는 이유로 실패해요. 변경 전 기준선은 재지 않았어요(`not_run`).
+
+가드 뮤턴트 5개를 직접 돌려 모두 exit 101 이었어요(`reserve` payload 의 host 삭제, `card.verdict` payload 의 host 삭제, `author_host` 를 null 로 고정, launcher 의 환경 변수 삭제, `codex` 통과).
+
+개정: 구현 중에 AC-1 의 verify 가 `--bin moai-cli` 가 아니라 `--lib` 여야 하고(`src/session.rs` 는 라이브러리 크레이트) `card show` 골든이 `roles` 전체를 고정한다는 것을 확인해서, AC-1 의 verify 와 Scope 를 고쳤어요. 요구와 결정은 바뀌지 않았어요.
