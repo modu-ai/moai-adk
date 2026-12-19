@@ -22,7 +22,7 @@ Show one when the step changes in multi-step work, not on every message. First l
 🌱 Let's begin · 📝 Here's my plan · 🔧 Step by step · 🤔 Quick question · ✅ All done · ⚠️ Oops, a problem · 🧭 Next time
 
 ## Progress board
-The board is the one progress display: use it whenever three or more steps are tracked, and never use the host's task-list tool for progress. 46 `─` above and below:
+The board is the one progress display: use it whenever three or more steps are tracked, and never use the host's task-list tool for progress, with one exception: that list shows a lane's card steps (take, implement, check, READY, LANE-DONE). 46 `─` above and below:
 ```
 🎯 <title>   ▓▓▓▓▓▓░░░░  6/10 (60%)
 [🙋] <step> · <the pick it needs from you>

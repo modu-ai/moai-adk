@@ -32,7 +32,7 @@ fn record_file(home: &Path) -> PathBuf {
         .join("home-style")
         .join("claude.json")
 }
-const RENDERS: [&str; 11] = [
+const RENDERS: [&str; 12] = [
     "render-1.md",
     "render-2.md",
     "render-3.md",
@@ -44,6 +44,7 @@ const RENDERS: [&str; 11] = [
     "render-9.md",
     "render-10.md",
     "render-11.md",
+    "render-12.md",
 ];
 
 fn package() -> PathBuf {
@@ -209,9 +210,11 @@ fn the_progress_board_is_the_one_progress_display_with_flow_icons() {
     }
 }
 
-/// No shipped skill text tells a session to show progress in the host's task list: the board
-/// section of the style is the one place that names it, to withdraw it. The files are listed,
-/// not walked, so a new file is a deliberate addition here.
+/// No shipped skill text tells a session to show progress in the host's task list, with one
+/// exception (SPEC-20261215-lane-foreground REQ-8 and REQ-9): a lane shows its card steps
+/// there. The board section of the style names the list once, to withdraw it for all other
+/// progress, and the agent route holds the one paragraph about card steps. The files are
+/// listed, not walked, so a new file is a deliberate addition here.
 #[test]
 fn no_other_shipped_skill_text_points_progress_to_the_task_list() {
     let files = [
@@ -228,10 +231,16 @@ fn no_other_shipped_skill_text_points_progress_to_the_task_list() {
         "workflows/update.md",
         "workflows/agent.md",
     ];
+    // The one paragraph that may name the list; it is taken out of the agent route before the
+    // words are looked for, so any second mention there still fails.
+    const CARD_STEPS: &str = "Show each card's steps on the host's task list, where the host offers `TaskCreate` and `TaskUpdate`: at the take, create one task each for take, implement, check, READY and LANE-DONE, and mark each when it starts and when it ends.";
     for file in files {
-        let text = fs::read_to_string(package().join(file))
-            .unwrap()
-            .to_lowercase();
+        let mut text = fs::read_to_string(package().join(file)).unwrap();
+        if file == "workflows/agent.md" {
+            assert_eq!(text.matches(CARD_STEPS).count(), 1, "{file}");
+            text = text.replace(CARD_STEPS, "");
+        }
+        let text = text.to_lowercase();
         for word in [
             "task list",
             "task-list",
@@ -247,6 +256,10 @@ fn no_other_shipped_skill_text_points_progress_to_the_task_list() {
         style.matches("task-list").count(),
         1,
         "the style names the task list once, to withdraw it"
+    );
+    assert!(
+        style.contains("with one exception: that list shows a lane's card steps (take, implement, check, READY, LANE-DONE)."),
+        "the one exception is the lane's card steps"
     );
 }
 
@@ -269,7 +282,7 @@ fn the_rendered_description_has_no_double_quote_and_names_the_banner() {
 /// approval history of SPEC-20261202-flow-icons, match the fixtures.
 #[test]
 fn the_fixtures_are_the_earlier_renders_of_the_spec() {
-    let want: [&str; 11] = [
+    let want: [&str; 12] = [
         "93e53607dd194da86abfbe7ea993303fff1d17af1a1a1ae6868788938ed785d2",
         "d4e1851a65eb0ed21d16de888925dc6ae8a7bcebcae45973e1b8cce884d75e67",
         "690c534220f9bb1614e27d608e56306da973e2fe7b53e2bc1a4d42d7d2b9c65e",
@@ -281,6 +294,7 @@ fn the_fixtures_are_the_earlier_renders_of_the_spec() {
         "0fe1ffc214757da192091abf5954c02db7fc139ff35e7a0a06450c946640f935",
         "4956255b681ab842697f9a6a6300ce28eb4df8270106d84eb0201ad6b393a5e7",
         "4dca32a4018689b20544c1444118c135092fec36b65fe8a90e6b27f54a82611f",
+        "6b651b93c0cedc1ac729a7164b7fab12584e852ef040ba36a9e201d09ce65f05",
     ];
     assert_eq!(want.len(), RENDERS.len());
     for (name, sha) in RENDERS.iter().zip(want) {
@@ -296,7 +310,7 @@ fn the_fixtures_are_the_earlier_renders_of_the_spec() {
 /// frontmatter makes this test fail until the outgoing render is appended to
 /// `EARLIER_RENDERS` and this constant names the new one (AC-7, REQ-8).
 const CURRENT_RENDER_SHA256: &str =
-    "6b651b93c0cedc1ac729a7164b7fab12584e852ef040ba36a9e201d09ce65f05";
+    "7383ce57db857fe588a34d8cb1e814d9a560c9848d885e812fd4fe5a86581ca7";
 
 /// AC-7 (REQ-8): the list holds 64 hex digits each, all different, equal to the fixtures in
 /// order, and never the current render, which is pinned here.

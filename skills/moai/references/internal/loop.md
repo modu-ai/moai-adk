@@ -16,3 +16,4 @@ A timer that repeats the leader round (reading the lanes' notes, landing audited
 3. **Context and model.** Each review starts in a fresh context, so the reviewer reads the head and not the author's history. A review or a simple piece of work may use a smaller model than the work it checks.
 4. **Window.** A role launch passes an auto-compact window only when the user gives `--autocompact`; without it the host chooses.
 5. **Where checks run.** The round reads the plan's `land_gate_local`, `card_check_local` and `slot_stalled` attention items among the health signals. They name a `work_flow.land_gate: local` line in the profile, a card check that runs locally while `card_check` is `actions`, and a slot of this project held for 1800 seconds or more.
+6. **Wide checks.** Never run a wide check yourself: leave it to the land gate or hand it to a resting lane.
