@@ -4,9 +4,7 @@
 //! `roles`. Every command runs the built binary against a temporary HOME and a temporary
 //! repository; the real home state folder is not read or written, and the `moai` child gets a
 //! clean environment, so only the variable a test sets reaches it.
-#![cfg(unix)]
-
-mod common;
+use crate::common;
 
 use common::home::TempHome;
 use moai_cli::ledger;

@@ -42,15 +42,15 @@ approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 10:04 K
 ## Acceptance
 
 - AC-1 (REQ-1): 두 호스트의 launch 구성(`--dry-run` 이나 합성 함수)이 `MOAI_SESSION_HOST=claude` 와 `MOAI_SESSION_HOST=glm` 을 host 프로세스 환경에 넣고, 값은 키나 토큰과 달리 출력해도 되는 낱말이에요 · verify: `cargo test --locked --offline --lib card_host_env`
-- AC-2 (REQ-2, REQ-6): `MOAI_SESSION_HOST` 를 `claude`, `glm`, 비움, `codex` 로 두고 `card take` 를 부르면 `reserve` 이벤트 payload 의 `host` 가 `claude`, `glm`, `unknown`, `unknown` 이에요 · verify: `cargo test --locked --offline --test card_host_record take_`
-- AC-3 (REQ-3, REQ-6, REQ-7): 같은 값 조합으로 `card verdict` 를 부르면 `card.verdict` payload 의 `host` 가 같은 규칙으로 남고, 같은 호출을 되풀이하면 이벤트가 하나만 있어요 · verify: `cargo test --locked --offline --test card_host_record verdict_`
-- AC-4 (REQ-4, REQ-5): 작성 세션이 `glm` 이고 감사 세션이 `claude` 인 카드의 `card show` 가 `roles.author_host=glm`, `roles.auditor_host=claude` 를 보여요. 한 번도 잡지 않은 카드는 `author_host` 가 null 이고, `host` 키가 없는 옛 이벤트는 `unknown` 이에요 · verify: `cargo test --locked --offline --test card_host_record show_`
-- AC-5 (REQ-2, REQ-3): 호스트 값을 명령 옵션으로 넣는 길이 없어요(`card take` 와 `card verdict` 의 도움말에 host 옵션이 없고, 환경 변수 말고는 payload 에 닿지 않아요) · verify: `cargo test --locked --offline --test card_host_record no_host_option`
+- AC-2 (REQ-2, REQ-6): `MOAI_SESSION_HOST` 를 `claude`, `glm`, 비움, `codex` 로 두고 `card take` 를 부르면 `reserve` 이벤트 payload 의 `host` 가 `claude`, `glm`, `unknown`, `unknown` 이에요 · verify: `cargo test --locked --offline --test card card_host_record::take_`
+- AC-3 (REQ-3, REQ-6, REQ-7): 같은 값 조합으로 `card verdict` 를 부르면 `card.verdict` payload 의 `host` 가 같은 규칙으로 남고, 같은 호출을 되풀이하면 이벤트가 하나만 있어요 · verify: `cargo test --locked --offline --test card card_host_record::verdict_`
+- AC-4 (REQ-4, REQ-5): 작성 세션이 `glm` 이고 감사 세션이 `claude` 인 카드의 `card show` 가 `roles.author_host=glm`, `roles.auditor_host=claude` 를 보여요. 한 번도 잡지 않은 카드는 `author_host` 가 null 이고, `host` 키가 없는 옛 이벤트는 `unknown` 이에요 · verify: `cargo test --locked --offline --test card card_host_record::show_`
+- AC-5 (REQ-2, REQ-3): 호스트 값을 명령 옵션으로 넣는 길이 없어요(`card take` 와 `card verdict` 의 도움말에 host 옵션이 없고, 환경 변수 말고는 payload 에 닿지 않아요) · verify: `cargo test --locked --offline --test card card_host_record::no_host_option`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261219-card-host-record/**`
-- write (승인 뒤): `src/ledger/reservation.rs`(`reserve` 이벤트 payload), `src/ledger/workflow.rs`(`NewVerdict`·verdict payload), `src/card/roles.rs`(`roles_json`), `src/session.rs`(host 프로세스 환경), `tests/card_host_record.rs`(새 파일), `tests/cli_success_terminal.rs`(`card show` 골든의 `roles` 한 줄, 구현 때 확인한 결과)
+- write (승인 뒤): `src/ledger/reservation.rs`(`reserve` 이벤트 payload), `src/ledger/workflow.rs`(`NewVerdict`·verdict payload), `src/card/roles.rs`(`roles_json`), `src/session.rs`(host 프로세스 환경), `tests/card/card_host_record.rs`(새 파일)와 `tests/card/main.rs`(모듈 한 줄, `tables` 게이트가 요구해요), `tests/cli_success_terminal.rs`(`card show` 골든의 `roles` 한 줄, 구현 때 확인한 결과)
 - shared (line lease): `src/main.rs` 와 `src/help.rs`·골든 도움말은 도움말이 바뀔 때만 (바뀌지 않을 계획이에요)
 - read-only: `src/card/verdict.rs`(호출만 넘겨요), `src/ops/card.rs`(`roles_of_shown` 호출), `src/host_wake.rs`
 - forbidden: 사용자의 설정 파일, `skills/**`, 세션 등록 항목 스키마, 이 목록 밖의 파일
