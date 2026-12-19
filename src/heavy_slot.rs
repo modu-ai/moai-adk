@@ -1197,6 +1197,12 @@ pub const LONG_WAIT_SECS: u64 = 600;
 /// for a look, never proof (the holder may be a long check that is working).
 pub const STALLED_AFTER_SECS: u64 = 1800;
 
+/// The `phase` of a slot record whose holder runs a check command under the slot
+/// (SPEC-20261218-batch-slot-idle-release REQ-4). A holder with no check to run gives the slot
+/// back, so no other phase is written.
+#[cfg(unix)]
+pub const PHASE_CHECKING: &str = "checking";
+
 /// The longest a run from the `--short` folder lasts, in seconds (user pick 2026-12-05, card C-841,
 /// C-803 criterion 7): 15 minutes. A short run is the kind that does not queue behind the long
 /// checks, so it must stay short.
@@ -4084,7 +4090,7 @@ mod sys {
             let Some(file) = self.file.as_mut() else {
                 return;
             };
-            let record = slot_record(
+            let mut record = slot_record(
                 name,
                 command,
                 self.slot,
@@ -4092,6 +4098,11 @@ mod sys {
                 self.kind,
                 self.project.as_deref(),
             );
+            // SPEC-20261218-batch-slot-idle-release REQ-4: what the holder does with the slot. A
+            // holder takes a slot to run a check command, so the record says `checking`; a holder
+            // that has no check to run gives the slot back instead of keeping it. Added here, not
+            // in `slot_record`, whose key set earlier readers pin.
+            record["phase"] = json!(super::PHASE_CHECKING);
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
             let _ = writeln!(file, "{record}");
@@ -5101,6 +5112,14 @@ mod sys {
             .filter(|p| !p.is_empty())
             .map(str::to_string);
         rec["project"] = json!(project);
+        // SPEC-20261218-batch-slot-idle-release REQ-4, REQ-5: the phase the holder recorded, a
+        // text, or null for a record without one (an earlier build), which is read as before.
+        let phase = rec
+            .get("phase")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string);
+        rec["phase"] = json!(phase);
         let alive = alive_of(&rec);
         rec["alive"] = json!(alive);
         if alive == Some(false) {
@@ -9031,5 +9050,79 @@ mod tests {
             let name = banded(CLASS_P2, band, T, 55);
             assert_eq!(waiter_wait_secs(&name, now), Some(90), "band {band}");
         }
+    }
+}
+
+/// SPEC-20261218-batch-slot-idle-release REQ-4, REQ-5, REQ-6: the record states the phase of
+/// its holder, a record without one reads as before, and a slot whose holder let it go is no
+/// held run although the holder's process lives on.
+#[cfg(all(test, unix))]
+mod phase_tests {
+    use super::sys::held_entry_with;
+    use super::{hold_ordered, status, Limits, DEFAULT_LIMITS, PHASE_CHECKING};
+    use serde_json::Value;
+    use std::path::Path;
+
+    const NO_FLOOR: Limits = Limits {
+        min_free_gb: 0,
+        ..DEFAULT_LIMITS
+    };
+
+    #[test]
+    fn a_record_states_its_phase_and_an_old_record_without_one_reads_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("slots");
+        let mut sink = std::io::sink();
+        let held = hold_ordered(
+            &folder,
+            2,
+            "lane",
+            &["true".into()],
+            NO_FLOOR,
+            &mut sink,
+            false,
+        )
+        .unwrap();
+        let answer = status(&folder).unwrap();
+        let entry = &answer["held"][0];
+        assert_eq!(
+            entry["phase"],
+            serde_json::json!(PHASE_CHECKING),
+            "{answer}"
+        );
+        assert_eq!(entry["name"], serde_json::json!("lane"), "{answer}");
+        drop(held);
+        // An earlier build's record has no phase: the key reads null and nothing else changes.
+        let old = held_entry_with(
+            Some(br#"{"name":"x","pid":1,"started_unix":1,"kind":"queued"}"#.to_vec()),
+            Path::new("slot-0"),
+            |_| None,
+        );
+        assert_eq!(old["phase"], Value::Null, "{old}");
+        assert_eq!(old["kind"], serde_json::json!("queued"), "{old}");
+    }
+
+    #[test]
+    fn status_never_counts_an_ended_check_as_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("slots");
+        let mut sink = std::io::sink();
+        let held = hold_ordered(
+            &folder,
+            2,
+            "batch",
+            &["true".into()],
+            NO_FLOOR,
+            &mut sink,
+            true,
+        )
+        .unwrap();
+        assert_eq!(status(&folder).unwrap()["heavy_runs"], serde_json::json!(1));
+        // The holder's process (this test) lives on, but its check is over and it gave the slot
+        // back: the record file still names this live process, and no run is held.
+        drop(held);
+        let after = status(&folder).unwrap();
+        assert_eq!(after["heavy_runs"], serde_json::json!(0), "{after}");
+        assert!(after["held"].as_array().unwrap().is_empty(), "{after}");
     }
 }

@@ -79,8 +79,10 @@ impl Gate {
                 executable(
                     &wrapper,
                     &format!(
-                        "#!/bin/sh\ncase \"$*\" in\n  *\"remote get-url origin\"*) echo '{GITHUB}'; exit 0;;\nesac\nexec '{real_git}' -c 'url.{b}.insteadOf={GITHUB}' \"$@\"\n",
-                        b = bare.display()
+                        "#!/bin/sh\ncase \"$*\" in\n  *\"remote get-url origin\"*) echo '{GITHUB}'; exit 0;;\n  *update-ref*refs/heads/integ*) '{m}' heavy-slot-status --dir \"$HOME/.cache/moai/heavy-slots\" 2>&1 | tr -d ' \\n' | grep -o '\"heavy_runs\":[0-9]*' >> '{d}/slots-at-land.log';;\nesac\nexec '{real_git}' -c 'url.{b}.insteadOf={GITHUB}' \"$@\"\n",
+                        b = bare.display(),
+                        m = crate::common::MOAI_BIN,
+                        d = dir.display()
                     ),
                 );
                 w.extra_env
@@ -102,8 +104,9 @@ impl Gate {
         executable(
             &gh,
             &format!(
-                "#!/bin/sh\nD='{d}'\necho \"$*\" >> \"$D/gh.log\"\nN=$(awk '$3 ~ /candidate\\/land-/ && $2 !~ /^0+$/' \"$D/receive.log\" 2>/dev/null | wc -l | tr -d ' ')\nS=\"$D/step-$N\"\n[ -d \"$S\" ] || S=\"$D/step-default\"\nif [ \"$1\" = run ] && [ \"$2\" = download ]; then\n  while [ $# -gt 0 ]; do [ \"$1\" = --dir ] && out=\"$2\"; shift; done\n  [ -d \"$S/artifacts\" ] || {{ echo 'no artifacts' >&2; exit 1; }}\n  REF=$('{g}' --git-dir '{b}' for-each-ref --format='%(refname:short)' 'refs/heads/candidate/land-*' | tail -1)\n  REST=${{REF#candidate/land-}}\n  J=${{REST%%-on-*}}\n  T=${{REST##*-on-}}\n  cp -R \"$S/artifacts/.\" \"$out/\"\n  find \"$out\" -type f | while read f; do sed -e \"s/@JOIN12@/$J/g\" -e \"s/@TIP12@/$T/g\" \"$f\" > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"; done\n  exit 0\nfi\nfor a; do url=$a; done\ncase \"$url\" in\n  *'/actions/runs?'*) f=\"$S/runs.json\" ;;\n  *'/jobs'*) f=\"$S/jobs.json\" ;;\n  *) f='' ;;\nesac\nif [ -n \"$f\" ] && [ -f \"$f\" ]; then\n  printf 'HTTP/2.0 200 OK\\r\\nx-ratelimit-limit: 5000\\r\\nx-ratelimit-remaining: 4999\\r\\n\\r\\n'\n  cat \"$f\"\nelse\n  printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{{}}'\n  exit 1\nfi\n",
+                "#!/bin/sh\nD='{d}'\necho \"$*\" >> \"$D/gh.log\"\n'{m}' heavy-slot-status --dir \"$HOME/.cache/moai/heavy-slots\" 2>&1 | tr -d ' \\n' | grep -o '\"heavy_runs\":[0-9]*' >> \"$D/slots-at-gh.log\"\nN=$(awk '$3 ~ /candidate\\/land-/ && $2 !~ /^0+$/' \"$D/receive.log\" 2>/dev/null | wc -l | tr -d ' ')\nS=\"$D/step-$N\"\n[ -d \"$S\" ] || S=\"$D/step-default\"\nif [ \"$1\" = run ] && [ \"$2\" = download ]; then\n  while [ $# -gt 0 ]; do [ \"$1\" = --dir ] && out=\"$2\"; shift; done\n  [ -d \"$S/artifacts\" ] || {{ echo 'no artifacts' >&2; exit 1; }}\n  REF=$('{g}' --git-dir '{b}' for-each-ref --format='%(refname:short)' 'refs/heads/candidate/land-*' | tail -1)\n  REST=${{REF#candidate/land-}}\n  J=${{REST%%-on-*}}\n  T=${{REST##*-on-}}\n  cp -R \"$S/artifacts/.\" \"$out/\"\n  find \"$out\" -type f | while read f; do sed -e \"s/@JOIN12@/$J/g\" -e \"s/@TIP12@/$T/g\" \"$f\" > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"; done\n  exit 0\nfi\nfor a; do url=$a; done\ncase \"$url\" in\n  *'/actions/runs?'*) f=\"$S/runs.json\" ;;\n  *'/jobs'*) f=\"$S/jobs.json\" ;;\n  *) f='' ;;\nesac\nif [ -n \"$f\" ] && [ -f \"$f\" ]; then\n  printf 'HTTP/2.0 200 OK\\r\\nx-ratelimit-limit: 5000\\r\\nx-ratelimit-remaining: 4999\\r\\n\\r\\n'\n  cat \"$f\"\nelse\n  printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{{}}'\n  exit 1\nfi\n",
                 d = dir.display(),
+                m = crate::common::MOAI_BIN,
                 g = real_git,
                 b = bare.display()
             ),
@@ -313,6 +316,134 @@ fn land_gate_green_two_heads_push_one_branch_and_land_both() {
     assert!(log.trim_end().ends_with("result=PASS"), "{log}");
     // REQ-9: the run's full PASS is the ledger's next full-set record.
     assert_eq!(g.full_rows(), 1);
+}
+
+/// The `heavy_runs` readings the stand-in `gh` took of the slot folder, one per call.
+fn slot_runs_at_gh(g: &Gate) -> Vec<String> {
+    fs::read_to_string(g.dir.join("slots-at-gh.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+/// A fake cargo that writes the slot count it sees into `log` before every `step` it is given.
+fn slot_logging_cargo(g: &Gate, slots: &Path, steps: &str, log: &Path, more: &str) {
+    g.w.fake_cargo_doing(&format!(
+        "case \"$1\" in {steps})\n  '{m}' heavy-slot-status --dir '{s}' | tr -d ' \\n' | grep -o '\"heavy_runs\":[0-9]*' | sed \"s/^/$1 /\" >> '{l}'\n  {more};;\nesac",
+        m = crate::common::MOAI_BIN,
+        s = slots.display(),
+        l = log.display(),
+    ));
+}
+
+/// SPEC-20261218-batch-slot-idle-release AC-1 (REQ-1): the compile check runs under the batch's
+/// slot, and the wait for the gate and the landings that follow hold none.
+#[test]
+fn land_gate_green_holds_no_slot_while_the_gate_runs() {
+    let g = Gate::new();
+    let slots = g.w.slots(2);
+    g.green("default", "");
+    let cards = g.w.many(2, None);
+    let log = g.dir.join("slots-at-cargo.log");
+    slot_logging_cargo(&g, &slots, "check", &log, ":");
+    let r = g.w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let at_gh = slot_runs_at_gh(&g);
+    assert!(!at_gh.is_empty(), "the gate was never asked: {r}");
+    assert!(
+        at_gh.iter().all(|l| l == "\"heavy_runs\":0"),
+        "the batch kept its slot while it waited for the gate: {at_gh:?}"
+    );
+    // The landing moves the integration branch once per head, with the slot already given back.
+    let at_land = fs::read_to_string(g.dir.join("slots-at-land.log")).unwrap_or_default();
+    assert!(
+        at_land.lines().count() >= 2 && at_land.lines().all(|l| l == "\"heavy_runs\":0"),
+        "the batch kept its slot while its heads landed: {at_land:?}"
+    );
+    let at_cargo = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        at_cargo.lines().all(|l| l == "check \"heavy_runs\":1") && !at_cargo.is_empty(),
+        "the compile check ran without the batch's slot: {at_cargo:?}"
+    );
+}
+
+/// AC-2 (REQ-3): the gate gives no answer, so the local wide check needs a slot again: the batch
+/// takes it and the steps run under it.
+#[test]
+fn land_gate_fallback_takes_the_slot_again_for_the_local_check() {
+    // A cancelled run is no answer, but the batch waited for it, so the slot had gone back.
+    let g = Gate::new();
+    let slots = g.w.slots(2);
+    g.step(
+        "default",
+        "cancelled",
+        &[("linux", "cancelled"), ("windows / check", "cancelled")],
+        &[],
+    );
+    let log = g.dir.join("slots-at-cargo.log");
+    slot_logging_cargo(&g, &slots, "check|clippy|test", &log, ":");
+    // The git wrapper of the world reads the slot folder whenever the integration branch moves.
+    let at_land = g.dir.join("slots-at-land.log");
+    let cards = g.w.many(2, None);
+    let r = g.w.batch_wide(&cards);
+    assert_fallback(&g, &r, &["cancelled"]);
+    let at_gh = slot_runs_at_gh(&g);
+    assert!(
+        !at_gh.is_empty() && at_gh.iter().all(|l| l == "\"heavy_runs\":0"),
+        "the batch kept its slot while it waited for the gate: {at_gh:?}"
+    );
+    // The local wide check is over when the heads land: the slot went back before the first.
+    let landed_at = fs::read_to_string(&at_land).unwrap_or_default();
+    assert!(
+        landed_at.lines().count() >= 2 && landed_at.lines().all(|l| l == "\"heavy_runs\":0"),
+        "the batch kept its slot while its heads landed: {landed_at:?}"
+    );
+    let at_cargo = fs::read_to_string(&log).unwrap_or_default();
+    let steps: Vec<&str> = at_cargo.lines().collect();
+    assert!(steps.len() >= 2, "{at_cargo:?}");
+    assert!(
+        steps.iter().all(|l| l.ends_with("\"heavy_runs\":1")),
+        "a step ran without the slot: {at_cargo:?}"
+    );
+    assert!(
+        steps.iter().any(|l| l.starts_with("clippy ")),
+        "the local wide check never ran: {at_cargo:?}"
+    );
+    // The landings ran after the last step and the batch ended: nothing is held.
+    let after = moai_cli::heavy_slot::status(&slots).unwrap();
+    assert_eq!(after["heavy_runs"], json!(0), "{after}");
+}
+
+/// AC-3 (REQ-2): the slot the local check needs cannot be taken again, so the batch stops with
+/// `check_not_started` and lands nothing.
+#[test]
+fn land_gate_fallback_refuses_when_the_slot_cannot_be_taken_again() {
+    let g = Gate::new();
+    let slots = g.w.slots(2);
+    g.step(
+        "default",
+        "cancelled",
+        &[("linux", "cancelled"), ("windows / check", "cancelled")],
+        &[],
+    );
+    // The compile check is the last thing that runs under the first slot; it spoils the limits.
+    let spoil = format!(
+        "echo '{{\"bogus\": 1}}' > '{}'",
+        slots.join(moai_cli::heavy_slot::LIMITS_FILE).display()
+    );
+    g.w.fake_cargo_doing(&format!("case \"$1\" in check) {spoil};; esac"));
+    let cards = g.w.many(2, None);
+    let before = g.w.integ();
+    let r = g.w.batch_wide(&cards);
+    assert_eq!(r["stopped"]["code"], json!("check_not_started"), "{r}");
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(g.w.integ(), before, "a head landed");
+    assert!(
+        !g.cargo_calls().contains("cargo clippy"),
+        "a local step ran without a slot: {}",
+        g.cargo_calls()
+    );
 }
 
 /// AC-1 (REQ-4): a green run whose Linux line is no full run (`selection=card`) lands the heads

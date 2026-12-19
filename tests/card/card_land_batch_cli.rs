@@ -391,7 +391,7 @@ impl World {
 
     /// The default slot folder of this world's HOME, with a limits file of `max` slots and no
     /// machine limit.
-    fn slots(&self, max: usize) -> PathBuf {
+    pub(crate) fn slots(&self, max: usize) -> PathBuf {
         let dir = self
             .home
             .path()

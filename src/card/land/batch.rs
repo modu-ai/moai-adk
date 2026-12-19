@@ -920,6 +920,26 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// Gives the batch's heavy slot back while no local check runs: the batch waits for the remote
+    /// gate, or its heads are landing (SPEC-20261218-batch-slot-idle-release REQ-1). The variable
+    /// that hands the slot to an in-process check goes with it. A later local check takes the
+    /// slot again at the front place (REQ-3: `prepare` sees no slot), and a slot that cannot be
+    /// taken then is that check's `check_not_started` (REQ-2). A batch that holds no slot (a
+    /// check program of the test seam, or the slot already given back) changes nothing.
+    pub(super) fn give_slot_back(&mut self) {
+        Self::release_slot(&mut self.slot, &mut self.env_set);
+    }
+
+    /// [`Checker::give_slot_back`] on the two fields it changes, so a closure can hold them while
+    /// the rest of the checker is borrowed.
+    fn release_slot(slot: &mut Option<crate::heavy_slot::Held>, env_set: &mut bool) {
+        if *env_set {
+            std::env::remove_var(crate::heavy_slot::SLOT_FD_ENV);
+            *env_set = false;
+        }
+        *slot = None;
+    }
+
     /// The private worktree at `last`, placed without running anything: the tree the batch
     /// re-derives the coverage of its receipts on, and the tree the check runs on
     /// (SPEC-20261210-land-delta REQ-1). A run reuses what this placed. The worktree stands in
@@ -1161,7 +1181,24 @@ impl Checker<'_> {
             home: self.record_home.as_deref(),
             cards: &self.record_cards,
         };
-        let attempt = ci_gate::attempt(self.project, &recording, tip, last, &out, &gate_log);
+        // The remote run needs no local slot: it goes back once the branch is pushed and the
+        // wait starts, and is taken again only when the gate gives no answer and the local wide
+        // check decides. An attempt that ends before the push (no GitHub remote, no workflow
+        // file) keeps the slot, which the local check then inherits.
+        let slot = &mut self.slot;
+        let env_set = &mut self.env_set;
+        let mut give_back = || {
+            Self::release_slot(slot, env_set);
+        };
+        let attempt = ci_gate::attempt(
+            self.project,
+            &recording,
+            tip,
+            last,
+            &out,
+            &gate_log,
+            &mut give_back,
+        );
         let log = base.join(format!("{stem}.log"));
         match &attempt.outcome {
             ci_gate::Outcome::Green { line } => {
@@ -2080,6 +2117,16 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 continue 'outer;
             }
             receipts_used.append(&mut used_now);
+            // The checks are done when every head still pending lands in this round: the
+            // landings and what follows them run no check, so the slot goes back now. A head
+            // left for a later check keeps the slot, which the next run inherits (REQ-3 of
+            // SPEC-20261206-batch-landing-reuse); the landings in between are short.
+            if pending
+                .iter()
+                .all(|p| cands.iter().any(|c| c.item.name == p.name))
+            {
+                checker.give_slot_back();
+            }
             for cand in &cands {
                 let answer = super::land_in_batch(
                     project,
@@ -2559,6 +2606,56 @@ mod tests {
     use super::*;
 
     const LAST: &str = "da585ae4d507bec047ab5a6446bda6e367649282";
+
+    /// SPEC-20261218-batch-slot-idle-release REQ-1: while the batch waits for the remote gate or
+    /// its heads land, it holds no slot, and giving back twice or with no slot changes nothing.
+    /// The gate and landing call sites are read in `run_gated` and `land_batch`; this test pins
+    /// what they call.
+    #[cfg(unix)]
+    #[test]
+    fn land_batch_gives_the_slot_back_while_it_runs_no_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("slots");
+        let limits = crate::heavy_slot::Limits {
+            min_free_gb: 0,
+            ..crate::heavy_slot::DEFAULT_LIMITS
+        };
+        let mut sink = std::io::sink();
+        let held = crate::heavy_slot::hold_ordered(
+            &folder,
+            2,
+            "land-batch",
+            &["land-batch".to_string()],
+            limits,
+            &mut sink,
+            true,
+        )
+        .unwrap();
+        let mut checker = Checker::new(dir.path(), None);
+        checker.slot = Some(held);
+        let held_now = |folder: &Path| {
+            crate::heavy_slot::status(folder).unwrap()["heavy_runs"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(held_now(&folder), 1, "the batch holds its slot");
+        checker.give_slot_back();
+        assert!(checker.slot.is_none());
+        assert_eq!(held_now(&folder), 0, "the slot was not given back");
+        checker.give_slot_back();
+        assert_eq!(held_now(&folder), 0);
+        // The slot is free for another caller at once.
+        let again = crate::heavy_slot::hold_ordered(
+            &folder,
+            2,
+            "next",
+            &["next".to_string()],
+            limits,
+            &mut sink,
+            true,
+        );
+        assert!(again.is_ok(), "the given-back slot could not be taken");
+    }
 
     /// SPEC-20261125-check-affected-rerun AC-6: the wide check of a batch reads no earlier run.
     #[test]
