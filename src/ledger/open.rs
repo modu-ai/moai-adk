@@ -7,7 +7,9 @@
 //! - Every connection sets `foreign_keys=ON` and `recursive_triggers=ON` (so a `REPLACE` that
 //!   removes a row still runs the delete triggers), uses the rollback journal
 //!   (`journal_mode=DELETE`; a WAL file is refused from its header before SQLite sees it) and
-//!   waits at most [`BUSY_TIMEOUT`] for another writer.
+//!   waits at most [`BUSY_TIMEOUT`] for another writer on one attempt. A write (the start of a
+//!   write transaction, the writable open) tries again while the lock is held, until
+//!   [`WRITE_BUSY_TOTAL`] has passed; a reader keeps the one wait it was given.
 //! - [`WriteLedger::with_write_tx`] is the one way to write: `BEGIN IMMEDIATE`, then the DB clock
 //!   (`unixepoch()`), then the caller's statements, then commit; an error rolls back.
 
@@ -15,10 +17,15 @@ use super::{location, migrate, schema, LedgerError, APPLICATION_ID};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::io::Read;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a connection waits for another process's write lock before `Busy`.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a write (a write transaction or a writable open) keeps trying when another process
+/// holds the lock: each attempt waits [`BUSY_TIMEOUT`], and attempts repeat until this total has
+/// passed. Past it the call answers [`LedgerError::Busy`].
+pub const WRITE_BUSY_TOTAL: Duration = Duration::from_secs(30);
 
 /// The name `register` gives its half-built file: `.creating-<pid>-<n>`. A writer that died
 /// leaves one behind; [`super::recover::stale_temp`] reports those (it never removes them).
@@ -120,19 +127,73 @@ impl WriteLedger {
     /// `Err` (or a panic) rolls everything back. `f` gets the transaction and the DB clock
     /// (`unixepoch()` read right after the lock was won, seconds). Use that value for every
     /// time column of the transaction, never the process clock. When another process holds the
-    /// write lock past [`BUSY_TIMEOUT`] the call returns [`LedgerError::Busy`] without running `f`.
+    /// write lock past [`BUSY_TIMEOUT`] the start is tried again (after a pause of 10 to 50 ms)
+    /// until [`WRITE_BUSY_TOTAL`] has passed; then the call returns [`LedgerError::Busy`] without
+    /// running `f`. `f` runs at most once, and a `Busy` from the commit is not tried again.
     pub fn with_write_tx<T>(
         &mut self,
         f: impl FnOnce(&Transaction<'_>, i64) -> Result<T, LedgerError>,
     ) -> Result<T, LedgerError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let now: i64 = tx.query_row("SELECT unixepoch()", [], |row| row.get(0))?;
-        let out = f(&tx, now)?;
-        tx.commit()?;
+        self.with_write_tx_within(BUSY_TIMEOUT, WRITE_BUSY_TOTAL, f)
+    }
+
+    /// [`with_write_tx`](Self::with_write_tx) with the wait of one attempt and the total wait given
+    /// (the seam the tests use to keep both short).
+    fn with_write_tx_within<T>(
+        &mut self,
+        attempt: Duration,
+        total: Duration,
+        f: impl FnOnce(&Transaction<'_>, i64) -> Result<T, LedgerError>,
+    ) -> Result<T, LedgerError> {
+        self.conn.busy_timeout(attempt)?;
+        let out: Result<T, LedgerError> = (|| {
+            // Only the start of the transaction is tried again: `f` has not run while it answers
+            // `Busy`. A `Busy` from `commit` below is never tried again, because `f` already ran.
+            let tx = retry_busy(Instant::now(), total, || {
+                Ok(Transaction::new_unchecked(
+                    &self.conn,
+                    TransactionBehavior::Immediate,
+                )?)
+            })?;
+            let now: i64 = tx.query_row("SELECT unixepoch()", [], |row| row.get(0))?;
+            let out = f(&tx, now)?;
+            tx.commit()?;
+            Ok(out)
+        })();
+        let restored = self.conn.busy_timeout(BUSY_TIMEOUT);
+        let out = out?;
+        restored?;
         Ok(out)
     }
+}
+
+/// Runs `step` again each time it answers [`LedgerError::Busy`], with a short pseudo-random pause
+/// (10 to 50 ms) between tries, until `total` has passed since `start`; then the `Busy` is the
+/// answer. Any other answer, `Ok` or not, is returned at once. The caller makes sure a `Busy`
+/// from `step` means that nothing it must not repeat has happened.
+fn retry_busy<T>(
+    start: Instant,
+    total: Duration,
+    mut step: impl FnMut() -> Result<T, LedgerError>,
+) -> Result<T, LedgerError> {
+    loop {
+        match step() {
+            Err(LedgerError::Busy) if start.elapsed() < total => {
+                std::thread::sleep(retry_pause());
+            }
+            other => return other,
+        }
+    }
+}
+
+/// A pause of 10 to 50 ms, spread by the clock's nanoseconds and the process id so that processes
+/// that met the same lock do not come back at the same moment (no random-number crate needed).
+fn retry_pause() -> Duration {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::from(d.subsec_nanos()));
+    let mixed = (nanos ^ (u64::from(std::process::id()) << 7)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    Duration::from_millis(10 + (mixed >> 32) % 41)
 }
 
 /// The key of an event that has no natural identity: `<kind>:<card_id or 0>:<32 hex digits>`,
@@ -180,17 +241,36 @@ pub fn open_read_only_within(
 /// a backup copy beside it ([`migrate::upgrade_done_guard`]); the open fails, and the ledger is
 /// left as it was, when that cannot be done. A HOME that [`check_ready`] refuses is not opened.
 pub fn open_write(home: &Path, project_id: &str) -> Result<WriteLedger, LedgerError> {
+    open_write_within(home, project_id, BUSY_TIMEOUT, WRITE_BUSY_TOTAL)
+}
+
+/// [`open_write`] with the wait of one attempt and the total wait given (the seam the tests use).
+fn open_write_within(
+    home: &Path,
+    project_id: &str,
+    attempt: Duration,
+    total: Duration,
+) -> Result<WriteLedger, LedgerError> {
     let path = location::ledger_path(home, project_id)?;
     check_ready(home, project_id)?;
-    let (mut conn, _) = open_at(&path, project_id, true)?;
-    let done_guard_upgrade =
-        migrate::upgrade_done_guard(&mut conn, &path)?.map(|upgraded| upgraded.backup);
+    // Every step that can meet another process's lock is tried again on its own within the one
+    // total, so a step that already finished (and told the person about it) is never run twice.
+    let start = Instant::now();
+    let (mut conn, _) = retry_busy(start, total, || {
+        open_at_timeout(&path, project_id, true, attempt)
+    })?;
+    let done_guard_upgrade = retry_busy(start, total, || {
+        migrate::upgrade_done_guard(&mut conn, &path)
+    })?
+    .map(|upgraded| upgraded.backup);
     // The index of events by card and kind (SPEC-20261126-card-next-speed): a ledger made before
     // it gets it on the first writable open; nothing else is touched and no word is printed.
-    migrate::ensure_event_index(&conn)?;
+    retry_busy(start, total, || migrate::ensure_event_index(&conn))?;
     // A `card_link` that takes only github and gitlab hosts gets the host `other`
     // (SPEC-20261218-card-pr-merged-record): a rebuild after a backup, once per ledger.
-    if let Some(upgraded) = migrate::upgrade_card_link_hosts(&mut conn, &path)? {
+    if let Some(upgraded) = retry_busy(start, total, || {
+        migrate::upgrade_card_link_hosts(&mut conn, &path)
+    })? {
         eprintln!(
             "moai: the ledger's pull request links now accept any code host; the old ledger is kept at {}",
             upgraded.backup.display()
@@ -502,5 +582,102 @@ fn meta_lookup_error(e: rusqlite::Error) -> LedgerError {
             LedgerError::Unavailable(format!("the ledger has no project id ({text})"))
         }
         other => LedgerError::Io(format!("the project id could not be read ({other})")),
+    }
+}
+
+#[cfg(test)]
+mod busy_retry_tests {
+    //! SPEC-20261219-ledger-busy-retry AC-1 to AC-4: a second raw connection holds a lock for a
+    //! controlled time while the call under test waits with short per-attempt and total waits.
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A temporary HOME with one registered ledger.
+    fn ledger_home() -> (tempfile::TempDir, std::path::PathBuf) {
+        let home = tempfile::tempdir().unwrap();
+        register(home.path(), "demo").unwrap();
+        let path = location::ledger_path(home.path(), "demo").unwrap();
+        (home, path)
+    }
+
+    /// Another connection that holds `begin` (`BEGIN IMMEDIATE` blocks writers, `BEGIN
+    /// EXCLUSIVE` blocks readers too) and lets go after `hold`, from its own thread.
+    fn hold_lock(path: &Path, begin: &str, hold: Duration) -> std::thread::JoinHandle<()> {
+        let blocker = Connection::open(path).unwrap();
+        blocker.execute_batch(begin).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(hold);
+            blocker.execute_batch("COMMIT").unwrap();
+        })
+    }
+
+    #[test]
+    fn a_write_waits_past_one_busy_wait_and_runs_once() {
+        let (home, path) = ledger_home();
+        let mut w = open_write(home.path(), "demo").unwrap();
+        let released = hold_lock(&path, "BEGIN IMMEDIATE", Duration::from_millis(600));
+        let runs = AtomicUsize::new(0);
+        let out = w.with_write_tx_within(
+            Duration::from_millis(100),
+            Duration::from_secs(20),
+            |_, _| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        released.join().unwrap();
+        assert!(
+            out.is_ok(),
+            "the write finishes once the lock is let go: {out:?}"
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "the closure runs once");
+    }
+
+    #[test]
+    fn a_write_past_the_total_wait_answers_busy_and_never_runs() {
+        let (home, path) = ledger_home();
+        let mut w = open_write(home.path(), "demo").unwrap();
+        let total = Duration::from_millis(600);
+        let released = hold_lock(&path, "BEGIN IMMEDIATE", Duration::from_secs(3));
+        let runs = AtomicUsize::new(0);
+        let began = Instant::now();
+        let out = w.with_write_tx_within(Duration::from_millis(100), total, |_, _| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        let waited = began.elapsed();
+        released.join().unwrap();
+        assert!(matches!(out, Err(LedgerError::Busy)), "got {out:?}");
+        assert_eq!(runs.load(Ordering::SeqCst), 0, "the closure never runs");
+        assert!(
+            waited >= total,
+            "it tried again until the total wait passed ({waited:?} < {total:?})"
+        );
+    }
+
+    #[test]
+    fn an_open_waits_past_one_busy_wait() {
+        let (home, path) = ledger_home();
+        let released = hold_lock(&path, "BEGIN EXCLUSIVE", Duration::from_millis(600));
+        let out = open_write_within(
+            home.path(),
+            "demo",
+            Duration::from_millis(100),
+            Duration::from_secs(20),
+        );
+        released.join().unwrap();
+        assert!(out.is_ok(), "the open finishes once the lock is let go");
+    }
+
+    #[test]
+    fn a_reader_keeps_its_own_wait() {
+        let (home, path) = ledger_home();
+        let released = hold_lock(&path, "BEGIN EXCLUSIVE", Duration::from_secs(2));
+        let out = open_read_only_within(home.path(), "demo", Duration::from_millis(100));
+        released.join().unwrap();
+        assert!(
+            matches!(out, Err(LedgerError::Busy)),
+            "a reader gives up after its own wait and does not try again"
+        );
     }
 }
