@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261219-merged-branch-gc
 title: "워크트리를 지울 때 머지된 그 브랜치도 함께 지워요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-19
+approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 11:55 KST: SPEC-20261219-merged-branch-gc 1판, D-1~D-4 그대로, 리더 채팅 AskUserQuestion '승인'", digest: "sha256:506307e3967d21a54996e29340e863198df469f3d5783160ea77caff413cd42d"}
 ---
 
 # 워크트리를 지울 때 머지된 그 브랜치도 함께 지워요
@@ -24,6 +25,10 @@ created: 2026-12-19
 ## Docs
 
 `worktree-remove-apply`의 답에 워크트리마다 `branch` 항목이 더해져요(`deleted`, `kept`, `absent`, `failed`와 이름, 팁, 이유). `worktree-remove-plan`의 `remove` 후보에는 `branch_merged`가 더해져서, 미리보기에서 어느 브랜치가 따라 지워질 수 있는지 보여요. 예: 머지된 브랜치를 쓰던 워크트리를 지우면 `branch: {status: deleted}`가 나오고, 머지 안 된 브랜치는 `kept`와 `not_merged`로 남아요. 이미 쌓인 브랜치는 지금처럼 `branch-gc-plan` → `branch-gc-apply`로 정리해요.
+
+## Interview
+
+- Q1: 이 SPEC 1판(REQ-1~9·D-1~D-4)을 승인할까요? → A: 승인 — 리더 채팅 질문 2026-12-19 11:55 KST, C-760의 USER-DECISION 노트(approval_digest sha256:506307e3967d21a54996e29340e863198df469f3d5783160ea77caff413cd42d).
 
 ## Non-goals
 
