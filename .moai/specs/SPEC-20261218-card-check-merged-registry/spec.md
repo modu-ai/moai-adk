@@ -59,4 +59,11 @@ none: 바뀌는 것은 카드 체크의 summary 한 단어와 READY 인용뿐이
 
 ## Result
 
-(구현 뒤 채워요.)
+- 커밋: `c40c2fa48b`(빨간 테스트), `c0d8ad0f83`(구현), `e9a9a9e9f5`(등록부 항목).
+- 구현: `src/check_affected/merged.rs`(새 파일)가 통합 브랜치 로컬 팁과 head를 landcore `merge_tree`와 `commit_tree`로 합치고, `<out>/merged`에 분리된 워크트리를 만들어요. `repo_scans::needed_between`(이제 `pub`)이 고른 항목 중 `cargo`로 시작하는 검사만 같은 heavy slot에서 돌리고, 로그는 `<out>/merged-NN.log`에 남겨요. 끝나면 폴더를 지우는데, 정확히 `<out>/merged`이고 링크가 아니며 부모가 `<out>`일 때만 지워요.
+- summary 한 줄의 ` result=` 바로 앞에 `merged=pass|fail:<id들>|none|conflict|not_run:<이유>`가 붙어요. `result=`는 계속 head 쪽 단계만으로 정해요(사용자 선택 A: 알림만).
+- 등록부: `tools/repo_scans.json`에 `help-table-names-every-command`와 `card-land-boundary-keys` 두 항목을 더했어요. `card_floor_walk`는 이미 등록돼 있었어요. 기존 테스트는 새 단어에 맞춰 고쳤어요: `tests/check_affected_modes_cli.rs`(줄 끝이 `merged=not_run:head_fail result=FAIL`), `tests/check_affected_tmpdir.rs`(알려진 단어에 `merged` 추가).
+- AC-1 ~ AC-3, AC-5, AC-6: met — `cargo test --test check_affected_binary_tests merged_registry`(5 passed)와 `cargo test --lib check_affected::merged`(7 passed).
+- AC-4: met — `cargo test --test repo_scans_table`(34 passed), `cargo test --bin moai help_table_names_every_command_once`, `cargo test --test card card_land_boundary_cli::`(15 passed). `check_affected_modes_cli`(18)와 `check_affected_tmpdir`(8)도 통과했어요.
+- SPEC 글과 다른 점: (1) 합친 트리 단계는 head 쪽이 통과했을 때만 돌고, 아니면 `merged=not_run:head_<fail|stale|not_run>`이에요. (2) 재사용한 실행은 `merged=not_run:reused`예요. (3) 첫 단어가 `cargo`인 검사만 돌아요. (4) 단계는 카드 선택(`chosen.card.is_some()`)에 걸려서, `selection=card` 단어가 없는 넓은 카드 선택에도 돌아요.
+- 알려진 한계: 재사용 경로(`merged=not_run:reused`)는 테스트가 없어서 검증하지 못했어요. `card_check: actions` 러너는 로컬 팁이 없어 `merged=not_run:no_tip`이 돼요. 선택된 항목은 합친 워크트리에서 처음부터 빌드해요(차가운 빌드).
