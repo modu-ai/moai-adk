@@ -91,4 +91,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 채워요.)
+- 구현: `src/ledger/open.rs`에 `WRITE_BUSY_TOTAL`(30초), `retry_busy`, `retry_pause`(시계 나노초와 pid로 고른 10~50ms 쉼)를 더했어요. `with_write_tx`는 `with_write_tx_within(BUSY_TIMEOUT, WRITE_BUSY_TOTAL, f)`를 부르고, `f`가 돌기 전의 `BEGIN IMMEDIATE`만 다시 시도해요. 커밋은 다시 시도하지 않아요. `open_write`는 `open_write_within`을 부르고, 열기·`upgrade_done_guard`·`ensure_event_index`·`upgrade_card_link_hosts`를 각각 따로 하나의 공유 전체 시간 안에서 다시 시도해요. 그래서 끝난 업그레이드를 두 번 돌리지 않아요. 읽기 전용 열기와 `BUSY_TIMEOUT`은 건드리지 않았어요.
+- 테스트(AC-1~AC-4): `ledger::open::busy_retry_tests`의 `a_write_waits_past_one_busy_wait_and_runs_once`, `a_write_past_the_total_wait_answers_busy_and_never_runs`, `an_open_waits_past_one_busy_wait`, `a_reader_keeps_its_own_wait`가 4건 통과해요. `--lib ledger::`는 61건 통과해요(moai-impl이 돌렸고 exit 0). 가드 뮤턴트는 각각 이름 붙은 테스트만 빨갛게 해요(exit 101). 전체 대기를 4분의 1로 줄이면 AC-2 테스트, 재시도 조건을 `false &&`로 바꾸면 AC-1·AC-2·AC-3 테스트, 열기 단계의 재시도를 빼면 AC-3 테스트, 읽기에 재시도를 더하면 AC-4 테스트가 빨개져요.
+- 위험 경로(throwaway HOME에서 별도 sqlite3 프로세스가 `BEGIN IMMEDIATE`를 쥔 채 새 debug 바이너리의 `moai card add`를 실행): 9초 보유는 `card add`가 exit 0이고, 보유가 풀린 뒤에 카드 1건이 쓰였어요(5초 한 번의 대기를 넘겨 기다렸어요). 40초 보유는 32초 뒤 exit 1과 `ledger busy ... retryable: true`로 답했고 카드는 쓰이지 않았어요. 최대 대기는 전체 30초에 마지막 시도 한 번(최대 5초)이 더해져 약 35초예요. 한 시도는 끝까지 기다린 뒤에 상한을 검사해요.
+- 확인하지 않은 것: AC-5(`card_cli::six_adds_at_once_all_land_with_six_different_numbers`)와 AC-6(`check affected --card`)은 부모 세션이 제출할 때 돌리고 READY 노트에 기록해요. 이 Result는 그 결과를 주장하지 않아요. Windows에서의 효과는 주장하지 않고, 다음 Windows 랜딩 게이트에서 확인해요.
