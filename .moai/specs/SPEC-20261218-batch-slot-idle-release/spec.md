@@ -81,3 +81,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: 검사하지 않는 동안 슬롯을 돌려줄지(선택지 1), 기록만 바로잡고 슬롯은 배치 끝까지 쥘지(선택지 2), 보류할지(선택지 3) → A: 선택지 1 승인, SPEC 1판 그대로 (2026-12-18 11:51 KST, 사용자. 리더 노트 15712). SPEC-20261206-batch-landing-reuse REQ-3 변경이 승인 범위에 들어 있어요.
+
+## Result
+
+- 구현: `src/heavy_slot.rs`가 슬롯 기록에 `phase`(`checking`)를 쓰고 `status`가 읽어요. `phase`가 없는 옛 기록은 지금과 같이 읽어요. `src/card/land/batch.rs`는 컴파일 검사가 끝나면 슬롯을 돌려주고, 게이트가 답하지 않아 로컬 넓은 검사가 필요할 때만 앞자리로 다시 받아요. `src/card/land/ci_gate.rs`의 `before_wait` 콜백은 푸시 뒤 대기 직전에만 슬롯을 돌려줘요.
+- 테스트(AC-1~AC-5): `land_gate_green_holds_no_slot_while_the_gate_runs`, `land_gate_fallback_takes_the_slot_again_for_the_local_check`, `land_gate_fallback_refuses_when_the_slot_cannot_be_taken_again`, `phase_tests::a_record_states_its_phase_and_an_old_record_without_one_reads_as_before`, `phase_tests::status_never_counts_an_ended_check_as_held`. `tests/heavy_slot_share_cli.rs`의 키 집합 핀은 `phase`를 이름으로 더 좁게 고정했어요(기존 단언을 약하게 하지 않았어요).
+- 카드 체크(AC-6): `moai check affected --card <base>..<head>`가 `result=PASS`예요. `diff_check`·`fmt`·`ledger`·`clippy`·`windows_clippy`·`test` 단계가 모두 exit 0이에요. Windows 테스트 실행은 Mac에서 주장하지 않아요(`windows_clippy`는 컴파일 검사까지예요).
+- 확인하지 않은 것: GitHub 게이트 경로는 로컬에서 돌려 볼 수 없어요. 효과는 다음 랜딩 배치의 슬롯 기록(`phase`, 점유 시간)으로 관측하기 전까지 주장하지 않아요.
