@@ -763,29 +763,10 @@ fn a_re_registered_old_holder_never_reviews() {
     assert!(assignments(&w, &card).is_empty());
 }
 
-/// AC-10 (REQ-5, REQ-12): the flow text names the order (`card land-queue`, then `card rejoin`
-/// for `needs_resolution`, then the reviewer's `card verdict`, then the landing) and the help of
-/// `card rejoin` is there. The flow text and the command are the second and third pass.
+/// AC-10 (REQ-5, REQ-12): the help of `card rejoin` is there. The flow text that names the order
+/// is pinned by `tests/next_flow_skill_scan.rs`, which the repo scan table lists as a reader.
 #[test]
-fn the_flow_text_and_help_name_the_order() {
-    let flow = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/references/flows/next-flow.md"),
-    )
-    .unwrap();
-    let at = |needle: &str| {
-        flow.find(needle)
-            .unwrap_or_else(|| panic!("next-flow.md names no `{needle}`"))
-    };
-    let queue = at("card land-queue");
-    let rejoin = flow[queue..]
-        .find("card rejoin")
-        .map(|i| i + queue)
-        .expect("next-flow.md names no `card rejoin` after `card land-queue`");
-    let verdict = flow[rejoin..]
-        .find("card verdict")
-        .map(|i| i + rejoin)
-        .expect("next-flow.md names no `card verdict` after `card rejoin`");
-    assert!(flow[verdict..].contains("land"), "the landing follows");
+fn the_help_names_the_rejoin_flags() {
     let w = World::new();
     let out = w.card(Some(S_LEAD), &["rejoin", "--help"]);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
