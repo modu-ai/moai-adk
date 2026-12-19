@@ -154,7 +154,9 @@ impl World {
                 "take",
                 name,
                 "--worktree",
-                "/work/tree",
+                // A folder that exists on every platform: `card take` refuses a worktree that
+                // is not an existing folder, and a fixed POSIX path is none on Windows.
+                &self.p,
                 "--branch",
                 "card/host-record",
             ],
@@ -346,7 +348,7 @@ fn no_host_option_on_take_or_verdict() {
             "take",
             &name,
             "--worktree",
-            "/work/tree",
+            &w.p,
             "--branch",
             "card/host-record",
             "--host",
