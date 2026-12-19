@@ -1731,6 +1731,11 @@ impl FixtureRun {
             .env("HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // The launcher adds the lane variables only when the caller lacks them
+            // (SPEC-20261215-lane-foreground REQ-3); removing them keeps the record the same
+            // inside a lane and on a CI runner.
+            .env_remove("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
+            .env_remove("BASH_MAX_TIMEOUT_MS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -547,6 +547,24 @@ fn glm_alias_pinned(r: &SessionRequest) -> Result<Option<String>, String> {
 // @cc:careful never pass this on `cc`: it also turns MCP tool search off, so every MCP tool
 // loads upfront on a direct Anthropic connection (card C-1104, GitHub #3260, decision 342).
 pub const HOST_ENV: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")];
+/// The two pairs only a lane launch adds (SPEC-20261215-lane-foreground REQ-1 and REQ-2): Claude
+/// Code then runs long commands in the foreground, where the lane's screen shows them, and lets
+/// one command take up to an hour.
+const LANE_ENV: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+    ("BASH_MAX_TIMEOUT_MS", "3600000"),
+];
+
+/// The [`LANE_ENV`] pairs this launch adds: none unless it is a lane (`-a`, resumed or not, or
+/// the agent role), and never a name the caller's environment already carries, an empty value
+/// included — unlike [`HOST_ENV`], the caller's own value wins (REQ-3).
+fn lane_env(r: &SessionRequest) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let lane = r.role.as_deref() == Some("agent")
+        || (r.role.is_none() && r.first_input.as_deref() == Some(FIRST_INPUT_AGENT));
+    LANE_ENV
+        .into_iter()
+        .filter(move |(name, _)| lane && std::env::var_os(name).is_none())
+}
 /// The z.ai MCP server reads the same key under this name; the launcher passes it along.
 pub const GLM_MCP_KEY_VAR: &str = "Z_AI_API_KEY";
 /// Taken from the caller's environment, else from a key file (#2359). The value is passed to
@@ -1396,7 +1414,8 @@ fn compose_resolved(
         });
         }
     }
-    let mut env_keys: Vec<&str> = Vec::new();
+    // The lane env (SPEC-20261215-lane-foreground) applies on every host; HOST_ENV stays glm only.
+    let mut env_keys: Vec<&str> = lane_env(r).map(|(k, _)| k).collect();
     let mut key_source: Option<String> = None;
     // The moved-folder warning of the glm arm (REQ-5, REQ-6 of
     // SPEC-20261202-key-cli-usability): set only when the launch's own vault read fell
@@ -1629,6 +1648,9 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
         // caller's own CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS loses on this host only.
         command.envs(HOST_ENV);
     }
+    // The lane env on every host (SPEC-20261215-lane-foreground): only the pairs the caller
+    // did not set itself, so the caller's own value wins.
+    command.envs(lane_env(r));
     let status = command
         .status()
         .map_err(|e| format!("cannot start {}: {e}", argv[0]))?;
