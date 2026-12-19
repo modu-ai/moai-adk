@@ -4,6 +4,7 @@ title: "heavy-slot 대기열: 같은 등급 안에서 테스트 대상이 적은
 status: draft
 revision: 1
 created: 2026-12-19
+approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 12:12 KST: SPEC-20261219-queue-size-order 1판, D-1~D-4 그대로, 리더 채팅 AskUserQuestion '승인'", digest: "sha256:61de35b6c28fd130627d201e1a9bd58f45e2738ff58e123853862f900e05890a"}
 ---
 
 # heavy-slot 대기열: 같은 등급 안에서 테스트 대상이 적은 검사가 먼저
