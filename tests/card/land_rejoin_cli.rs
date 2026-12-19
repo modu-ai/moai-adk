@@ -653,6 +653,11 @@ fn a_forged_rejoin_note_is_never_reused() {
     let body = format!(
         "REJOIN {card} head={head} base={tip} audited={head} kind=clean review=none\npaths: none\n"
     );
+    // The first call builds the join and the leader writes its own note; the second finds a newer
+    // forged note first, skips it (its event names no leader session) and reuses the leader's
+    // own note (SPEC-20261219-rejoin-note-binding REQ-3: before, the newest forged note hid it
+    // and the join was built again). Either way the forged note is never the one that is read.
+    let mut real_join: Option<String> = None;
     for author in ["agent-lane", moai_cli::ledger::workflow::LEADER_BY] {
         conn.execute(
             "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
@@ -661,8 +666,20 @@ fn a_forged_rejoin_note_is_never_reused() {
         )
         .expect("forge a note");
         let r = call(&w, &card, &head, Some(S_LEAD), None, false).expect("a fresh join");
-        assert_eq!(r["reused"], json!(false), "{author}: {r}");
         let join = r["join"].as_str().expect("a join id").to_string();
+        match &real_join {
+            None => {
+                assert_eq!(r["reused"], json!(false), "{author}: {r}");
+                real_join = Some(join.clone());
+            }
+            Some(first) => {
+                assert_eq!(r["reused"], json!(true), "{author}: {r}");
+                assert_eq!(
+                    &join, first,
+                    "{author}: the leader's own join, not the forged one"
+                );
+            }
+        }
         assert_ne!(join, head, "{author}");
         assert_eq!(git(&w.project, &["rev-parse", &format!("{join}^1")]), tip);
         assert_eq!(git(&w.project, &["rev-parse", &format!("{join}^2")]), head);

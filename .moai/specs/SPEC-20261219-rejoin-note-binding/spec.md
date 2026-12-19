@@ -50,7 +50,7 @@ approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 18:57 K
 ## Scope
 
 - write: `.moai/specs/SPEC-20261219-rejoin-note-binding/**`
-- write (승인 뒤): `src/card/work.rs`(`note_at` 의 REJOIN 본문 거절), `src/card/land/rejoin.rs`(`newest_rejoin_note` 의 세션 확인), `src/card/auditor_candidates.rs`(`ready_range` 의 세션 확인), `src/card/land/batch.rs`(리더 세션 목록을 돌려주는 작은 함수 하나, 기존 판단은 그대로), `tests/card/rejoin_note_binding.rs`(새 파일)와 `tests/card/main.rs`(모듈 한 줄, `tables` 게이트가 요구해요)
+- write (승인 뒤): `src/card/work.rs`(`note_at` 의 REJOIN 본문 거절), `src/card/land/rejoin.rs`(`newest_rejoin_note` 의 세션 확인), `src/card/auditor_candidates.rs`(`ready_range` 의 세션 확인), `src/card/land/batch.rs`(리더 세션 목록을 돌려주는 작은 함수 하나, 기존 판단은 그대로), `src/card/review_brief.rs`·`src/card/wait.rs`·`src/card/roles.rs`(`ready_range` 호출처, 리더 세션 목록을 넘겨요; 구현 중 확인하고 리더가 2026-12-19 범위에 더했어요), `tests/card/land_rejoin_cli.rs`(`a_forged_rejoin_note_is_never_reused` 의 두 번째 반복 기대 한 줄, 승인된 REQ-3 이 옛 동작을 바꿔서 더했어요), `tests/card/rejoin_note_binding.rs`(새 파일)와 `tests/card/main.rs`(모듈 한 줄, `tables` 게이트가 요구해요)
 - shared (line lease): `src/main.rs` 와 `src/help.rs`·골든 도움말은 도움말이 바뀔 때만 (바뀌지 않을 계획이에요)
 - read-only: `src/lane_registry.rs`(`session_entries`), `src/ledger/workflow.rs`(`add_note`)
 - forbidden: 사용자의 설정 파일, `skills/**`, 세션 등록 항목 스키마, 이 목록 밖의 파일

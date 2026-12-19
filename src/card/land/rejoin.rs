@@ -155,7 +155,7 @@ pub(crate) fn build(
                 "{name} is {state}: only a card in `review` has a head to put on the tip"
             )));
         }
-        if !known_head(conn, card_id, head)? {
+        if !known_head(project, conn, card_id, head)? {
             return Err(unchanged(format!(
                 "{head} is neither a head the card has a verdict for nor the head of its newest \
                  READY note"
@@ -456,7 +456,7 @@ fn keep(project: &Path, card: &str, join: &str) -> Result<()> {
 }
 
 /// Whether `head` is one the card has a verdict for, or the head its newest hand-back note names.
-fn known_head(conn: &Connection, card_id: i64, head: &str) -> Result<bool> {
+fn known_head(project: &Path, conn: &Connection, card_id: i64, head: &str) -> Result<bool> {
     let verdicts: i64 = conn
         .query_row(
             "SELECT count(*) FROM event WHERE card_id = ?1 AND kind = ?2 \
@@ -468,7 +468,8 @@ fn known_head(conn: &Connection, card_id: i64, head: &str) -> Result<bool> {
     if verdicts > 0 {
         return Ok(true);
     }
-    Ok(auditor_candidates::ready_range(conn, card_id)?.is_some_and(|range| range.head == head))
+    Ok(auditor_candidates::ready_range(project, conn, card_id)?
+        .is_some_and(|range| range.head == head))
 }
 
 /// The newest `REJOIN` note of the card, its first 2000 characters, that a leader session wrote

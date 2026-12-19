@@ -102,24 +102,41 @@ pub(super) fn is_rejoin_note(body: &str) -> bool {
 /// The newest hand-back note (`LANE-READY-INTEGRATION`, `REPAIRED`, `READY` or the `REJOIN` of a
 /// join) of the card that names a head: that head and its base. The same notes, read the same
 /// way, as the plan's `ready_heads`, with the `REJOIN` note added.
-pub(super) fn ready_range(conn: &Connection, card_id: i64) -> Result<Option<Range>> {
+///
+/// A `REJOIN` note counts only when the session its `card.note` event names is a session of a
+/// registered leader entry or one of its earlier ones (SPEC-20261219-rejoin-note-binding REQ-5):
+/// the `author` of a note is a name anyone can sign with. A note by another session, by none, or
+/// read while the registry cannot be read, is skipped, and it hides no older note.
+pub(super) fn ready_range(
+    project: &Path,
+    conn: &Connection,
+    card_id: i64,
+) -> Result<Option<Range>> {
+    let leaders = crate::card::land::batch::leader_session_ids(project, None).unwrap_or_default();
     let mut stmt = conn
         .prepare(
-            "SELECT substr(body, 1, ?2) FROM card_note \
-              WHERE card_id = ?1 AND origin = 'local' \
-                AND (body LIKE '%READY%' OR body LIKE '%REPAIRED%' OR body LIKE 'REJOIN %') \
-              ORDER BY note_id",
+            "SELECT substr(n.body, 1, ?2), json_extract(e.payload, '$.session') \
+               FROM card_note n \
+               LEFT JOIN event e ON e.card_id = n.card_id AND e.kind = 'card.note' \
+                                AND json_extract(e.payload, '$.note_id') = n.note_id \
+              WHERE n.card_id = ?1 AND n.origin = 'local' \
+                AND (n.body LIKE '%READY%' OR n.body LIKE '%REPAIRED%' \
+                     OR n.body LIKE 'REJOIN %') \
+              ORDER BY n.note_id",
         )
         .map_err(db)?;
     let rows = stmt
         .query_map(rusqlite::params![card_id, NOTE_READ_CHARS as i64], |r| {
-            r.get::<_, String>(0)
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
         })
         .map_err(db)?;
     let mut out = None;
     for row in rows {
-        let body = row.map_err(db)?;
+        let (body, session) = row.map_err(db)?;
         if !hands_back(&body) && !is_rejoin_note(&body) {
+            continue;
+        }
+        if is_rejoin_note(&body) && !session.is_some_and(|s| leaders.contains(&s)) {
             continue;
         }
         // The newest note wins; a note with no head names nothing and hides no older one.
@@ -281,7 +298,7 @@ pub(super) fn evaluate_with(
     let assigned = assigned_auditor(conn, card_id)?;
     let range = match range_override {
         Some(range) => Some(range),
-        None => ready_range(conn, card_id)?,
+        None => ready_range(project, conn, card_id)?,
     };
     let (range_note, range_error, commit_by) = match &range {
         None => (Some("no_ready_range"), None, None),

@@ -1154,7 +1154,7 @@ fn head_disagreement(
     };
     let id = ledger::command::project_id_of(project)?;
     let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
-    let Some(range) = auditor_candidates::ready_range(ledger.conn(), card_id)? else {
+    let Some(range) = auditor_candidates::ready_range(project, ledger.conn(), card_id)? else {
         return Ok(None);
     };
     if range.head == route_head {

@@ -261,7 +261,7 @@ pub fn assign(
     let auditor: &str = &resolved;
     // The commit authors of the card's READY range, read before the write transaction so that
     // git never runs while the ledger is locked; a card with no READY range has none to check.
-    let range = auditor_candidates::ready_range(writer.conn(), card_id)?.map(|r| {
+    let range = auditor_candidates::ready_range(project, writer.conn(), card_id)?.map(|r| {
         let authors = auditor_candidates::commit_authors(project, &r);
         (r, authors)
     });

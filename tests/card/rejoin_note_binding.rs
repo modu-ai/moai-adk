@@ -417,3 +417,42 @@ fn reuse_a_note_of_a_previous_leader_session() {
         assert_eq!(r["note_id"].is_null(), listed, "listed={listed} {r}");
     }
 }
+
+/// AC-3 (REQ-5): the READY range that `card auditor-candidates` reads takes a `REJOIN` note only
+/// from a leader session. A forged `REJOIN` note newer than the READY note does not move the
+/// range; the same note written by the leader session does.
+#[test]
+fn range_a_forged_rejoin_note_does_not_move_the_range() {
+    let w = World::new();
+    let card = w.review_card("apps/r/");
+    let (ready, joined, base) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+    forge(
+        &w,
+        &card,
+        "agent-lane",
+        Some(S_A),
+        &format!("LANE-READY-INTEGRATION {card} head={ready}\nbase={base}\n"),
+    );
+    let rejoin = format!(
+        "REJOIN {card} head={joined} base={base} audited={ready} kind=clean review=none\npaths: none\n"
+    );
+    let range_head = |w: &World| -> Value {
+        let out = w.card(Some(S_LEAD), &["auditor-candidates", &card]);
+        let answer = super::card_land_batch_cli::result(&out);
+        answer["range"]["head"].clone()
+    };
+    assert_eq!(range_head(&w), json!(ready));
+    forge(&w, &card, "leader", Some(S_A), &rejoin);
+    forge(&w, &card, "leader", None, &rejoin);
+    assert_eq!(
+        range_head(&w),
+        json!(ready),
+        "a forged note moved the range"
+    );
+    forge(&w, &card, "leader", Some(S_LEAD), &rejoin);
+    assert_eq!(
+        range_head(&w),
+        json!(joined),
+        "the leader's own note counts"
+    );
+}
