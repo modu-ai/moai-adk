@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261219-ledger-busy-retry
 title: "레저 쓰기가 busy를 만나면 상한 안에서 다시 시도하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-19
 approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 19:46 KST: SPEC-20261219-ledger-busy-retry 1판, 안 ① (한 번 5초, 모두 합쳐 30초까지 다시 시도), 리더 채팅 AskUserQuestion '①으로 승인'", digest: "sha256:fd5e918b9acd7501bd379d4b81a73f2b744317d4a18853ad49cf6bd7262c8bcb"}
