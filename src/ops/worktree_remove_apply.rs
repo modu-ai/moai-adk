@@ -9,8 +9,16 @@ use std::path::PathBuf;
 /// Act on a `worktree-remove-plan` (SPEC-20261201-worktree-remove-confirm): recomputes the
 /// plan with the same inputs, refuses before any write unless its digest equals
 /// `--plan-digest`, then removes each listed worktree (`git worktree remove` without
-/// `--force`; the branch stays) after re-checking it right before the removal, and runs
-/// `git worktree prune` once when at least one entry was removed. `--permission-reference`
+/// `--force`) after re-checking it right before the removal, and runs
+/// `git worktree prune` once when at least one entry was removed. After that prune the branch of
+/// each removed worktree goes too (SPEC-20261219-merged-branch-gc) — `git branch -d` only, and
+/// only when the `branch-gc-plan` rules, read once after the removals, list it as `delete`:
+/// merged into the integration ref, checked out nowhere, named by no active card reservation and
+/// not a preserved name. Each removed result carries a `branch` entry (`deleted`, `kept`, `absent`
+/// or `failed`, with the name, the tip and the reasons); a kept or failed branch never undoes the
+/// removal. A detached worktree has no branch (`absent`), and a call that removes nothing runs no
+/// branch command. The deleted branch's tip is inside the integration tip, so
+/// `git branch <name> <tip>` brings it back. `--permission-reference`
 /// is the reference of the user's confirmation of the list; the leader runs this command
 /// on the user's own machine only after that confirmation. A listed `node_modules` is read
 /// again and deleted, without following links, before the worktree goes.
