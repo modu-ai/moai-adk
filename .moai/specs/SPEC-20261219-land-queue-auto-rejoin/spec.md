@@ -105,3 +105,45 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | The review request is the changed lines of the join, `git diff --cc` or the shared paths | The card says "조인에서 바뀐 줄만"; a full re-review repeats the PASS | Name the whole range |
 | D-5 | The join's range for the candidate rule is `tip..join` | It holds only the card's own commits, so the authors of the tip's commits are not excluded for nothing | Use `audited head..join` |
 | D-6 | The join is kept by a ref under `refs/moai/rejoin/` | A commit object alone can be collected before its reviewer reads it | Keep the id in the note only |
+
+## Result
+
+범위: `912f92a56b47..08c1eee813ff`. 모두 헤드 `08c1eee813ff`에서 돌린 결과예요.
+
+- AC-1: met — `cargo test --locked --offline --test card land_rejoin_cli` 12개 통과 (`a_clean_stale_head_gets_a_join_and_a_ref`)
+- AC-2: met — 같은 실행 (`a_conflicting_head_needs_a_resolution_tree`)
+- AC-3: met — 같은 실행 (`the_rejoin_note_names_the_changed_lines_only`)
+- AC-4: met — 같은 실행 (`the_reviewer_is_never_an_author_or_an_old_holder`)
+- AC-5: met — 같은 실행 (`a_clean_join_is_reviewed_only_when_it_shares_a_file`)
+- AC-6: met — 같은 실행 (`the_queue_rejoins_a_clean_pick_and_names_a_conflicting_one`)
+- AC-7: met — 같은 실행 (`a_passed_join_is_picked_and_landed`)
+- AC-8: met — 같은 실행 (`the_preflight_writes_nothing`)
+- AC-9: met — 같은 실행 (`only_the_leader_session_rejoins`)
+- AC-10: met — AC가 적은 `land_rejoin_cli::the_flow_text_and_help_name_the_order`가 커밋된 흐름 문서(`git show HEAD:`)의 순서와 `card rejoin --help`의 플래그를 확인해요. 흐름 문서를 파일로 읽는 확인은 저장소 스캔 표에 올라 있는 `next_flow_skill_scan::flow_reference_names_the_rejoin_order`가 작업 파일에 대해 한 번 더 해요. `tests/fixtures/help/`의 고정 파일은 바꾸지 않았어요(`card rejoin` 고정 파일이 없어요).
+
+### 바꾼 파일
+
+- `src/card/land/rejoin.rs` (새 파일): 모듈 경로는 `card::rejoin`이고 `src/card/mod.rs`에서 `#[path]`로 이어요. `src/card/rejoin.rs`에 두었더니 `card_floor_walk`가 실패해서 tier 2 바닥 접두사 `src/card/land` 아래로 옮겼어요.
+- `src/card/mod.rs`, `src/card/land/queue.rs` (`rejoin_stale`: `rejoined`, `needs_resolution`, `rejoin_waiting`; `needs_resolution` pick마다 `needs_rejoin`에 `join_failed` 항목을 남겨요), `src/card/overlap.rs` (`tip_shared_files`), `src/card/auditor_candidates.rs` (`REJOIN` 노트를 `ready_range`, `evaluate_with`, `assign_for_join`이 읽어요), `src/ops/card.rs` (`Action::Rejoin`, `card line-lease`로 적용)
+- 테스트: `tests/card/land_rejoin_cli.rs`(12개), `tests/card/main.rs`, `tests/cli_success_terminal.rs`(`card rejoin` WALK 행), `tests/next_flow_skill_scan.rs`(흐름 순서 테스트; 실행 중에 `next-flow.md`를 읽는 테스트는 저장소 스캔 표에 올라야 해서 여기로 옮겼어요)
+- 문서: `skills/moai/references/flows/next-flow.md`(8189 -> 8163바이트), `skills/moai/workflows/leader.md`(10799 -> 10865바이트)
+
+### 보안 검토에서 고친 것
+
+`reused()`는 `REJOIN` 노트의 작성자가 리더이고 출처가 local이며 조인의 `^1`이 팁, `^2`가 head일 때만 노트를 믿어요 (`a_forged_rejoin_note_is_never_reused`).
+
+### 검증
+
+- `cargo test --locked --offline --test card land_rejoin_cli`: 12개 통과
+- `cargo clippy --offline --locked --all-targets -- -D warnings`: exit 0
+- `moai check affected --card 912f92a56b47..08c1eee813ff`: `result=PASS` (targets=182, selection=card, 요약 `target/check-affected-08c1eee813ff/summary.txt`). `target/check-affected-8eb71d2e5419`의 재실행이에요. 앞선 실행은 테스트 단계가 `card_floor_walk`에서 한 번 실패했고 위 이동으로 고쳤어요.
+- 위험 경로: 실제 바이너리로 던질 저장소에서 `card rejoin`을 돌렸어요(`target/throwaway/danger-rejoin-1` 깨끗한 조인, `danger-rejoin-3` 충돌 조인과 `--resolve-tree`). 조인 부모는 팁과 head, ref `refs/moai/rejoin/<card>/<join12>`가 남고 통합 팁은 그대로예요. 같은 호출을 되풀이하면 만든 조인을 재사용하고, preflight는 아무것도 쓰지 않아요. 리더가 아닌 세션과, 트리 없는 충돌, 커밋 id, 병합 안 된 merge-tree 결과는 거절돼요(충돌은 경로를 이름으로 알려요).
+- 가드 뮤턴트(모두 잡힘, exit 101): `reused`의 부모 루프, `newest_rejoin_note`의 작성자 AND, 리더 게이트, `--resolve-tree`의 충돌 표식 검사, 커밋 작성자 제외, `previous_sessions` 제외, `tip_shared_files` 비움, 큐 preflight 가드. 테스트하지 않은 것: 조인을 만든 세션 제외(`extra_authors`). 리더 세션은 레인이 아니라서 닿는 경우가 없어요.
+
+### 남은 것과 not_run
+
+- 카드 세트를 넘는 넓은 `check affected` 전체 집합은 돌리지 않았어요(not_run). Windows와 Linux 결과는 주장하지 않아요.
+- `card note`는 `REJOIN `으로 시작하는 레인의 노트 본문도 여전히 받아요. 믿지 않을 뿐이에요(위 보안 검토).
+- 조인 정보는 구조화된 이벤트가 아니라 자유 텍스트 노트에서 읽어요.
+- `docs/design-review/appendix/operations/card.md`(카드 연산 부록)는 바꾸지 않았어요.
+- 이 레인의 사고: 에이전트의 픽스처 스크립트가 실제 저장소에서 git 명령을 돌렸어요(HEAD가 main으로 옮겨졌고, 가지 `integ`, `integ-work`, `lane` 세 개와 가짜 레인 레지스트리 파일 하나가 남았어요). HEAD는 되돌렸고, 가지와 파일은 리더가 정리하도록 남겨 뒀어요.
