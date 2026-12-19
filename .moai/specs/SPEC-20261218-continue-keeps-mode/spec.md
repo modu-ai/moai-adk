@@ -49,3 +49,14 @@ approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질�
 ## Interview
 
 - none: 카드 본문과 리더의 관찰 노트 15584가 세 요건의 근거와 결정을 이미 담고 있어요.
+
+## Result
+
+Built on the tip `f16cbc6681`; the draft and approval commits were replayed from the earlier base `9952efa010`.
+
+- REQ-1: `continue_proof` (`src/lane_registry.rs`) refuses an entry of mode `leader` whose lease has not ended and writes nothing. Pinned by `continue_refuses_a_live_leader_entry`.
+- REQ-2, REQ-3: the continued entry keeps the mode of the replaced entry (`carried_mode`, already present, now pinned), and `register_with` refuses a `--mode` that differs from the entry's mode before anything is written. A entry with no recorded mode also refuses a given `--mode`. Pinned by `continue_keeps_the_mode_of_the_entry`.
+- REQ-4, REQ-5: `host_state_of` wraps the existing `host_wake::host_session_state` probe that `--lane-check` uses; only a live `agent` entry whose host session is absent resumes from any worktree, with the old id first in `previous_sessions`. A present or unreadable host session keeps the worktree proof. Pinned by `continue_takes_a_lane_whose_host_session_is_absent`.
+- Docs: the `--continue` text of `session-register --help` (`src/ops/session_register.rs`, added to the card scope after approval); no help fixture under `tests/fixtures/help/` holds it.
+- Not changed: `src/leader_round/registration.rs` (`holds_live_leader` needs no change because a live leader entry is refused and an ended one keeps its mode).
+- Checks run: the whole `session_registry_cli` target 47 passed, with `session_id_source`, `session_registry_owner_id`, `lane_team_names`, `lane_safe_to_reset` and `session_lane_check_cli` all passing; `cargo clippy --all-targets -D warnings` exit 0. Not run: Windows targets.
