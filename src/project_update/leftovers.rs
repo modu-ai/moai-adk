@@ -399,7 +399,9 @@ fn judge_folder(root: &Path, kind: Kind, rel: &str) -> Result<(), String> {
     }
 }
 
-/// The part of a folder's fact that says what it holds: a few entry names, never read.
+/// The part of a folder's fact that says what it holds: a few entry names, never read. A name
+/// that `has_secret_component` marks is never printed; the fact counts those names instead
+/// (SPEC-20261217-hook-security-cleanup REQ-10).
 fn held_phrase(dir: &Path) -> String {
     let mut names: Vec<String> = fs::read_dir(dir)
         .map(|rd| {
@@ -414,18 +416,28 @@ fn held_phrase(dir: &Path) -> String {
         n => {
             // File names are the project's, not ours (AUDIT #3117 E4): a long one is cut and a
             // control or direction character shows as `?`.
-            let shown = names
+            let (secret, plain): (Vec<&String>, Vec<&String>) = names
                 .iter()
-                .take(LEFTOVER_NAMES)
-                .map(|n| crate::card::input::echo(n))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let more = n.saturating_sub(LEFTOVER_NAMES);
-            if more > 0 {
-                format!("still holds {n} entries ({shown}, and {more} more)")
-            } else {
-                format!("still holds {n} entries ({shown})")
+                .partition(|n| go_state::has_secret_component(n));
+            let mut parts: Vec<String> = Vec::new();
+            if !plain.is_empty() {
+                parts.push(
+                    plain
+                        .iter()
+                        .take(LEFTOVER_NAMES)
+                        .map(|n| crate::card::input::echo(n))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
             }
+            let more = plain.len().saturating_sub(LEFTOVER_NAMES);
+            if more > 0 {
+                parts.push(format!("and {more} more"));
+            }
+            if !secret.is_empty() {
+                parts.push(format!("{} secret-shaped names not shown", secret.len()));
+            }
+            format!("still holds {n} entries ({})", parts.join(", "))
         }
     }
 }

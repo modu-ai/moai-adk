@@ -13,18 +13,48 @@
 //! the hook input `cwd` that has a `.git` entry, read from the file system without a process
 //! (the definition of the Bash boundary hook, so the two never disagree). A path in no checkout
 //! of that repository (a temporary folder, the scratchpad, the home state folder, the user's
-//! Claude folder) is not a check of this handler. The judgment never reads `permission_mode`, the
-//! environment, the network or the card ledger, and writes no file.
+//! Claude folder) is not a check of this handler.
+//!
+//! The one exception to "the `cwd` decides" is the checkout binding of
+//! SPEC-20261217-hook-security-cleanup (REQ-5 to REQ-7, REQ-11): when the session holds a live
+//! card reservation whose worktree is a checkout of the session's repository, the session's own
+//! checkouts are the start checkout (`CLAUDE_PROJECT_DIR`) and the worktree of each such
+//! reservation, and a `cwd` that drifted elsewhere owns nothing. The reservations come from the
+//! card ledger, opened read-only and only for a path that lies in a checkout of the repository;
+//! a reservation is live by the ledger's own clock and held by one of the session ids of the hook
+//! input, the rule the tool preflight uses for the shared-file lease. A ledger that is missing,
+//! cannot be opened or read, or holds no such reservation leaves the `cwd` rule as it was.
+//! That ledger read is the only one: the judgment never reads `permission_mode`, the
+//! environment, the network or any other ledger table, and writes no file and no row.
 
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// What the entry hands over: the folder `CLAUDE_PROJECT_DIR` names, if set, and the folder the
-/// hook process started in.
+/// What the entry hands over: the folder `CLAUDE_PROJECT_DIR` names, if set, the folder the hook
+/// process started in, and where the card ledger is read: the HOME and the project id of the
+/// profile (either one missing means the `cwd` rule alone).
 pub struct Env<'a> {
     pub project_dir: Option<&'a Path>,
     pub process_cwd: &'a Path,
+    pub home: Option<&'a Path>,
+    pub project_id: Option<&'a str>,
+}
+
+/// A denial: its class and, for `other-checkout` under the checkout binding, the checkouts the
+/// session owns (named in the reason).
+struct Found {
+    class: &'static str,
+    owned: Vec<PathBuf>,
+}
+
+impl Found {
+    fn of(class: &'static str) -> Option<Found> {
+        Some(Found {
+            class,
+            owned: Vec::new(),
+        })
+    }
 }
 
 /// The reason classes, in the order the checks run.
@@ -56,7 +86,21 @@ pub fn decide(input: &Map<String, Value>, env: &Env) -> Option<Value> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| env.process_cwd.to_path_buf());
-    classify(target, content, &cwd, env).map(deny)
+    let ids = session_ids(input);
+    classify(target, content, &cwd, env, &ids).map(|found| deny_found(&found))
+}
+
+/// The session id of the hook input, when it is well formed. The environment is not read (the
+/// entry reads only two variables), so this is the one id the reservation holder is matched with.
+fn session_ids(input: &Map<String, Value>) -> Vec<String> {
+    input
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| crate::session_current::well_formed(id))
+        .map(str::to_owned)
+        .into_iter()
+        .collect()
 }
 
 /// The denial of a call whose input is over the entry's limit: neither its path nor its content
@@ -85,7 +129,13 @@ pub fn unreadable(word: &str) -> Value {
     )
 }
 
-fn classify(target: &str, content: Option<&str>, cwd: &Path, env: &Env) -> Option<&'static str> {
+fn classify(
+    target: &str,
+    content: Option<&str>,
+    cwd: &Path,
+    env: &Env,
+    ids: &[String],
+) -> Option<Found> {
     let written = if Path::new(target).is_absolute() {
         PathBuf::from(target)
     } else {
@@ -94,18 +144,66 @@ fn classify(target: &str, content: Option<&str>, cwd: &Path, env: &Env) -> Optio
     // A path whose links cannot be followed (more than 32, or one that cannot be read) cannot be
     // judged, so it is refused rather than skipped.
     let Some(resolved) = resolve(&written).map(|p| on_disk(&p)) else {
-        return Some(UNFOLLOWED);
+        return Found::of(UNFOLLOWED);
     };
     if is_protected(&written) || is_protected(&resolved) {
-        return Some(PROTECTED);
+        return Found::of(PROTECTED);
     }
-    if session_checkout(cwd, env).is_some_and(|own| in_other_checkout(&own, &resolved)) {
-        return Some(OTHER);
+    if let Some(found) = other_checkout(cwd, env, ids, &resolved) {
+        return Some(found);
     }
     if content.is_some_and(carries_secret) {
-        return Some(SECRET);
+        return Found::of(SECRET);
     }
     None
+}
+
+/// The `other-checkout` judgment: `Some` when `resolved` lies in a checkout of the session's
+/// repository that is not one the session owns. The owned checkouts are the binding's
+/// ([`bound_checkouts`]) when the session holds a live reservation of this repository, else the
+/// checkout `cwd` lies in.
+fn other_checkout(cwd: &Path, env: &Env, ids: &[String], resolved: &Path) -> Option<Found> {
+    let own = session_checkout(cwd, env)?;
+    let holder = holder_root(&own.common, resolved)?;
+    let start = start_root(&own, env);
+    // The start checkout that is also the `cwd` checkout is owned under both rules: no read.
+    if holder == own.root && start.as_ref() == Some(&holder) {
+        return None;
+    }
+    match bound_checkouts(&own, start, env, ids) {
+        Some(owned) if !owned.contains(&holder) => Some(Found {
+            class: OTHER,
+            owned,
+        }),
+        Some(_) => None,
+        None if holder != own.root => Found::of(OTHER),
+        None => None,
+    }
+}
+
+/// The denial of a [`Found`]: the fixed text of its class, and for a bound session the reason
+/// of `other-checkout` names the checkouts the session owns (at most three, then a count).
+fn deny_found(found: &Found) -> Value {
+    if found.class != OTHER || found.owned.is_empty() {
+        return deny(found.class);
+    }
+    let mut names: Vec<String> = found
+        .owned
+        .iter()
+        .take(3)
+        .map(|p| p.display().to_string())
+        .collect();
+    if found.owned.len() > 3 {
+        names.push(format!("and {} more", found.owned.len() - 3));
+    }
+    deny_object(
+        OTHER,
+        &format!(
+            "this file lies in another checkout of the repository; this session's own checkouts \
+             are {}; write there and let the leader land the change",
+            names.join(", ")
+        ),
+    )
 }
 
 fn deny(found: &str) -> Value {
@@ -266,22 +364,92 @@ fn resolve_inner(path: &Path, links: &mut u32) -> Option<PathBuf> {
     Some(cur)
 }
 
-/// True when `path` lies in a checkout of the session's repository other than its own. The deepest
-/// of two answers decides: the checkout found by walking up from the path, and the registered
-/// worktrees of the common folder. So a registered worktree folder that lost its `.git` file is
-/// still another checkout, and another repository nested inside one is not.
-fn in_other_checkout(own: &Checkout, path: &Path) -> bool {
+/// The root of the checkout of the repository `common` that holds `path`, or `None` when `path`
+/// lies in no checkout of it. The deepest of two answers decides: the checkout found by walking
+/// up from the path, and the registered worktrees of the common folder. So a registered worktree
+/// folder that lost its `.git` file is still a checkout, and another repository nested inside
+/// one is not.
+fn holder_root(common: &Path, path: &Path) -> Option<PathBuf> {
     let depth = |p: &Path| p.components().count();
-    let listed = registered_roots(&own.common)
+    let listed = registered_roots(common)
         .into_iter()
         .filter(|root| path.starts_with(root))
         .max_by_key(|root| depth(root));
     match checkout_of(path) {
         Some(f) if listed.as_ref().is_none_or(|r| depth(&f.root) >= depth(r)) => {
-            f.common == own.common && f.root != own.root
+            (f.common == common).then_some(f.root)
         }
-        _ => listed.is_some_and(|root| root != own.root),
+        _ => listed,
     }
+}
+
+/// The root of the start checkout (the one `CLAUDE_PROJECT_DIR` names) when it is a checkout of
+/// the session's repository.
+fn start_root(own: &Checkout, env: &Env) -> Option<PathBuf> {
+    let start = env
+        .project_dir
+        .and_then(resolve)
+        .map(|p| on_disk(&p))
+        .as_deref()
+        .and_then(checkout_of)?;
+    (start.common == own.common).then_some(start.root)
+}
+
+/// The checkout binding (SPEC-20261217-hook-security-cleanup REQ-5, REQ-11): the checkouts the
+/// session owns, or `None` when the binding does not apply (REQ-6). It applies when the card
+/// ledger, opened read-only, holds a live reservation of one of the session ids (status `held`,
+/// lease not ended by the ledger's own clock) whose worktree is a checkout of the session's
+/// repository. The owned checkouts are the start checkout, if any, then each such worktree.
+/// Anything that cannot be read answers `None`, never a denial.
+fn bound_checkouts(
+    own: &Checkout,
+    start: Option<PathBuf>,
+    env: &Env,
+    ids: &[String],
+) -> Option<Vec<PathBuf>> {
+    if ids.is_empty() {
+        return None;
+    }
+    let ledger = crate::ledger::open_read_only(env.home?, env.project_id?).ok()?;
+    let now = ledger
+        .conn()
+        .query_row("SELECT unixepoch()", [], |row| row.get::<_, i64>(0))
+        .ok()?;
+    let reservations = crate::ledger::reservation::current_all(ledger.conn()).ok()?;
+    let mut worktrees: Vec<PathBuf> = Vec::new();
+    for r in &reservations {
+        if r.status != "held"
+            || crate::ledger::reservation::lease_ended(r.lease_until, now)
+            || !ids.contains(&r.holder)
+        {
+            continue;
+        }
+        let Some(recorded) = r.worktree.as_deref().map(Path::new) else {
+            continue;
+        };
+        let held = recorded
+            .is_absolute()
+            .then(|| resolve(recorded))
+            .flatten()
+            .map(|p| on_disk(&p))
+            .as_deref()
+            .and_then(checkout_of);
+        if let Some(c) = held.filter(|c| c.common == own.common) {
+            if !worktrees.contains(&c.root) {
+                worktrees.push(c.root);
+            }
+        }
+    }
+    if worktrees.is_empty() {
+        return None;
+    }
+    let mut owned: Vec<PathBuf> = start.into_iter().collect();
+    for root in worktrees {
+        if !owned.contains(&root) {
+            owned.push(root);
+        }
+    }
+    Some(owned)
 }
 
 /// The checkout roots a common folder knows: the folder holding it when it is named `.git`, and

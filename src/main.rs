@@ -1117,6 +1117,15 @@ enum Command {
     /// `skills/moai` and `agents` sit beside the binary. Prints nothing.
     #[command(hide = true)]
     PackageEnsure,
+    /// Scan the staged additions for secret shapes
+    ///
+    /// What the managed `pre-commit` git hook runs after its whitespace check
+    /// (SPEC-20261217-hook-security-cleanup): the added lines of `git diff --cached` are judged
+    /// by the access-token shapes and the private-key block header of the live write guard.
+    /// Observe mode: a file with a match gets one stderr line with its name and the match
+    /// count, no matched byte is ever printed, stdout stays empty and the exit code is 0.
+    #[command(hide = true)]
+    PreCommitScan,
     /// Preview moving the Go-era .moai folder
     ///
     /// Read-only preview of the Go-generation state in PROJECT (#2561): which files the Go
@@ -1803,6 +1812,7 @@ fn operation(command: &Command) -> Option<&'static str> {
         Update { .. } => "update.run",
         AutoUpdateCheck { .. } => "auto_update.check",
         PackageEnsure => "package.ensure",
+        PreCommitScan => "pre_commit.scan",
         UpdateApply { .. } => "update.apply",
         GoStatePlan { .. } => "go_state.plan",
         GoStateApply { .. } => "go_state.apply",
@@ -3690,6 +3700,11 @@ fn run_program() -> ExitCode {
             });
         }
         return ExitCode::SUCCESS;
+    }
+    // The pre-commit hook's secret scan (observe mode): it reads the staged diff only and
+    // never fails the commit.
+    if let Some(Command::PreCommitScan) = &cli.command {
+        return moai_cli::pre_commit_scan::run();
     }
     // The package check the auto-update runs on a binary it has just written: quiet, exit 0 only
     // when the package sits beside the binary.

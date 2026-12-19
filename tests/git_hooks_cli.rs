@@ -264,6 +264,94 @@ fn recognition_a_current_rust_hook_is_not_retired_and_not_kept() {
     assert_eq!(plan["writes"], false);
 }
 
+// The pre-commit text this feature shipped before the staged-additions scan
+// (SPEC-20261217-hook-security-cleanup), byte for byte as `git show 5cb23576a9:install/git-hooks/
+// pre-commit` prints it; its sha256 below pins the bytes so the fixture cannot drift.
+const OLDER_PRE_COMMIT: &str = "#!/bin/sh\n\
+# MoAI pre-commit hook (Rust generation): one fast check with git itself — whitespace errors and\n\
+# leftover conflict markers in the staged change. No Go tool, no heavy gate: heavier checks run\n\
+# through `moai check affected` before READY. Installed by the MoAI git-hook feature\n\
+# (`moai update --confirm-git-hooks <token>`).\n\
+exec git diff --cached --check\n";
+const HASH_OF_OLDER_PRE_COMMIT: &str =
+    "035475525be7074ba79e287b10c7372dd73f93d2246ede40636c2de5febdaca1";
+
+#[test]
+fn recognition_the_older_pre_commit_text_is_pinned_and_differs_from_the_shipped_one() {
+    assert_eq!(
+        sha_hex(OLDER_PRE_COMMIT.as_bytes()),
+        HASH_OF_OLDER_PRE_COMMIT
+    );
+    assert_ne!(OLDER_PRE_COMMIT, git_hooks::PRE_COMMIT_TEXT);
+}
+
+#[test]
+fn recognition_the_older_pre_commit_text_is_an_older_generation_not_a_user_hook() {
+    let (_dir, root) = make_repo();
+    write_hook(&root, "pre-commit", OLDER_PRE_COMMIT);
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert_eq!(names(&plan, "older_hooks"), vec!["pre-commit".to_string()]);
+    assert!(
+        names(&plan, "go_hooks").is_empty(),
+        "it is no Go hook: {plan}"
+    );
+    assert!(
+        names(&plan, "kept").is_empty(),
+        "it is not the user's: {plan}"
+    );
+    assert_eq!(plan["writes"], true);
+    assert!(plan["install"]
+        .as_array()
+        .expect("install")
+        .contains(&serde_json::json!("pre-commit")));
+}
+
+#[test]
+fn recognition_an_edited_older_pre_commit_text_stays_the_users() {
+    let (_dir, root) = make_repo();
+    write_hook(
+        &root,
+        "pre-commit",
+        &OLDER_PRE_COMMIT.replace("exec git diff --cached --check", "echo mine"),
+    );
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert!(names(&plan, "older_hooks").is_empty());
+    assert_eq!(names(&plan, "kept"), vec!["pre-commit".to_string()]);
+    assert_eq!(plan["writes"], false);
+}
+
+#[test]
+fn lifecycle_the_older_pre_commit_text_is_replaced_saved_and_reverted() {
+    let (_dir, root) = make_repo();
+    write_hook(&root, "pre-commit", OLDER_PRE_COMMIT);
+    let plan = git_hooks::plan(&root).expect("plan");
+    let token = plan["confirm_token"].as_str().expect("token").to_string();
+    let receipt = git_hooks::apply(&root, &token, "2026-12-18T12:00:00Z").expect("apply");
+    assert_eq!(receipt["state"], "applied");
+    assert_eq!(names(&receipt, "retired"), vec!["pre-commit".to_string()]);
+    assert_eq!(
+        fs::read_to_string(hooks_dir(&root).join("pre-commit")).expect("installed"),
+        git_hooks::PRE_COMMIT_TEXT,
+        "the shipped text replaces the older one"
+    );
+    let stamp = receipt["stamp"].as_str().expect("stamp").to_string();
+    let saved = hooks_dir(&root)
+        .join(format!("moai-retired-{stamp}"))
+        .join("pre-commit");
+    assert_eq!(
+        fs::read_to_string(saved).expect("saved copy"),
+        OLDER_PRE_COMMIT,
+        "the retire folder keeps the older bytes"
+    );
+    // A second run finds the hook current and changes nothing.
+    assert_eq!(git_hooks::plan(&root).expect("plan")["writes"], false);
+    git_hooks::revert(&root, &stamp).expect("revert");
+    assert_eq!(
+        fs::read_to_string(hooks_dir(&root).join("pre-commit")).expect("restored"),
+        OLDER_PRE_COMMIT
+    );
+}
+
 #[test]
 fn the_managed_set_is_the_two_git_hooks_and_the_guard_without_commit_msg() {
     // The card-number scan of a commit message belongs to the repositories that own the rule;
@@ -465,9 +553,10 @@ fn lifecycle_a_v3_1_2_hook_is_replaced_and_the_commit_passes() {
     // The dangerous path itself: a commit in the repository now runs the v4 hook and passes.
     fs::write(root.join("a.txt"), "hello\n").expect("file");
     common::git::git_ok(&root, &["add", "a.txt"]);
-    common::git::git_ok(
-        &root,
-        &[
+    // The v4 pre-commit hook refuses a commit when `moai` is not on PATH (SPEC-20261217-hook-
+    // security-cleanup REQ-2), so the commit runs with the built binary's folder in front.
+    let out = common::git::command()
+        .args([
             "-c",
             "user.name=t",
             "-c",
@@ -475,7 +564,26 @@ fn lifecycle_a_v3_1_2_hook_is_replaced_and_the_commit_passes() {
             "commit",
             "-m",
             "first",
-        ],
+        ])
+        .current_dir(&root)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                PathBuf::from(common::MOAI_BIN)
+                    .parent()
+                    .expect("bin folder")
+                    .display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .expect("git commit");
+    assert!(
+        out.status.success(),
+        "git commit failed: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }
 

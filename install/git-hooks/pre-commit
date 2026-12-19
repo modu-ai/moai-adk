@@ -1,6 +1,13 @@
 #!/bin/sh
-# MoAI pre-commit hook (Rust generation): one fast check with git itself — whitespace errors and
-# leftover conflict markers in the staged change. No Go tool, no heavy gate: heavier checks run
-# through `moai check affected` before READY. Installed by the MoAI git-hook feature
+# MoAI pre-commit hook (Rust generation): two fast checks on the staged change. First git itself
+# looks for whitespace errors and leftover conflict markers; then `moai pre-commit-scan` counts
+# the added lines that look like a secret and names the files on stderr (observe mode: it never
+# fails the commit and never prints a matched byte). No Go tool, no heavy gate: heavier checks
+# run through `moai check affected` before READY. Installed by the MoAI git-hook feature
 # (`moai update --confirm-git-hooks <token>`).
-exec git diff --cached --check
+git diff --cached --check || exit $?
+if ! command -v moai >/dev/null 2>&1; then
+  echo "moai pre-commit: moai was not found on PATH, so this commit is refused; skip this one commit with git commit --no-verify" >&2
+  exit 1
+fi
+moai pre-commit-scan || true

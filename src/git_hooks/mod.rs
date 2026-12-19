@@ -11,7 +11,9 @@
 //! Recognition needs positive proof that a hook is Go generation: the `.moai-<name>.sha256`
 //! hash file beside it matches the hook's own sha256, or its first lines carry the exact Go
 //! header line and the body runs the Go command line. A hook this feature installed counts as
-//! current only byte-equal to the shipped text. Everything else belongs to the user — an
+//! current only byte-equal to the shipped text, and as an older generation of itself only
+//! byte-equal to a text it shipped before ([`OLDER_PRE_COMMIT_TEXTS`]); an older generation is
+//! replaced like a Go hook. Everything else belongs to the user — an
 //! unreadable hook, a hook edited after it was installed, a hook that only mentions the
 //! product — and is never touched: not retired, not overwritten, and its name blocks the
 //! install of that hook. A hash file whose hook is gone is a leftover.
@@ -59,6 +61,27 @@ fn text_of(name: &str) -> &'static str {
     }
 }
 
+/// The pre-commit texts this feature shipped before the current one, byte for byte
+/// (SPEC-20261217-hook-security-cleanup): a hook byte-equal to one of them is an older
+/// generation of this feature's own hook, so the install replaces it instead of keeping it as
+/// the user's. The first is the whitespace-only text that stood until the staged-additions scan
+/// joined it. A text is added here when the shipped one changes; one edited by even a byte is
+/// the user's and stays.
+const OLDER_PRE_COMMIT_TEXTS: [&str; 1] = ["#!/bin/sh\n\
+# MoAI pre-commit hook (Rust generation): one fast check with git itself — whitespace errors and\n\
+# leftover conflict markers in the staged change. No Go tool, no heavy gate: heavier checks run\n\
+# through `moai check affected` before READY. Installed by the MoAI git-hook feature\n\
+# (`moai update --confirm-git-hooks <token>`).\n\
+exec git diff --cached --check\n"];
+
+/// The older texts of one managed hook.
+fn older_texts(name: &str) -> &'static [&'static str] {
+    match name {
+        "pre-commit" => &OLDER_PRE_COMMIT_TEXTS,
+        _ => &[],
+    }
+}
+
 /// Largest hook read: 64 KiB is read, one byte more is "larger" (and then kept as a user hook).
 const MAX_BYTES: usize = 65536;
 /// How many header lines the mark check reads.
@@ -76,6 +99,9 @@ enum Kind {
     GoGeneration,
     /// This generation: byte-equal to the shipped text.
     Current,
+    /// An older generation of this feature's own hook: byte-equal to a text it shipped before
+    /// ([`older_texts`]). It is replaced like a Go hook, with a saved copy and a revert.
+    Older,
     /// The user's own hook (or the user's edit of one), never touched.
     User,
     /// No file of that name.
@@ -307,6 +333,11 @@ fn recognize(folder: &Path, name: &str) -> Found {
         (Kind::GoGeneration, "header", "")
     } else if bytes.as_deref() == Some(text_of(name).as_bytes()) {
         (Kind::Current, "", "")
+    } else if bytes
+        .as_deref()
+        .is_some_and(|b| older_texts(name).iter().any(|t| t.as_bytes() == b))
+    {
+        (Kind::Older, "older text", "")
     } else if bytes.is_none() {
         (
             Kind::User,
@@ -387,6 +418,7 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
         (!same).then_some(value)
     });
     let mut go_hooks = Vec::new();
+    let mut older_hooks = Vec::new();
     let mut kept = Vec::new();
     let mut install: Vec<&str> = Vec::new();
     let mut current_hooks = Vec::new();
@@ -424,6 +456,7 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
             "kind": match found.kind {
                 Kind::GoGeneration => "go",
                 Kind::Current => "current",
+                Kind::Older => "older",
                 Kind::User => "user",
                 Kind::Absent => "absent",
             },
@@ -436,6 +469,10 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
                 go_hooks.push(json!({"name": name, "evidence": found.evidence}));
                 install.push(name);
             }
+            Kind::Older => {
+                older_hooks.push(json!({"name": name, "evidence": found.evidence}));
+                install.push(name);
+            }
             Kind::Current => {
                 current_hooks.push(json!({"name": name, "action": "already current"}));
             }
@@ -445,10 +482,10 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
             Kind::Absent => {}
         }
     }
-    // The run changes a hook when it retires a Go hook; then the free managed names join the
-    // install, and a hash file without a Go hook behind it is a leftover to clean with the
-    // same revert record.
-    let changes = !go_hooks.is_empty();
+    // The run changes a hook when it retires a Go hook or replaces an older text of its own;
+    // then the free managed names join the install, and a hash file without a Go hook behind
+    // it is a leftover to clean with the same revert record.
+    let changes = !go_hooks.is_empty() || !older_hooks.is_empty();
     if changes {
         for name in MANAGED {
             if install.contains(&name) || (name == GUARD_HOOK && !guard) {
@@ -507,6 +544,7 @@ pub fn plan_with_guard(repo_root: &Path, guard: bool) -> Result<Value> {
             resolve_hooks_path(&base, v).display().to_string()
         }),
         "go_hooks": go_hooks,
+        "older_hooks": older_hooks,
         "current_hooks": current_hooks,
         "kept": kept,
         "hash_leftovers": hash_leftovers,
@@ -593,6 +631,17 @@ fn apply_inner(
         if recognize(&folder, name).kind != Kind::GoGeneration {
             return Err(format!(
                 "{name} is not a Go-generation hook any more; nothing written, preview again"
+            ));
+        }
+        save_names.push(name);
+    }
+    // An older text of this feature's own hook is saved and replaced the same way.
+    let older_rows = fresh["older_hooks"].as_array().cloned().unwrap_or_default();
+    for row in &older_rows {
+        let name = row["name"].as_str().ok_or("the preview is malformed")?;
+        if recognize(&folder, name).kind != Kind::Older {
+            return Err(format!(
+                "{name} is not an older text of this hook any more; nothing written, preview again"
             ));
         }
         save_names.push(name);

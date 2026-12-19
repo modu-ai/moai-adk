@@ -93,9 +93,15 @@ impl Layer {
                             .collect()
                     })
                     .unwrap_or_default();
+                // An older text of this feature's own hook is replaced like a Go hook, so the
+                // summary names it among the retired.
+                let retire: Vec<String> = names("go_hooks")
+                    .into_iter()
+                    .chain(names("older_hooks"))
+                    .collect();
                 format!(
                     "git hooks\n  retire {} and install {}, keep {}\n",
-                    names("go_hooks").join(", "),
+                    retire.join(", "),
                     install.join(", "),
                     names("kept").join(", ")
                 )
