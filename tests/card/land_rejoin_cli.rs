@@ -532,11 +532,14 @@ fn the_queue_rejoins_a_clean_pick_and_names_a_conflicting_one() {
     );
     git(&w.project, &["update-ref", "refs/heads/integ", &tip]);
     let check = w.script("check.sh", super::card_land_batch_cli::CHECK);
+    let before = state(&w);
     let r = result(&w.card_with(
         Some(S_LEAD),
         &["land-queue", "--by", "leader", "--preflight"],
         Some(&check),
     ));
+    // A preflight builds no join: no ref, note or event.
+    assert_eq!(state(&w), before, "{r}");
     assert!(
         r["rejoined"].is_array() || r["rejoin_waiting"].is_array(),
         "{r}"
@@ -665,6 +668,99 @@ fn a_forged_rejoin_note_is_never_reused() {
         assert_eq!(git(&w.project, &["rev-parse", &format!("{join}^2")]), head);
         // Notes are never deleted: the next forged note is newer and is the one read.
     }
+
+    // A genuine join (right parents) in a note a lane wrote is still not trusted: only the
+    // leader's own notes are read.
+    let w = World::new();
+    let (card, head, tip) = stale(&w, 2, 9);
+    let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
+    let merged = common::git::git_raw(
+        &w.project,
+        &["merge-tree", "--write-tree", "--no-messages", &tip, &head],
+    );
+    assert!(merged.success, "the fixture merges clean");
+    let tree = merged.stdout.lines().next().unwrap().trim().to_string();
+    let join = git(
+        &w.project,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &tip,
+            "-p",
+            &head,
+            "-m",
+            "a join",
+        ],
+    );
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    let body = format!(
+        "REJOIN {card} head={join} base={tip} audited={head} kind=clean review=none\npaths: none\n"
+    );
+    conn.execute(
+        "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
+         VALUES (?1, 'report', 'agent-lane', 'local', ?2, 1)",
+        rusqlite::params![id, body],
+    )
+    .expect("forge a lane note");
+    let r = call(&w, &card, &head, Some(S_LEAD), None, false).expect("a join");
+    assert_eq!(r["reused"], json!(false), "{r}");
+    assert!(
+        r["note_id"].is_number(),
+        "the leader wrote its own note: {r}"
+    );
+}
+
+/// Guard (REQ-9): a lane that held the card under an earlier session id never reviews its join.
+/// The builder's own session is never a lane, so that exclusion has no test of its own.
+#[test]
+fn a_re_registered_old_holder_never_reviews() {
+    let w = World::new();
+    let c0 = w.integ();
+    let base = put_on(&w.project, &c0, FILE, &notes(None), "base notes");
+    git(&w.project, &["update-ref", "refs/heads/integ", &base]);
+    let card = w.review_card("apps/r/");
+    let head = put_on(
+        &w.project,
+        &base,
+        FILE,
+        &notes(Some((2, "from the lane"))),
+        &signed("the lane change", S_A),
+    );
+    w.pass(&card, &head);
+    let tip = put_on(
+        &w.project,
+        &base,
+        FILE,
+        &notes(Some((2, "from the tip"))),
+        "the tip moves",
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &tip]);
+    // The holder's lane name now runs under a new session id; the old id is its previous one.
+    register_lane(&w, "agent-a", S_A);
+    let project = w.project.to_str().unwrap().to_string();
+    let out = w.run_to(
+        Some(S_B),
+        &[
+            "session-register",
+            &project,
+            "--name",
+            "agent-a",
+            "--mode",
+            "agent",
+            "--continue",
+        ],
+        None,
+        None,
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let tree = resolution_tree(&w, &head);
+    let r = call(&w, &card, &head, Some(S_LEAD), Some(&tree), false).unwrap();
+    assert_eq!(r["review"], "required", "{r}");
+    assert!(assignments(&w, &card).is_empty());
 }
 
 /// AC-10 (REQ-5, REQ-12): the flow text names the order (`card land-queue`, then `card rejoin`
