@@ -986,10 +986,28 @@ fn release_ci_time_default_leg() {
         text_at(&flow, "jobs.check.strategy.matrix.leg"),
         "${{ fromJSON(inputs.legs) }}"
     );
+    // The caller decides whether one failing leg cancels the others (SPEC-20261213-landing-pipeline-waste
+    // REQ-34): the default keeps every leg running, so a release run shows every failing leg.
     assert_eq!(
-        at(&flow, "jobs.check.strategy.fail-fast"),
+        at(&flow, "on.workflow_call.inputs.fail_fast.default"),
         &Yaml::Bool(false),
-        "one failing leg never cancels the others"
+        "one failing leg never cancels the others unless the caller says so"
+    );
+    assert_eq!(
+        at(&flow, "on.workflow_call.inputs.fail_fast.required"),
+        &Yaml::Bool(false)
+    );
+    assert_eq!(
+        text_at(&flow, "on.workflow_call.inputs.fail_fast.type"),
+        "boolean"
+    );
+    assert_eq!(
+        text_at(&flow, "jobs.check.strategy.fail-fast"),
+        "${{ inputs.fail_fast }}"
+    );
+    assert!(
+        !repo(RELEASE).contains("fail_fast"),
+        "{RELEASE} turns the fail-fast input on"
     );
     // The outputs the callers always read now come from the tally, under the same names.
     for name in ["sha", "tests_run", "tests_passed", "tests_skipped"] {
@@ -1014,6 +1032,12 @@ fn release_ci_time_default_leg() {
         text_at(at(&gate, "jobs.windows"), "name"),
         "windows",
         "{LAND_GATE}: the landing matches job names on the substring `windows`"
+    );
+    // SPEC-20261213-landing-pipeline-waste: the land gate turns fail-fast on for its Windows legs.
+    assert_eq!(
+        at(&gate, "jobs.windows.with.fail_fast"),
+        &Yaml::Bool(true),
+        "{LAND_GATE} must turn fail-fast on"
     );
     // The job keeps its name `check` for the default leg.
     assert!(text_at(&flow, "jobs.check.name").contains("matrix.leg == 'all' && 'check'"));
