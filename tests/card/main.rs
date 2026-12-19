@@ -20,6 +20,7 @@ mod card_done_mflow_cli;
 mod card_ended_lease_renew_cli;
 mod card_export_cli;
 mod card_finish_cli;
+mod card_finish_release_hold;
 mod card_finish_withdraw;
 mod card_fold_cli;
 mod card_gate_floor;

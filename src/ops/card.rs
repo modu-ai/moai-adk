@@ -1801,6 +1801,11 @@ enum Action {
         /// a `USER-DECISION` note of the card by number; leader only, a proven-landed card only).
         #[arg(long = "withdraw")]
         withdraw: Vec<String>,
+        /// Release the standing reviewer hold on a criterion, `N=NOTE` (repeat for each; NOTE is
+        /// the number of a `USER-DECISION` note of the card that names N; leader only, in the
+        /// call that closes the card, not with `--withdraw`).
+        #[arg(long = "release-hold")]
+        release_hold: Vec<String>,
         /// A report file under `<HOME>/.moai/reports` or the project folder (research and audit
         /// cards only; a relative path is read from the project folder).
         #[arg(long)]
@@ -3307,6 +3312,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             head,
             met,
             withdraw,
+            release_hold,
             evidence_report,
             evidence_note,
             generation,
@@ -3318,7 +3324,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             let session = d::session_holder("finish", env).ok();
             let withdraw_pairs = moai_cli::card::finish::parse_withdraw(&withdraw)
                 .map_err(|why| format!("card finish refused: {why}"))?;
-            moai_cli::card::finish::finish_with_withdrawals(
+            let release_pairs = moai_cli::card::finish::parse_release_hold(&release_hold)
+                .map_err(|why| format!("card finish refused: {why}"))?;
+            moai_cli::card::finish::finish_releasing(
                 &project,
                 &resolve_home(home)?,
                 &card,
@@ -3332,6 +3340,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     by: &by,
                 },
                 &withdraw_pairs,
+                &release_pairs,
             )
         }
         Action::Land {
