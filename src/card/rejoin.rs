@@ -91,8 +91,6 @@ pub fn rejoin(
 
 /// What `card rejoin` would build and assign: [`build`] with `preflight` set, reading only. The
 /// queue's preflight calls it after its own leader gate (REQ-15).
-// @cc:later the queue's preflight (pass 3 of the card) is the first caller; drop the allow then.
-#[allow(dead_code)]
 pub(crate) fn plan(
     project: &Path,
     home: &Path,
@@ -475,10 +473,13 @@ fn newest_rejoin_note(conn: &Connection, card_id: i64) -> Result<Option<String>>
     let mut stmt = conn
         .prepare(
             "SELECT substr(body, 1, 2000) FROM card_note \
-              WHERE card_id = ?1 AND body LIKE 'REJOIN %' ORDER BY note_id DESC LIMIT 1",
+              WHERE card_id = ?1 AND body LIKE 'REJOIN %' AND author = ?2 AND origin = 'local' \
+              ORDER BY note_id DESC LIMIT 1",
         )
         .map_err(db)?;
-    let mut rows = stmt.query([card_id]).map_err(db)?;
+    let mut rows = stmt
+        .query(rusqlite::params![card_id, LEADER_BY])
+        .map_err(db)?;
     match rows.next().map_err(db)? {
         Some(row) => Ok(Some(row.get::<_, String>(0).map_err(db)?)),
         None => Ok(None),
@@ -514,9 +515,13 @@ fn reused(
     {
         return None;
     }
-    let held = landcore::verify(project, &format!("{join}^{{commit}}")).ok()?;
-    if !held.status.success() {
-        return None;
+    // The note is free text: trust the join only when its own parents are the
+    // tip and the head, so a forged note cannot point at another commit.
+    for (parent, want) in [("^1", tip), ("^2", head)] {
+        let got = landcore::verify(project, &format!("{join}{parent}^{{commit}}")).ok()?;
+        if !got.status.success() || String::from_utf8_lossy(&got.stdout).trim() != want {
+            return None;
+        }
     }
     let paths: Vec<String> = line_of(note, "paths:")
         .map(|p| {

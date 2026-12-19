@@ -542,6 +542,22 @@ fn the_queue_rejoins_a_clean_pick_and_names_a_conflicting_one() {
         "{r}"
     );
     assert!(r["needs_resolution"].is_array(), "{r}");
+    // The conflicting pick is named with its paths and the call; the clean one waits for its
+    // join's review; neither is in a group.
+    let hard_entry = &r["needs_resolution"][0];
+    assert_eq!(hard_entry["card"], json!(hard_card), "{r}");
+    assert_eq!(hard_entry["paths"], json!([FILE]), "{r}");
+    let call = hard_entry["call"].as_str().unwrap();
+    assert!(
+        call.contains(&format!(
+            "card rejoin {hard_card} --head {hard} --by leader"
+        )),
+        "{call}"
+    );
+    assert!(call.contains("--resolve-tree"), "{call}");
+    assert_eq!(r["rejoin_waiting"][0]["card"], json!(clean_card), "{r}");
+    assert_eq!(r["queued"], json!([]), "{r}");
+    assert_eq!(r["groups"], json!([]), "{r}");
 }
 
 /// AC-7 (REQ-14): after `card verdict --head <join>` the queue picks the join head and the batch
@@ -617,6 +633,38 @@ fn only_the_leader_session_rejoins() {
         assert!(why.contains("card rejoin refused"), "{session:?} {why}");
     }
     assert!(git(&w.project, &["for-each-ref", "refs/moai/rejoin"]).is_empty());
+}
+
+/// Guard (REQ-1): a `REJOIN` note is trusted only when the leader wrote it and its join has the
+/// tip and the head as parents; a forged note never makes a join "reused".
+#[test]
+fn a_forged_rejoin_note_is_never_reused() {
+    let w = World::new();
+    let (card, head, tip) = stale(&w, 2, 9);
+    let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    // The forged join is the head itself: a real commit, but not a join of tip and head.
+    let body = format!(
+        "REJOIN {card} head={head} base={tip} audited={head} kind=clean review=none\npaths: none\n"
+    );
+    for author in ["agent-lane", moai_cli::ledger::workflow::LEADER_BY] {
+        conn.execute(
+            "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
+             VALUES (?1, 'report', ?2, 'local', ?3, 1)",
+            rusqlite::params![id, author, body],
+        )
+        .expect("forge a note");
+        let r = call(&w, &card, &head, Some(S_LEAD), None, false).expect("a fresh join");
+        assert_eq!(r["reused"], json!(false), "{author}: {r}");
+        let join = r["join"].as_str().expect("a join id").to_string();
+        assert_ne!(join, head, "{author}");
+        assert_eq!(git(&w.project, &["rev-parse", &format!("{join}^1")]), tip);
+        assert_eq!(git(&w.project, &["rev-parse", &format!("{join}^2")]), head);
+        // Notes are never deleted: the next forged note is newer and is the one read.
+    }
 }
 
 /// AC-10 (REQ-5, REQ-12): the flow text names the order (`card land-queue`, then `card rejoin`

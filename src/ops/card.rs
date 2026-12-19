@@ -1973,11 +1973,15 @@ enum Action {
     /// closing; the queue never closes it) and joins no group; a head that does not join the tip is
     /// listed in `needs_rejoin` with the join's reason, and no check runs for it. A single
     /// qualifying head has no partner and waits
-    /// (`waiting`). `--preflight` asks the batch for its own preflight of every group and writes
-    /// nothing: no ledger row, no worktree, no process that stays. Only the session of the live
-    /// `leader` entry of the lane registry may call it. The answer has `queued`, `groups` (the
-    /// answer of each batch), `landed`, `exceptions`, `landed_open`, `needs_rejoin`, `waiting`,
-    /// `not_run` and `stopped`.
+    /// (`waiting`). A head the tip has moved past (stale) is put on the tip first: a clean merge
+    /// gets its join as `card rejoin` builds it and is named in `rejoined`; a conflicting one is
+    /// named in `needs_resolution` with its paths and the `card rejoin --resolve-tree` call; a
+    /// pick whose join waits for its reviewer's PASS joins no group and is named in
+    /// `rejoin_waiting`. `--preflight` asks the batch for its own preflight of every group and
+    /// writes nothing: no ledger row, no worktree, no process that stays. Only the session of the
+    /// live `leader` entry of the lane registry may call it. The answer has `queued`, `groups`
+    /// (the answer of each batch), `landed`, `exceptions`, `landed_open`, `needs_rejoin`,
+    /// `rejoined`, `needs_resolution`, `rejoin_waiting`, `waiting`, `not_run` and `stopped`.
     ///
     /// Examples:{n}  moai card land-queue --by leader
     LandQueue {
@@ -1985,6 +1989,46 @@ enum Action {
         #[arg(long)]
         by: String,
         /// Judge every group only: the refusals of the landing, no check, nothing written.
+        #[arg(long)]
+        preflight: bool,
+        /// The project folder (its profile holds the project id and the integration branch).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Put a stale head on the integration tip as a join, for review
+    ///
+    /// `card rejoin <C-n> --head <40hex> --by leader` builds the join of a card's stale head and
+    /// the integration tip (the tip is the first parent, the head the second) and keeps it under
+    /// `refs/moai/rejoin/<card>/<join12>`. A clean merge needs no tree. A conflicting merge needs
+    /// `--resolve-tree <tree>`, the tree of your own resolution; without it the call names the
+    /// conflicting paths and writes nothing. It writes one `REJOIN` note (the join, the audited
+    /// head, the tip, the kind `clean` or `resolved`, the paths the review covers and the diff
+    /// command the reviewer runs) and assigns the reviewer by the rule of `card
+    /// auditor-candidates`: a resolved join always, a clean join when it shares a file with what
+    /// the tip gained. A head the tip holds or stands on is refused. The same call again reuses
+    /// the join. The integration branch never moves; the reviewer records `card verdict --head
+    /// <join>`, then the join lands as any head on the tip. `--preflight` answers what it would
+    /// build and assign and writes nothing. Only the session of the live `leader` entry of the
+    /// lane registry may call it. The answer has `join`, `kind`, `review`, `reviewer`, `reason`,
+    /// `paths`, `diff`, `ref`, `reused` and `note_id`.
+    ///
+    /// Examples:{n}  moai card rejoin C-12 --head <head> --by leader{n}  moai card rejoin C-12 --head <head> --by leader --resolve-tree <tree>
+    Rejoin {
+        /// The card whose head is stale (`C-12`).
+        card: String,
+        /// The stale head to put on the tip (40 lowercase hex).
+        #[arg(long)]
+        head: String,
+        /// Who joins: only `leader` is accepted, from the registered leader session.
+        #[arg(long)]
+        by: String,
+        /// The tree of your resolution of a conflicting merge (a tree object of the repository).
+        #[arg(long)]
+        resolve_tree: Option<String>,
+        /// Answer what would be built and assigned; write nothing.
         #[arg(long)]
         preflight: bool,
         /// The project folder (its profile holds the project id and the integration branch).
@@ -3460,6 +3504,34 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 answer["remote_copy"] = copy.json();
             }
             Ok(answer)
+        }
+        Action::Rejoin {
+            card,
+            head,
+            by,
+            resolve_tree,
+            preflight,
+            project,
+            home,
+        } => {
+            if by != "leader" {
+                return Err(format!(
+                    "card rejoin refused: only the leader rejoins a card: give --by leader (got \
+                     {by}); nothing was changed"
+                ));
+            }
+            let session = d::session_holder("land", env).ok();
+            moai_cli::card::rejoin::rejoin(
+                &project,
+                &resolve_home(home)?,
+                &card,
+                &moai_cli::card::rejoin::RejoinRequest {
+                    session: session.as_deref(),
+                    head: &head,
+                    resolve_tree: resolve_tree.as_deref(),
+                    preflight,
+                },
+            )
         }
         Action::LandSync {
             from,
