@@ -4578,6 +4578,7 @@ fn hold_slot(
     opts: &RunOptions,
     out: &Path,
     repo: &Path,
+    targets: usize,
 ) -> std::result::Result<(crate::heavy_slot::Held, usize), i32> {
     use std::io::Write;
     let mut log: Box<dyn Write> = match std::fs::File::create(out.join("heavy-slot.log")) {
@@ -4635,6 +4636,9 @@ fn hold_slot(
     } else {
         false
     };
+    // SPEC-20261219-queue-size-order REQ-1: the planned test-target count (the `targets=` word of
+    // the summary line) tells the queue how big this run is; it serves this one request.
+    crate::heavy_slot::announce_targets(targets);
     let held =
         crate::heavy_slot::hold_ordered(&folder, max, name, &command, limits, &mut log, front)
             .map_err(i32::from)?;
@@ -5362,7 +5366,7 @@ fn run_measured(
                 }
             }
             let asked = std::time::Instant::now();
-            match hold_slot(opts, &out, dir) {
+            match hold_slot(opts, &out, dir, sel.rust.len()) {
                 Ok(h) => {
                     if !h.0.inherited() {
                         times.slot_wait_sec = Some(asked.elapsed().as_secs());

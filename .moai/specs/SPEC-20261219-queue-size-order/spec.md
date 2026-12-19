@@ -100,4 +100,33 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 채워요.)
+구현은 아직 커밋 전이에요(기준 `a5f966953050c0027b79a2759b45132e9aad5b58`, 브랜치 `spec/queue-size-order-20261219`). `src/heavy_slot.rs`, `src/check_affected.rs`, `tests/heavy_slot_cli.rs`를 바꿨어요.
+
+만든 것이에요.
+
+- 크기 띠는 등급의 일의 자리예요(p0 `10`~`19`, p1 `20`~`29`, p2 `30`~`39`). 대상 수 → 띠 함수는 `size_band`이고, 대상 수를 모르면 띠 9예요.
+- 띠 경계 `BAND_EDGES = [20, 40, 80, 120, 170, 210, 250, 300]`은 2026-12-19에 읽은 `summary.txt` 400개의 `targets=` 값으로 정했어요(최소 0, 하위 10% 17, 중앙값 154, 상위 10% 321, 최대 706). 이 경계로 400개가 띠 0~8에 61, 38, 37, 39, 36, 56, 47, 41, 45개씩 들어가요. 근거는 `BAND_EDGES`의 문서 주석에 있어요.
+- `announce_targets`(스레드 로컬)를 `check_affected::hold_slot`이 슬롯을 요청하기 직전에 `sel.rust.len()`으로 불러요. 값은 그 한 번의 요청에만 쓰여요.
+- `heavy-slot-status`의 대기자 항목에 `size_band`가 더해졌어요. 랜딩과 등급 없는 대기자는 `null`이에요.
+- 디버그 빌드의 `MOAI_TEST_MACHINE`에 `targets=<n>` 키를 더했어요.
+- 나이 상한(REQ-6): 랜딩과 띠 0의 p0 대기자를 뺀 모든 대기자가 자기 도착을 지키며 p0 띠 0으로 올라가요. 띠가 0보다 큰 p0 대기자도 올라가요.
+
+확인한 것이에요.
+
+- 코드를 쓰기 전에 새 테스트가 실패하는 것을 확인했어요: 단위 `size_` 실행은 0 passed, 3 failed(exit 101), 통합 `size_` 실행은 0 passed, 2 failed(exit 101).
+- 최종 트리에서 lib `heavy_slot` 112 passed, `heavy_slot_cli` 94 passed, `prio_c` 10 passed, `heavy_slot_front_cli` 10 passed, `heavy_slot_fifo_cli` 16 passed예요. `cargo clippy -D warnings`, `rustfmt --check`, `git diff --check`는 각각 exit 0이에요.
+- 손으로 만든 뮤턴트 7개가 각각 테스트 하나를 실패시켰어요(exit 101): `class_with_band`가 띠를 무시(`size_u1`), `size_band(None)`이 0을 돌려줌(`size_u2`), status에서 `size_band` 키를 뺌(`size_u3`), `aged_name`이 띠 9를 씀(`size_s3`), `hold_ordered`가 `size_band(None)`을 넘김(`size_s1`), `announce_targets` 호출을 뺌(`size_u2`), 기다림 루프가 `should_age`를 씀(`size_s4`).
+
+- AC-1: met — `size_s1`이 통과했어요(exit 0).
+- AC-2: met — `heavy_slot::tests::size_u1`이 통과했어요(exit 0).
+- AC-3: met — `heavy_slot::tests::size_u2`가 통과했어요(exit 0).
+- AC-4: met — `size_s3`이 통과했어요(exit 0).
+- AC-5: met — `prio_c` 10개가 통과했어요(exit 0). 다만 고치지 않은 채는 아니에요(아래 첫째 항목).
+- AC-6: met — `heavy_slot::tests::size_u3`이 통과했어요(exit 0).
+
+계획과 다르거나 더해진 점이에요.
+
+- D-2 때문에 호출자가 대상 수를 알리지 않으면 띠 9이므로, 등급이 있는 이름이 `0019`/`0029`/`0039`로 시작해요. 그래서 `prio_c1`, `prio_c1b`, `prio_c5`, `prio_c10`, `prio_c7`과 다른 두 줄의 정확한 접두 검사 `0010`/`0020`/`0030`을 `001`/`002`/`003`으로 바꿨어요. `prio_c7`의 p0 대기자는 작은 대상 수를 알려서(p0 띠 0, 나이가 오르지 않는 유일한 자리) "p0는 나이가 오르지 않는다"는 단언을 그대로 뒀어요. 따라서 AC-5의 `prio_c`는 접두 검사를 고친 채 통과해요.
+- `size_s4`는 SPEC의 AC에 없는 테스트예요. 띠 8의 p0 대기자가 나이 상한 뒤 띠 0이 되는 경로를 지켜요.
+
+돌리지 않은 것이에요: READY 카드 체크, 전체 `cargo test`, Windows와 unix가 아닌 경로(대기열 코드는 unix 전용이에요). 설치된 옛 빌드는 moai를 다시 설치하기 전까지 띠가 붙은 이름을 등급 없음으로 읽어요(Risks).

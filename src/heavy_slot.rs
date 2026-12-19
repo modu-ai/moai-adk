@@ -698,7 +698,10 @@ fn waiting_stamp(front: bool, ns: u128) -> u128 {
 /// `0010` to `0030` and the arrival in microseconds, and a waiter without a rank keeps the
 /// nanosecond stamp, which starts `01`. Names sort as plain text, so a smaller class is served
 /// first and a class keeps the arrival order inside it. The digits 01 to 09 stay free for a
-/// later explicit mark, and the units digit of a class is where a size rank can go later.
+/// later explicit mark. The units digit of a class is the size band (0 to 9, [`size_band`]) of a
+/// ranked waiter: p0 takes `10` to `19`, p1 `20` to `29` and p2 `30` to `39`, so inside a class a
+/// smaller band is served first and the largest band of a class still sorts ahead of the next
+/// class (SPEC-20261219-queue-size-order). The landing and an unranked waiter carry no band.
 #[cfg(unix)]
 const CLASS_LANDING: u8 = 0;
 /// The class of a card with priority p0.
@@ -710,6 +713,85 @@ const CLASS_P1: u8 = 20;
 /// The class of a card with priority p2.
 #[cfg(unix)]
 const CLASS_P2: u8 = 30;
+/// The largest class value a ranked name carries: p2 in its largest size band.
+#[cfg(unix)]
+const RANKED_CLASS_MAX: u8 = CLASS_P2 + 9;
+
+/// The size band of a waiter whose test-target count is not known (SPEC-20261219-queue-size-order
+/// REQ-2): the last band of its class.
+#[cfg(unix)]
+const BAND_UNKNOWN: u8 = 9;
+
+/// The lower edges of size bands 1 to 8, in planned test targets: band `i` starts at
+/// `BAND_EDGES[i - 1]`, band 0 is everything below the first edge, and band 8 is everything from
+/// the last edge up. Band 9 is kept for [`BAND_UNKNOWN`], so no measured count reaches it. The
+/// edges are the 1/9 quantiles of the `targets=` word of 400 `check-affected-*/summary.txt` files
+/// under the worktrees, read on 2026-12-19 (min 0, 10th percentile 17, median 154, 90th
+/// percentile 321, 95th percentile 409, max 706), rounded to tens: the quantiles were 18, 33, 79,
+/// 121, 173, 209, 248 and 294. With these edges the 400 runs fall into bands 0 to 8 as 61, 38,
+/// 37, 39, 36, 56, 47, 41 and 45, so each band holds a similar share of the runs and the
+/// smallest runs are served first. The edges are a constant, not a `limits.json` key, because an
+/// older build refuses an unknown key.
+#[cfg(unix)]
+const BAND_EDGES: [usize; 8] = [20, 40, 80, 120, 170, 210, 250, 300];
+
+/// The size band a planned test-target count gives: the number of [`BAND_EDGES`] it reaches
+/// (0 to 8), or [`BAND_UNKNOWN`] when there is no count (SPEC-20261219-queue-size-order REQ-1,
+/// REQ-2).
+#[cfg(unix)]
+fn size_band(targets: Option<usize>) -> u8 {
+    match targets {
+        None => BAND_UNKNOWN,
+        Some(n) => BAND_EDGES.iter().filter(|edge| n >= **edge).count() as u8,
+    }
+}
+
+thread_local! {
+    /// The planned test-target count of the next slot request of this thread, set by
+    /// [`announce_targets`] and read once by [`request_targets`].
+    static ANNOUNCED_TARGETS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tells the heavy-slot queue how many test targets the next slot request of this thread plans
+/// (SPEC-20261219-queue-size-order REQ-1): `check affected` calls it right before it asks for
+/// the slot. The count serves that one request; a later request that announces none queues in
+/// the largest size band.
+pub fn announce_targets(targets: usize) {
+    ANNOUNCED_TARGETS.with(|c| c.set(Some(targets)));
+}
+
+/// The count announced for this thread's request, taken: a second call finds none.
+#[cfg(unix)]
+fn take_targets() -> Option<usize> {
+    ANNOUNCED_TARGETS.with(std::cell::Cell::take)
+}
+
+/// The test-target count of this slot request: the one the caller announced, else the one an
+/// injected machine of a debug build gives (`targets`); `None` when neither is there. The
+/// announced count is taken either way, so it never reaches a later request.
+#[cfg(unix)]
+fn request_targets() -> Option<usize> {
+    take_targets().or_else(|| injected_machine().and_then(|m| m.targets))
+}
+
+/// The class value a waiter of class `class` (p0 to p2) and size band `band` (0 to 9) queues
+/// with: the class plus the band, which is the units digit of the class digits of its name. Any
+/// other class (the landing) keeps its value and takes no band; a band above 9 is band 9.
+#[cfg(unix)]
+fn class_with_band(class: u8, band: u8) -> u8 {
+    match class {
+        CLASS_P0 | CLASS_P1 | CLASS_P2 => class + band.min(BAND_UNKNOWN),
+        other => other,
+    }
+}
+
+/// The size band a waiting file name carries: the units digit of its class digits. `None` for the
+/// landing, an unranked name and any name [`waiter_class`] does not read.
+#[cfg(unix)]
+fn waiter_band(name: &str) -> Option<u8> {
+    waiter_class(name).filter(|c| *c != CLASS_LANDING)?;
+    name.get(3..4)?.parse().ok()
+}
 
 /// One more than the largest arrival, in microseconds, that fits the sixteen digits after the
 /// class (10^16). A later arrival, which no clock gives for thousands of years, keeps the
@@ -758,13 +840,15 @@ fn class_label(class: u8) -> Option<&'static str> {
 /// the epoch), and the name `<arrival>-<pid>-<end>`. The landing (`front`) keeps its microsecond
 /// stamp, whatever its class; a card priority (`class` p0 to p2) puts its class and the arrival
 /// in microseconds in front of the rest, so it sorts ahead of every unranked name and keeps the
-/// arrival order inside its class; anything else keeps today's nanosecond name.
+/// arrival order inside its class; anything else keeps today's nanosecond name. A `class` that
+/// carries a size band ([`class_with_band`]: 10 to 39) sorts by the band inside its class; a bare
+/// class value is band 0.
 #[cfg(unix)]
 fn waiting_name(front: bool, class: Option<u8>, ns: u128, pid: u32, end: usize) -> String {
     let us = ns / 1_000;
     let stamp = match class {
         _ if front => waiting_stamp(true, ns),
-        Some(c @ (CLASS_P0 | CLASS_P1 | CLASS_P2)) if us < ARRIVAL_US_LIMIT => {
+        Some(c @ CLASS_P0..=RANKED_CLASS_MAX) if us < ARRIVAL_US_LIMIT => {
             u128::from(c) * ARRIVAL_US_LIMIT + us
         }
         _ => waiting_stamp(false, ns),
@@ -774,27 +858,37 @@ fn waiting_name(front: bool, class: Option<u8>, ns: u128, pid: u32, end: usize) 
 
 /// The class a waiting file name carries: the landing (`0000`), p0, p1 or p2; `None` for an
 /// unranked name (nanosecond stamp) and for any name that is not 20 digits first or whose class
-/// digits are none of these.
+/// digits are none of these. The size band in the units digit of a ranked class (10 to 19 is p0,
+/// 20 to 29 is p1, 30 to 39 is p2) is not part of the class; [`waiter_band`] reads it.
 #[cfg(unix)]
 fn waiter_class(name: &str) -> Option<u8> {
     let first = name.split('-').next()?;
     if first.len() != 20 || !first.bytes().all(|b| b.is_ascii_digit()) || !first.starts_with("00") {
         return None;
     }
-    first[2..4]
-        .parse::<u8>()
-        .ok()
-        .filter(|c| matches!(*c, CLASS_LANDING | CLASS_P0 | CLASS_P1 | CLASS_P2))
+    match first[2..4].parse::<u8>().ok()? {
+        CLASS_LANDING => Some(CLASS_LANDING),
+        c @ CLASS_P0..=RANKED_CLASS_MAX => Some(c - c % 10),
+        _ => None,
+    }
 }
 
 /// The name of a waiting file `name` once its waiter takes the p0 place: the p0 class, the
 /// waiter's own first arrival `arrival_us` (microseconds) and its own pid and end. `None` when
-/// the name is not `<20 digits>-<pid>-<end>`, when the waiter is the landing or already p0, and
-/// when the arrival does not fit sixteen digits. The waiter passes the newer p0 waiters and every
-/// unranked one and stays behind an older p0 waiter.
+/// the name is not `<20 digits>-<pid>-<end>`, when the waiter is the landing or already in the p0
+/// place with size band 0, and when the arrival does not fit sixteen digits. The waiter passes the
+/// newer p0 waiters of band 0 and every unranked one and stays behind an older p0 waiter of band
+/// 0. The new name has size band 0 whatever band the old one had, so a big check that waited the
+/// age cap, a p0 one included, is not held back by smaller ones
+/// (SPEC-20261219-queue-size-order REQ-6).
 #[cfg(unix)]
 fn aged_name(name: &str, arrival_us: u128) -> Option<String> {
-    if arrival_us >= ARRIVAL_US_LIMIT || matches!(waiter_class(name), Some(c) if c <= CLASS_P0) {
+    let in_place = match waiter_class(name) {
+        Some(CLASS_LANDING) => true,
+        Some(CLASS_P0) => waiter_band(name) == Some(0),
+        _ => false,
+    };
+    if arrival_us >= ARRIVAL_US_LIMIT || in_place {
         return None;
     }
     let (first, rest) = name.split_once('-')?;
@@ -814,6 +908,16 @@ fn aged_name(name: &str, arrival_us: u128) -> Option<String> {
 #[cfg(unix)]
 fn should_age(class: Option<u8>, waited_secs: u64, cap: u64) -> bool {
     waited_secs >= cap && !matches!(class, Some(c) if c <= CLASS_P0)
+}
+
+/// [`should_age`] for the waiting file `name`: also true for a p0 waiter in a size band above 0,
+/// which takes band 0 of the p0 place once it has waited the cap.
+#[cfg(unix)]
+fn should_age_name(name: &str, waited_secs: u64, cap: u64) -> bool {
+    should_age(waiter_class(name), waited_secs, cap)
+        || (waited_secs >= cap
+            && waiter_class(name) == Some(CLASS_P0)
+            && waiter_band(name).is_some_and(|b| b > 0))
 }
 
 /// The card a ranked caller queues for: its name (`C-<number>`) and the class its priority gives.
@@ -1500,6 +1604,10 @@ struct Machine {
     /// of [`AGE_CAP_SECS`].
     #[cfg_attr(not(unix), allow(dead_code))]
     age_cap_secs: Option<u64>,
+    /// The injected planned test-target count (`targets`), read when the caller announced none
+    /// ([`request_targets`]); a debug-build seam for the size band of the queue name.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    targets: Option<usize>,
 }
 
 /// The machine a debug build is told to have: `MOAI_TEST_MACHINE`, or `None` when it is unset
@@ -1542,6 +1650,7 @@ fn parse_machine(text: &str) -> Machine {
         priority: None,
         rank_from_ledger: false,
         age_cap_secs: None,
+        targets: None,
     };
     for part in text.trim().split(',') {
         match part.split_once('=') {
@@ -1565,6 +1674,7 @@ fn parse_machine(text: &str) -> Machine {
             Some(("priority", v)) => m.priority = Some(v.to_string()),
             Some(("rank_from", v)) => m.rank_from_ledger = v == "ledger",
             Some(("age_cap_secs", v)) => m.age_cap_secs = v.parse().ok(),
+            Some(("targets", v)) => m.targets = v.parse().ok(),
             _ => {}
         }
     }
@@ -1594,6 +1704,7 @@ fn measured(folder: &Path) -> Machine {
         priority: None,
         rank_from_ledger: false,
         age_cap_secs: None,
+        targets: None,
     }
 }
 
@@ -4349,6 +4460,11 @@ mod sys {
         progress: &mut dyn Write,
         front: bool,
     ) -> std::result::Result<Held, u8> {
+        // The planned test-target count of this request, taken first so that it serves this
+        // request only, whatever path the call takes. It only picks the size band of the
+        // waiting name: the slot count, the limits and the CPU and project rules never read it
+        // (SPEC-20261219-queue-size-order REQ-8).
+        let targets = super::request_targets();
         if max < 1 {
             eprintln!("heavy-slot: acquire needs --max >= 1 and a command after --");
             return Err(USAGE);
@@ -4419,7 +4535,8 @@ mod sys {
         let arrival_ns = now_ns();
         let mut me = super::waiting_name(
             front,
-            rank.as_ref().map(|r| r.class),
+            rank.as_ref()
+                .map(|r| super::class_with_band(r.class, super::size_band(targets))),
             arrival_ns,
             std::process::id(),
             offered.end,
@@ -4617,7 +4734,7 @@ mod sys {
             // three times at most; it is never an error.
             if !front
                 && age_tries < AGE_TRIES
-                && super::should_age(super::waiter_class(&me), began.elapsed().as_secs(), cap_age)
+                && super::should_age_name(&me, began.elapsed().as_secs(), cap_age)
             {
                 match super::aged_name(&me, arrival_ns / 1_000) {
                     Some(new) => {
@@ -5054,8 +5171,10 @@ mod sys {
     /// aged}` each, `wait_secs` from the arrival stamp of the waiting file and `max` the end of
     /// the slot range its caller may take (`null` for a name without one). `priority` is the class
     /// of the name (`landing`, `p0` to `p2`; `null` for an unranked waiter), `card` the card its
-    /// note names (`null` without one), `reason` the place of the waiter in a sentence and
-    /// `aged` whether it took the p0 place after the age cap. A waiting file nobody holds locked
+    /// note names (`null` without one), `size_band` the size band (0 to 9) in the units digit of
+    /// the class of a ranked name (`null` for the landing and an unranked waiter), `reason` the
+    /// place of the waiter in a sentence and `aged` whether it took the p0 place after the age
+    /// cap. A waiting file nobody holds locked
     /// is a dead waiter and is not listed; the folder is read through its descriptor, a link in
     /// its place lists none. Reads only (card C-841, C-803 criterion 6).
     pub(super) fn waiting_entries(folder: &Path) -> Vec<Value> {
@@ -5081,6 +5200,7 @@ mod sys {
                     "wait_secs": super::waiter_wait_secs(&n, now_ns),
                     "max": waiter_max(&n),
                     "priority": priority,
+                    "size_band": super::waiter_band(&n),
                     "card": note.and_then(|r| r.card),
                     "reason": reason,
                     "aged": aged,
@@ -8680,5 +8800,236 @@ mod priority_tests {
             "{e}"
         );
         assert!(reason(&e).contains("arrival order"), "{e}");
+    }
+}
+
+/// SPEC-20261219-queue-size-order: the size band inside a class of the waiting name.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::sys::{waiter_max, waiting_entries};
+    use super::{
+        aged_name, announce_targets, class_with_band, parse_machine, queue_note_ranked,
+        request_targets, size_band, take_targets, waiter_band, waiter_class, waiter_pid,
+        waiter_wait_secs, waiting_name, CardRank, BAND_EDGES, BAND_UNKNOWN, CLASS_LANDING,
+        CLASS_P0, CLASS_P1, CLASS_P2,
+    };
+
+    /// A fixed arrival in nanoseconds and one millisecond.
+    const T: u128 = 1_795_747_522_123_456_789;
+    const MS: u128 = 1_000_000;
+
+    /// The name of a ranked waiter of `class` in size band `band`.
+    fn banded(class: u8, band: u8, at: u128, pid: u32) -> String {
+        waiting_name(false, Some(class_with_band(class, band)), at, pid, 2)
+    }
+
+    /// SPEC-20261219-queue-size-order AC-2 (REQ-3, REQ-4, REQ-5, REQ-7): sorted as text, the
+    /// names keep landing < p0 < p1 < p2 < unranked whatever the bands, a smaller band goes first
+    /// inside a class whatever the arrival, and one band keeps the arrival order.
+    #[test]
+    fn size_u1_names_sort_by_class_then_band_then_arrival() {
+        // The largest band of a class stays below the smallest band of the next class.
+        const {
+            assert!(CLASS_P0 + 9 < CLASS_P1 && CLASS_P1 + 9 < CLASS_P2 && CLASS_P2 + 9 < 40);
+            assert!(CLASS_LANDING + 9 < CLASS_P0);
+        }
+        let landing = waiting_name(true, Some(class_with_band(CLASS_P0, 0)), T + 9 * MS, 1, 3);
+        let unranked = waiting_name(false, None, T, 2, 2);
+        // The arrival order is the reverse of the expected queue order: the later the arrival,
+        // the earlier the name must sort, so only the class and the band can decide.
+        let mut arrival = T + 20 * MS;
+        let mut want = vec![landing.clone()];
+        let mut mixed = vec![unranked.clone()];
+        for (class, bands) in [
+            (CLASS_P0, [0u8, 4, 9]),
+            (CLASS_P1, [0, 4, 9]),
+            (CLASS_P2, [0, 4, 9]),
+        ] {
+            for band in bands {
+                arrival -= MS;
+                let name = banded(
+                    class,
+                    band,
+                    arrival,
+                    10 + u32::from(class) + u32::from(band),
+                );
+                want.push(name.clone());
+                mixed.push(name);
+            }
+        }
+        want.push(unranked);
+        mixed.push(landing);
+        mixed.sort();
+        assert_eq!(mixed, want);
+        // One band keeps the arrival order, and a smaller band passes an earlier arrival.
+        let first = banded(CLASS_P1, 3, T, 31);
+        let second = banded(CLASS_P1, 3, T + MS, 32);
+        let smaller_later = banded(CLASS_P1, 2, T + 5 * MS, 33);
+        let mut v = vec![second.clone(), smaller_later.clone(), first.clone()];
+        v.sort();
+        assert_eq!(v, vec![smaller_later, first, second]);
+        // The class readers see the class under every band, and the band reader the band.
+        for (class, label) in [(CLASS_P0, "p0"), (CLASS_P1, "p1"), (CLASS_P2, "p2")] {
+            for band in 0..=9u8 {
+                let name = banded(class, band, T, 7);
+                assert_eq!(
+                    waiter_class(&name),
+                    Some(class),
+                    "{label} band {band}: {name}"
+                );
+                assert_eq!(
+                    waiter_band(&name),
+                    Some(band),
+                    "{label} band {band}: {name}"
+                );
+            }
+        }
+        // The landing and an unranked name have no band; a class value outside p0 to p2 plus a
+        // band is no class, so it keeps the unranked name.
+        assert_eq!(waiter_band(&waiting_name(true, None, T, 8, 3)), None);
+        assert_eq!(waiter_band(&waiting_name(false, None, T, 9, 2)), None);
+        for odd in [5u8, 40, 49] {
+            let name = waiting_name(false, Some(odd), T, 6, 2);
+            assert!(name.starts_with("01"), "{odd}: {name}");
+        }
+        // An aged waiter takes the p0 place with band 0 and its own first arrival, whatever its
+        // class and band was; only a p0 waiter in band 0 is already there and never ages.
+        let at_us = T / 1_000;
+        let want_aged = format!(
+            "{:020}-34-2",
+            u128::from(CLASS_P0) * super::ARRIVAL_US_LIMIT + at_us
+        );
+        for (class, band) in [(CLASS_P1, 0u8), (CLASS_P1, 9), (CLASS_P2, 5), (CLASS_P0, 7)] {
+            let name = banded(class, band, T + 3 * MS, 34);
+            assert_eq!(
+                aged_name(&name, at_us),
+                Some(want_aged.clone()),
+                "{class} {band}"
+            );
+        }
+        assert_eq!(aged_name(&banded(CLASS_P0, 0, T, 34), at_us), None);
+        assert_eq!(aged_name(&waiting_name(true, None, T, 35, 3), at_us), None);
+    }
+
+    /// SPEC-20261219-queue-size-order AC-3 (REQ-1, REQ-2): the announced count gives the band of
+    /// that one request; a missing count gives the largest band; the band edges are exact.
+    #[test]
+    fn size_u2_an_announced_count_gives_the_band_and_a_missing_one_the_largest() {
+        // No count: the largest band, and no measured count reaches it.
+        assert_eq!(size_band(None), BAND_UNKNOWN);
+        assert_eq!(BAND_UNKNOWN, 9);
+        assert!(size_band(Some(usize::MAX)) < BAND_UNKNOWN);
+        assert_eq!(size_band(Some(0)), 0);
+        // Every edge: the last count below it stays, the count at it moves up one band.
+        let mut last = 0;
+        for (i, edge) in BAND_EDGES.iter().enumerate() {
+            let below = size_band(Some(edge - 1));
+            let at = size_band(Some(*edge));
+            assert_eq!((below, at), (i as u8, i as u8 + 1), "edge {edge}");
+            assert!(*edge > last, "the edges rise: {edge} after {last}");
+            last = *edge;
+        }
+        // One request: the count is read once; a later request without one finds none.
+        assert_eq!(take_targets(), None);
+        announce_targets(150);
+        assert_eq!(request_targets(), Some(150));
+        assert_eq!(request_targets(), None);
+        announce_targets(3);
+        announce_targets(40);
+        assert_eq!(take_targets(), Some(40), "the latest announcement stands");
+        assert_eq!(take_targets(), None);
+        // `check affected` announces the count of its plan right before it asks for the slot, and
+        // the `targets=` word of its summary line is the same number (`sel.rust.len()`).
+        let source = include_str!("check_affected.rs");
+        let announce = source
+            .find("crate::heavy_slot::announce_targets(targets);")
+            .expect("hold_slot announces the count");
+        let ask = source[announce..]
+            .find("crate::heavy_slot::hold_ordered(")
+            .expect("the slot is asked after the announcement");
+        assert!(ask < 400, "the announcement is the line before the request");
+        assert!(source.contains("hold_slot(opts, &out, dir, sel.rust.len())"));
+        assert!(source.contains("targets: sel.rust.len(),"));
+        // A debug build injects the count through the machine; a bad value is no count.
+        assert_eq!(parse_machine("free_gb=1,targets=118").targets, Some(118));
+        assert_eq!(parse_machine("free_gb=1,targets=x").targets, None);
+        assert_eq!(parse_machine("free_gb=1").targets, None);
+    }
+
+    /// SPEC-20261219-queue-size-order AC-6 (REQ-9, REQ-10): `status` shows the band read from the
+    /// name beside the priority, and a name with a band keeps the three digit-only parts that the
+    /// slot rules and the wait reader take.
+    #[test]
+    fn size_u3_status_shows_the_band_and_the_name_keeps_its_shape() {
+        use serde_json::Value;
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let waiting = d.path().join("waiting");
+        std::fs::create_dir(&waiting).unwrap();
+        let mut open = Vec::new();
+        let mut put = |name: &str, note: &str| {
+            let mut f = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(waiting.join(name))
+                .unwrap();
+            f.write_all(note.as_bytes()).unwrap();
+            f.try_lock().unwrap();
+            open.push(f);
+        };
+        let rank = |class: u8| CardRank {
+            card: "C-12".to_string(),
+            class,
+        };
+        let p1_band6 = banded(CLASS_P1, 6, T, 51);
+        put(
+            &p1_band6,
+            &queue_note_ranked(None, false, Some(&rank(CLASS_P1))),
+        );
+        let p0_unknown = banded(CLASS_P0, 9, T + MS, 52);
+        put(
+            &p0_unknown,
+            &queue_note_ranked(None, false, Some(&rank(CLASS_P0))),
+        );
+        let unranked = waiting_name(false, None, T, 53, 2);
+        put(&unranked, "");
+        let landing = waiting_name(true, None, T, 54, 3);
+        put(&landing, "");
+        let list = waiting_entries(d.path());
+        let at = |pid: i64| list.iter().find(|e| e["pid"] == pid).unwrap().clone();
+        let e = at(51);
+        assert_eq!(
+            (&e["priority"], &e["size_band"]),
+            (&Value::from("p1"), &Value::from(6)),
+            "{e}"
+        );
+        let e = at(52);
+        assert_eq!(
+            (&e["priority"], &e["size_band"]),
+            (&Value::from("p0"), &Value::from(9)),
+            "{e}"
+        );
+        for pid in [53, 54] {
+            let e = at(pid);
+            assert!(e["size_band"].is_null(), "no band for pid {pid}: {e}");
+        }
+        // The shape: 20 digits, the pid and the end, and the readers of the slot rules take it.
+        for name in [&p1_band6, &p0_unknown] {
+            let parts: Vec<&str> = name.split('-').collect();
+            assert_eq!(parts.len(), 3, "{name}");
+            assert!(
+                parts[0].len() == 20 && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+            );
+            assert_eq!(waiter_max(name), Some(2), "{name}");
+        }
+        assert_eq!(waiter_pid(&p1_band6), Some(51));
+        // The wait is read from the arrival digits under every band.
+        let now = T + 90_000_000_000;
+        for band in 0..=9u8 {
+            let name = banded(CLASS_P2, band, T, 55);
+            assert_eq!(waiter_wait_secs(&name, now), Some(90), "band {band}");
+        }
     }
 }
