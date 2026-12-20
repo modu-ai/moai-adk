@@ -132,3 +132,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - "노트가 기준 N을 이름한다"는 노트 본문에 N과 같은 숫자열이 있다는 뜻이고 `--withdraw`와 같은 규칙이에요. 그래서 노트에 든 날짜 같은 숫자도 일치할 수 있어요.
 - 답 JSON에 `released_holds` 필드가 더해졌어요.
 - 이름하지 않은 보류의 거절 메시지 끝에 `--release-hold`를 안내하는 힌트가 붙어요(REQ-12).
+
+### C-1156 follow-up: the same call's `--met` is the Met proof (REQ-7)
+
+- Fixed `release_holds` (`src/ledger/workflow.rs`): it read only criteria already `met` in the ledger, so a review card whose reservation had ended (no `card criterion`) could not use the Met route. It now also takes the same call's `--met N=REF` with a non-empty evidence. The order is ledger-met, then the ended-reviewer proof, then the call's `--met`, so the route a release names does not change for the earlier cases. REQ-2, REQ-3, REQ-8, REQ-9 and REQ-10 are unchanged.
+- Tests (`tests/card/card_finish_release_hold.rs`): new `closes_a_review_card_without_a_reservation_on_the_same_calls_met` (reservation `released`, one call closes the card; no `--met` for the held criterion is refused; a note that is no USER-DECISION is refused; the ledger is unchanged after each refusal).
+- Changed existing tests, none removed: `refuses_without_leader_note_hold_or_evidence` and `refuses_when_git_cannot_show_containment` used to give `--met 2` together with a hold whose reviewer is alive or whose ended proof fails, and expected "no release evidence". With this fix that `--met` is a Met proof, so those cases now release by design; the tests give no `--met 2` and expect the "closes the card" refusal. The ended-reviewer proof is therefore only reached when the call gives no evidence for the criterion, which a close never does for an open criterion; its negative coverage (containment, no other PASS) now shows as the "closes nothing" refusal.
+- Check: `cargo test --test card card_finish_release_hold` is 7 passed (exit 0).
