@@ -23,6 +23,7 @@ use super::input::{self, CardRef};
 use super::land;
 use super::landed;
 use super::note_terms;
+use super::overlap;
 use super::self_pull;
 use super::spec_link;
 use super::stale;
@@ -359,6 +360,43 @@ pub fn check_generation(
     }
 }
 
+/// Whether the first non-blank line of a note body starts with the `REJOIN ` marker of `card
+/// rejoin` (blanks before the marker are skipped): the shape the readers of the join note take for
+/// one (SPEC-20261219-rejoin-note-binding D-2). The marker on a later line is text.
+fn opens_with_rejoin_marker(text: &str) -> bool {
+    text.lines()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|l| l.trim_start().starts_with("REJOIN "))
+}
+
+/// The refusal of a `REJOIN` body from a session that is not a session of a live leader entry
+/// (the entry's `session` or one of its `previous_sessions`), and `Ok` for one that is. A call
+/// with no session id, an unreadable registry and an expired lease are refusals, never a pass.
+fn refuse_rejoin_body(project: &Path, session: Option<&str>) -> Result<()> {
+    let refused = |why: &str| {
+        format!(
+            "card note refused: a note that starts with `REJOIN ` is written by `card rejoin` \
+             for the registered leader session only; {why}"
+        )
+    };
+    let Some(me) = session else {
+        return Err(refused("this call has no session id"));
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let leaders = land::batch::leader_session_ids(project, Some(now))
+        .map_err(|why| refused(&format!("the leader sessions cannot be read ({why})")))?;
+    if leaders.iter().any(|s| s == me) {
+        Ok(())
+    } else {
+        Err(refused(
+            "this session is not a session of the live leader entry",
+        ))
+    }
+}
+
 /// `card note C-n --kind K`: appends the text as one note. The line breaks and blanks a pipe
 /// leaves at the end are not part of the note.
 pub fn note(project: &Path, home: &Path, reference: &str, req: &NoteRequest<'_>) -> Result<Value> {
@@ -399,6 +437,12 @@ pub fn note_at(
     // replaced these words; a note is kept for good, so the refusal names the replacement.
     if let Some(why) = note_terms::refusal(text) {
         return Err(format!("card note refused: {why}"));
+    }
+    // SPEC-20261219-rejoin-note-binding REQ-1, REQ-2: a `REJOIN` note is the leader's own, so a
+    // body that opens with the marker is written only by a session of a live leader entry; the
+    // `--by` name proves nothing.
+    if opens_with_rejoin_marker(text) {
+        refuse_rejoin_body(project, req.session)?;
     }
     // C-68 AC-3: the one-line fields pass the same screen as the body.
     if let Some(r) = req.reference {
@@ -665,6 +709,204 @@ pub fn pr(
     }))
 }
 
+/// What `card pr --merged-url … --merge-commit …` was given
+/// (SPEC-20261218-card-pr-merged-record).
+pub struct MergedPrRequest<'a> {
+    pub holder: &'a str,
+    pub generation: i64,
+    pub url: &'a str,
+    pub merge_commit: &'a str,
+}
+
+/// Reads a merged pull request's URL: the link's host word (`github`, `gitlab`, or `other` for any
+/// other host), the lower-case project and the pull request number. `github.com` reads
+/// `/owner/repo/pull/N`, `gitlab.com` reads `/group/…/project/(-/)merge_requests/N`, any other
+/// host gives `<host>/<every path segment before the number>`. The URL is `https`, has no space
+/// or control character, and ends with a number of 1 or more; a query and a fragment are
+/// ignored. Nothing is asked of the host.
+pub fn parse_merged_url(url: &str) -> Result<(String, String, u64)> {
+    let refused = |why: &str| format!("card pr refused: --merged-url {why}");
+    if url.chars().any(|c| c == ' ' || c.is_control()) {
+        return Err(refused("has a space or a control character"));
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| refused("must start with https://"))?;
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if host.is_empty() || host.contains('@') {
+        return Err(refused("names no host (or carries a user name)"));
+    }
+    let host = host.to_lowercase();
+    let mut segments: Vec<String> = path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let number: u64 = segments
+        .pop()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| refused("must end with a pull request number of 1 or more"))?;
+    let (word, project) = match host.as_str() {
+        "github.com" => {
+            if segments.len() != 3 || segments[2] != "pull" {
+                return Err(refused("on github.com must read /owner/repo/pull/<number>"));
+            }
+            ("github", segments[..2].join("/"))
+        }
+        "gitlab.com" => {
+            if segments.last().map(String::as_str) != Some("merge_requests") {
+                return Err(refused(
+                    "on gitlab.com must read /group/project/-/merge_requests/<number>",
+                ));
+            }
+            segments.pop();
+            if segments.last().map(String::as_str) == Some("-") {
+                segments.pop();
+            }
+            if segments.len() < 2 {
+                return Err(refused("on gitlab.com names no group and project"));
+            }
+            ("gitlab", segments.join("/"))
+        }
+        _ => {
+            if segments.is_empty() {
+                return Err(refused("names no project before the number"));
+            }
+            ("other", format!("{host}/{}", segments.join("/")))
+        }
+    };
+    Ok((word.to_string(), project, number))
+}
+
+/// The full id of `merge_commit` when it names a commit of the local repository that the profile's
+/// integration branch contains; otherwise the reason. Written by git alone, so any code host gives
+/// the same answer. The profile's branch is read whatever the flow is.
+fn proven_merge_commit(project: &Path, merge_commit: &str) -> Result<String> {
+    let refused = |why: String| format!("card pr refused: {why}; nothing was recorded");
+    let (profile, _) = crate::profile::read_profile(project).map_err(|e| {
+        refused(format!(
+            "the project profile cannot be read ({e}), so there is no integration_branch to check the merge commit against"
+        ))
+    })?;
+    let branch = profile
+        .work_flow
+        .and_then(|w| w.integration_branch)
+        .ok_or_else(|| {
+            refused(
+                "the project profile names no work_flow.integration_branch to check the merge commit against"
+                    .to_string(),
+            )
+        })?;
+    if !(4..=40).contains(&merge_commit.len())
+        || !merge_commit.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err(refused(format!(
+            "--merge-commit `{}` is not a commit id (4 to 40 hex characters)",
+            input::echo(merge_commit)
+        )));
+    }
+    let mut cmd = Command::new(crate::program::resolve("git"));
+    cmd.arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("{}^{{commit}}", merge_commit.to_lowercase()));
+    crate::identity::scrub_git_env(&mut cmd);
+    let out = cmd
+        .output()
+        .map_err(|e| refused(format!("git could not run: {e}")))?;
+    let full = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || !crate::gate::is_full_sha(&full) {
+        return Err(refused(format!(
+            "the merge commit {} is not a commit of this repository (fetch it first, or the id is ambiguous)",
+            input::echo(merge_commit)
+        )));
+    }
+    let tip = landed::tip_of(project, &branch).map_err(refused)?;
+    match landed::contained(project, &full, &tip).map_err(refused)? {
+        landed::Containment::Inside => Ok(full),
+        _ => Err(refused(format!(
+            "the merge commit {full} is not contained in the integration branch {branch}; update that branch from the host (fetch and fast-forward) when the pull request was merged there"
+        ))),
+    }
+}
+
+/// `card pr C-n --merged-url URL --merge-commit SHA`: records a merged pull request link without
+/// asking any host (SPEC-20261218-card-pr-merged-record). The evidence is the local repository:
+/// the merge commit must be a commit that the integration branch of the profile contains, so a
+/// squash merge counts. A card that came from a host project takes only that project's URL. The
+/// URL, the holder and the git proof are all checked before the one write.
+pub fn pr_merged(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    req: &MergedPrRequest<'_>,
+) -> Result<Value> {
+    let card_id = card_id("pr", reference)?;
+    let (word, host_project, number) = parse_merged_url(req.url)?;
+    let (id, mut ledger) = open_for_write(project, home)?;
+    let source: Option<(Option<String>, Option<String>)> = ledger
+        .conn()
+        .query_row(
+            "SELECT source_host, source_project FROM card WHERE card_id = ?1",
+            [card_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(LedgerError::from(other).to_string()),
+        })?;
+    let Some((source_host, source_project)) = source else {
+        return Err(format!("card not found: there is no C-{card_id}"));
+    };
+    // A card that came from a host project is closed by a pull request of that project.
+    if let (Some(from_host), Some(from_project)) = (source_host, source_project) {
+        if word != from_host || host_project != from_project {
+            return Err(format!(
+                "card pr refused: C-{card_id} came from {from_host}:{from_project}; its pull \
+                 request is in that project, not in {word}:{}",
+                input::echo(&host_project)
+            ));
+        }
+    }
+    workflow::holder_check(
+        &mut ledger,
+        "pr",
+        card_id,
+        req.holder,
+        req.generation,
+        false,
+    )
+    .map_err(|e| refusal("pr", e))?;
+    let merge_ref = proven_merge_commit(project, req.merge_commit)?;
+    let number_i64 = i64::try_from(number)
+        .map_err(|_| "card pr refused: the pull request number is too large")?;
+    let link = workflow::link_pr(
+        &mut ledger,
+        card_id,
+        req.holder,
+        req.generation,
+        &PrTarget {
+            host: &word,
+            project: &host_project,
+            number: number_i64,
+            pr_state: "merged",
+            merge_ref: Some(&merge_ref),
+        },
+    )
+    .map_err(|e| refusal("pr", e))?;
+    Ok(json!({
+        "action": "pr", "project_id": id,
+        "name": input::card_name(card_id), "card_id": card_id,
+        "link_id": link.link_id,
+        "to": format!("{}:{}#{}", link.host, link.project, link.number),
+        "pr_state": link.pr_state, "merge_ref": link.merge_ref, "head": Value::Null,
+        "recorded_from": "local git", "created": link.created, "events": 1, "writes": true,
+    }))
+}
+
 fn moved_json(action: &str, id: &str, moved: &workflow::Moved) -> Value {
     json!({
         "action": action, "project_id": id,
@@ -811,10 +1053,38 @@ pub fn review_keeping_with_hold(
             ));
         }
     }
+    // The heads that wait beside this one (SPEC-20261218-land-overlap-notice REQ-1, REQ-2, REQ-8):
+    // advice only, so the leader sees a clash before the queue runs.
+    answer["waiting_overlaps"] = waiting_overlaps_of(project, home, card_id);
     if !warnings.is_empty() {
         answer["warnings"] = json!(warnings);
     }
     Ok(answer)
+}
+
+/// The `waiting_overlaps` of a card sent to review: its head against the head of every other card
+/// that waits in `review`, as [`overlap::head_pairs`] reads them. A pure read that never fails the
+/// review: whatever cannot be read, or a card with no waiting head of its own, gives `[]`.
+fn waiting_overlaps_of(project: &Path, home: &Path, card_id: i64) -> Value {
+    let judge = || -> Result<Vec<Value>> {
+        let tip = landed::tip_of(project, &landed::integration_branch(project)?)?;
+        let waiting = land::queue::waiting_heads(project, home)?;
+        let Some((_, own_name, own_head)) = waiting.iter().find(|(id, _, _)| *id == card_id) else {
+            return Ok(Vec::new());
+        };
+        let others: Vec<(String, String)> = waiting
+            .iter()
+            .filter(|(id, _, _)| *id != card_id)
+            .map(|(_, name, head)| (name.clone(), head.clone()))
+            .collect();
+        Ok(overlap::head_pairs(
+            project,
+            &tip,
+            (own_name, own_head),
+            &others,
+        ))
+    };
+    json!(judge().unwrap_or_default())
 }
 
 /// Whether the newest READY head of the card is one the landing takes on its card-set check
@@ -884,7 +1154,7 @@ fn head_disagreement(
     };
     let id = ledger::command::project_id_of(project)?;
     let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
-    let Some(range) = auditor_candidates::ready_range(ledger.conn(), card_id)? else {
+    let Some(range) = auditor_candidates::ready_range(project, ledger.conn(), card_id)? else {
         return Ok(None);
     };
     if range.head == route_head {
@@ -1581,6 +1851,21 @@ pub fn check(
                     input::echo(path),
                     held.write_scope.join(", ")
                 );
+                // SPEC-20261217-session-registry-cleanup REQ-12 (D-5): the open cards whose
+                // reservation covers the path are named, so the writer knows who holds it
+                // before asking to widen.
+                let covers = reservation::overlaps_on_path(ledger.conn(), now, card_id, path)
+                    .map_err(|e| e.to_string())?;
+                if !covers.is_empty() {
+                    let named = covers
+                        .iter()
+                        .map(|(other, pattern, holder)| {
+                            format!("C-{other} covers it with `{pattern}` (held by `{holder}`)")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    refusal.push_str(&format!("; {named}"));
+                }
                 // A shared file of the profile is written in short, never reserved whole
                 // (SPEC-20261124-shared-files-profile): the refusal ends with the way to write it.
                 let shared = take_scope::shared_files(project);

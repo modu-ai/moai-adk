@@ -149,13 +149,29 @@ impl World {
         // commit must exist, the test reads no field for it.
         let _tip = commit_on(&project, "integ", &head, &["integration moved on"]);
         let orphan = commit_on(&project, "scratch", &head, &["not integrated"]);
-        World {
+        let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             project,
             head,
             orphan,
-        }
+        };
+        // `--by leader` is accepted only from the session of the registry's live leader entry
+        // (SPEC-20261217-session-registry-cleanup REQ-1); every close of these tests is the
+        // leader's, so `S_L` registers as the project's leader before the first call.
+        let v = result(&w.run(
+            Some(S_L),
+            &[
+                "session-register",
+                &w.p,
+                "--name",
+                "leader-demo",
+                "--mode",
+                "leader",
+            ],
+        ));
+        assert_eq!(v["status"], json!("registered"), "{v}");
+        w
     }
 
     /// The profile `finish` proves its landing against (some card commands rewrite the file).
@@ -209,18 +225,27 @@ impl World {
     /// step reads it, and no command of this fixture writes one (the reviewer is no author,
     /// holder or caller).
     fn pass_of(&self, card: i64, head: &str) {
+        self.pass_holding(card, head, &[]);
+    }
+
+    /// [`World::pass_of`] whose PASS holds the criteria `open` open (the `open` list of the
+    /// verdict payload the close's hold rule reads).
+    fn pass_holding(&self, card: i64, head: &str, open: &[i64]) {
         let base = git(&self.project, &["rev-parse", &format!("{head}^")]);
         let conn =
             Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
         let rows: i64 = conn
             .query_row("SELECT count(*) FROM event", [], |r| r.get(0))
             .unwrap();
-        let payload = json!({
+        let mut payload = json!({
             "head": head, "base": base, "verdict": "pass", "tier": 1,
             "evidence": "the fixture's evidence",
             "receipt": {"head": head, "steps": [{"name": "test", "exit": 0}]},
             "reviewer": S_V,
         });
+        if !open.is_empty() {
+            payload["open"] = json!(open);
+        }
         conn.execute(
             "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
              VALUES (?1, unixepoch(), ?2, ?3, 'card.verdict', ?4)",
@@ -239,6 +264,12 @@ impl World {
     fn land(&self, card: &str, head: &str) {
         let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
         self.pass_of(id, head);
+        self.land_unreviewed(card, head);
+    }
+
+    /// [`World::land`] with no verdict written: the landing the close's verdict step must
+    /// refuse in `Enforce` mode.
+    fn land_unreviewed(&self, card: &str, head: &str) {
         result(&self.card(Some(S_A), &["take", card]));
         result(&self.card(Some(S_A), &["review", card, "--generation", "1"]));
         result(&self.card(
@@ -553,4 +584,73 @@ fn refusal_writes_nothing() {
         .unwrap_err();
     assert!(err.contains("names no USER-DECISION note"), "{err}");
     assert_eq!(w.dump(), before, "a refused call wrote nothing");
+}
+
+/// AC-1 (REQ-3, SPEC Risks): a withdraw close passes the same `Enforce` verdict step a `--met`
+/// close does. A landed head with no independent PASS is refused, and the refusal writes nothing.
+#[test]
+fn withdraw_close_reads_the_enforce_verdict_step() {
+    let w = World::new();
+    let card = w.card_named("fix", "src/", &["first", "second", "third"]);
+    let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
+    w.land_unreviewed(&card, &w.head);
+    let note = w.user_decision_note(&card, "the user dropped criterion 2 (decision log row 372)");
+    let before = w.dump();
+
+    let err = w
+        .finish(
+            &card,
+            Some(S_L),
+            "leader",
+            None,
+            &["1=card review note", "3=card review note"],
+            &[(
+                2,
+                format!("USER-DECISION note {note}: the approved decision replaces it"),
+            )],
+        )
+        .unwrap_err();
+    assert!(err.contains("no_verdict"), "{err}");
+    assert!(err.contains("nothing was changed"), "{err}");
+    assert_eq!(w.dump(), before, "a refused call wrote nothing");
+    assert_eq!(
+        w.text(&format!("SELECT state FROM card WHERE card_id = {id}")),
+        Some("review".to_string()),
+    );
+}
+
+/// AC-2 (REQ-7): a criterion that a reviewer's PASS holds open is not withdrawn: the close is
+/// refused with `finish_held` before any write, the hold rule a `--met` close obeys.
+#[test]
+fn a_verdict_hold_refuses_the_withdraw_close() {
+    let w = World::new();
+    let card = w.card_named("fix", "src/", &["first", "second", "third"]);
+    let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
+    w.pass_holding(id, &w.head, &[2]);
+    w.land_unreviewed(&card, &w.head);
+    let note = w.user_decision_note(&card, "the user dropped criterion 2 (decision log row 372)");
+    let before = w.dump();
+
+    let err = w
+        .finish(
+            &card,
+            Some(S_L),
+            "leader",
+            None,
+            &["1=card review note", "3=card review note"],
+            &[(
+                2,
+                format!("USER-DECISION note {note}: the approved decision replaces it"),
+            )],
+        )
+        .unwrap_err();
+    assert!(err.contains("finish_held"), "{err}");
+    assert!(err.contains("criterion 2 held by reviewer"), "{err}");
+    assert_eq!(w.dump(), before, "a refused call wrote nothing");
+    assert_eq!(
+        w.text(&format!(
+            "SELECT status FROM card_ac WHERE card_id = {id} AND seq = 2"
+        )),
+        Some("open".to_string()),
+    );
 }

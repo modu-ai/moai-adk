@@ -37,6 +37,9 @@ const RUNTIME_STATE: &str = "state";
 /// The earlier (Go) generation's runtime state folder, which the statusline still reads.
 const GO_RUNTIME_STATE: &str = ".moai/state/";
 
+/// The build and tool output folder at the worktree root (SPEC-20261218-target-output-clean).
+const TARGET_OUTPUT: &str = "target/";
+
 /// The runtime state folder the worktree `root` uses now, relative and ending with a slash:
 /// resolved once per check and handed to the two entry rules below.
 pub(super) fn state_prefix(root: &Path) -> String {
@@ -47,10 +50,17 @@ pub(super) fn state_prefix(root: &Path) -> String {
 /// file under the runtime state folder `state` (from [`state_prefix`]) or under the earlier
 /// generation's. The entry is read as written: `-z` leaves a name with a space unquoted
 /// (SPEC-20261122-test-defects-session-reclaim AC-9). A changed tracked file and an untracked
-/// file outside the folder are never a cache: they stay work (REQ-4).
+/// file outside the folder are never a cache: they stay work (REQ-4). An untracked file under
+/// the root `target/` is the tool's own output (the `check affected` summaries, the landing
+/// logs) in a project whose managed ignore list has no `target/` line, so it is no work either
+/// (SPEC-20261218-target-output-clean REQ-1, REQ-2): only the root folder counts, never a name
+/// that merely starts alike or a `target/` below another folder.
 pub(super) fn is_tool_cache_entry(state: &str, line: &str) -> bool {
-    line.strip_prefix("?? ")
-        .is_some_and(|path| path.starts_with(state) || path.starts_with(GO_RUNTIME_STATE))
+    line.strip_prefix("?? ").is_some_and(|path| {
+        path.starts_with(state)
+            || path.starts_with(GO_RUNTIME_STATE)
+            || path.starts_with(TARGET_OUTPUT)
+    })
 }
 
 /// A complete proof, about one holder.
@@ -1112,6 +1122,24 @@ mod cache_tests {
         assert!(!is(&format!("?? {state}man/x.json")));
         assert!(!is(&format!("?? sub/{state}/github/counts.json")));
         assert!(!is(""));
+    }
+
+    /// SPEC-20261218-target-output-clean AC-1 (REQ-1, REQ-2): an untracked file under the root
+    /// `target/` is the tool's own output; a changed tracked file there, a file outside it, a
+    /// name that only starts like it and a `target/` below another folder are work.
+    #[test]
+    fn an_untracked_target_file_is_a_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let is = |line: &str| is_tool_cache_entry(&super::state_prefix(root), line);
+        assert!(is("?? target/check-affected-abc123def456/summary.txt"));
+        assert!(is("?? target/land-batch/x.log"));
+        assert!(!is(" M target/x"));
+        assert!(!is("A  target/x"));
+        assert!(!is("?? src/a.rs"));
+        assert!(!is("?? target-x/a"));
+        assert!(!is("?? sub/target/a"));
+        assert!(!is("?? target"));
     }
 
     /// AC-4 (REQ-3): in a worktree on the earlier project layout the current state folder is that

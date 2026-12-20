@@ -8,7 +8,7 @@
 //! 2. re-read: the card is `done` in the ledger, and the head the request names is inside the
 //!    integration tip. A card that is no longer done ends the request as `skipped`; a head that
 //!    is not inside the tip keeps everything and says so;
-//! 3. the worktrees: [`worktree_cleanup::run`] (the cleanup plan and its apply on the plan's own
+//! 3. the worktrees: [`worktree_cleanup::run_without_sweep`] (the cleanup plan and its apply on the plan's own
 //!    digest, `git worktree remove` without `--force`). It adds no way to remove a path: the
 //!    safe criteria and the fixed slots are the plan's, and so is the `.claude/worktrees/` folder,
 //!    where a worktree is removed only when a reservation row of the card proves it kit-made and
@@ -18,6 +18,11 @@
 //!    for the exact integration ref and acts on the row of the one branch (`git branch -d` only);
 //! 5. one `cleanup.step` row per target and one `cleanup.result` row, or, when something passes by
 //!    itself or failed, the claim is given back and the request stays pending for a later run.
+//!
+//! The sweep over the preserved place (SPEC-20261218-cleanup-sizing) is not part of one request:
+//! it measures every worktree of the place, so the run does it once after the last request's
+//! worktree step and gives each request that ran one the same answer under `cleanup.sweep`. The
+//! answer of the run carries `sweep_runs` and `elapsed_ms`.
 //!
 //! No remote is read or written. A problem of the executor is the `error` of the answer and never
 //! undoes the close that started it.
@@ -30,6 +35,7 @@ use crate::{branch_gc, worktree_cleanup, worktree_gc};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::Command;
+use std::time::Instant;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -140,14 +146,20 @@ pub fn run_verdict(project: &Path, home: &Path, card_id: i64) -> Value {
 }
 
 fn run(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Result<Value> {
+    let started = Instant::now();
     let (_id, mut ledger) = open_for_write(project, home)?;
     let pending = cleanup_outbox::pending(ledger.conn()).map_err(|e| e.to_string())?;
     if pending.is_empty() {
-        return Ok(json!({"requests": [], "error": null}));
+        return Ok(json!({
+            "requests": [], "error": null, "sweep_runs": 0,
+            "elapsed_ms": started.elapsed().as_millis() as u64,
+        }));
     }
     let integration = landed::integration_branch(project).and_then(|b| landed::branch_ref(&b));
     let mut requests = Vec::new();
     let mut error: Option<String> = None;
+    // The cards whose own-card pass ran to its end in this run (SPEC-20261218-cleanup-sizing).
+    let mut ran: Vec<i64> = Vec::new();
     for request in &pending {
         let entry = match one(
             project,
@@ -157,6 +169,7 @@ fn run(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Result
             opts,
             integration.as_deref().map_err(String::as_str),
             request,
+            &mut ran,
         ) {
             Ok(entry) => entry,
             Err(why) => {
@@ -172,7 +185,25 @@ fn run(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Result
         }
         requests.push(entry);
     }
-    Ok(json!({"requests": requests, "error": error}))
+    // The sweep over the preserved place measures every worktree of the place, so it runs once for
+    // the whole run, after the last own-card pass, and each request that ran such a pass carries
+    // its one answer (SPEC-20261218-cleanup-sizing REQ-1, REQ-3, REQ-5). A run in which no request
+    // reached the own-card pass runs no sweep, as before.
+    let mut sweep_runs = 0;
+    if let (false, Ok(integration)) = (ran.is_empty(), integration.as_deref()) {
+        let sweep = worktree_cleanup::sweep_run(project, home, ledger.conn(), integration, &ran);
+        sweep_runs = 1;
+        for entry in requests.iter_mut() {
+            let ran_here = entry["card_id"].as_i64().is_some_and(|c| ran.contains(&c));
+            if ran_here && entry["cleanup"].is_object() {
+                entry["cleanup"]["sweep"] = sweep.clone();
+            }
+        }
+    }
+    Ok(json!({
+        "requests": requests, "error": error, "sweep_runs": sweep_runs,
+        "elapsed_ms": started.elapsed().as_millis() as u64,
+    }))
 }
 
 /// The outcome of one target before it is written as a step.
@@ -257,6 +288,7 @@ fn one(
     opts: &Options<'_>,
     integration: std::result::Result<&str, &str>,
     request: &Pending,
+    ran: &mut Vec<i64>,
 ) -> Result<Value> {
     let base = |status: &str| {
         json!({
@@ -367,7 +399,9 @@ fn one(
     }
 
     // The worktrees: the cleanup plan and its apply, on the digest of the plan just read.
-    let cleaned = worktree_cleanup::run(
+    // The sweep over the preserved place is left to the run (`worktree_cleanup::sweep_run`): it
+    // measures every worktree of the place and would otherwise run once for each request.
+    let cleaned = worktree_cleanup::run_without_sweep(
         project,
         home,
         &worktree_cleanup::Request {
@@ -385,6 +419,7 @@ fn one(
         answer["cleanup"] = cleaned.clone();
         return Ok(answer);
     }
+    ran.push(request.card_id);
     let worktrees = worktree_targets(project, &cleaned, request);
     if opts.stop_after_worktrees {
         let mut answer = name("interrupted");

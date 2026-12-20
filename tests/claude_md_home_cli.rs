@@ -1330,13 +1330,14 @@ fn revert_never_writes_through_a_link_made_after_the_apply() {
     let v = w.revert(&id);
     assert_eq!(v["reverted"], json!([]), "{v}");
     let skipped = v["skipped"].as_array().unwrap();
-    assert_eq!(skipped.len(), 2, "{v}");
+    assert_eq!(skipped.len(), 3, "{v}");
     assert!(skipped.iter().all(|e| e["reason"]
         .as_str()
         .unwrap()
         .starts_with("host_folder_not_plain")));
     assert!(away.join("rules/moai.md").is_file());
     assert!(away.join("rules/moai-flow.md").is_file());
+    assert!(away.join("rules/moai-language.md").is_file());
 }
 
 #[test]
@@ -1557,7 +1558,7 @@ fn folders_revert_takes_the_files_from_the_receipt() {
     let id = w.apply(&extra)["receipt"].as_str().unwrap().to_string();
     let v = w.revert(&id);
     assert_eq!(v["reverted"], json!(["claude"]), "{v}");
-    assert_eq!(v["files"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["files"].as_array().unwrap().len(), 3, "{v}");
     assert!(!a.exists());
     assert!(!w.default_dir().join("rules/moai.md").exists());
 }

@@ -167,7 +167,7 @@ pub fn brief(project: &Path, home: &Path, reference: &str, teams: Option<&str>) 
              teammate of this session is not the review",
         ));
     }
-    let Some(range) = ready_range(conn, card_id)? else {
+    let Some(range) = ready_range(project, conn, card_id)? else {
         return Err(refused(
             "no_ready_range",
             &format!("{name} has no READY note that names a head"),

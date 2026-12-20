@@ -11,6 +11,8 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const WORKFLOW_DIR: &str = ".github/workflows";
 const RELEASE: &str = ".github/workflows/release.yml";
 const CHECK_CALL: &str = "./.github/workflows/candidate-target.yml";
+const BUILD_SET: &str = ".github/workflows/release-build.yml";
+const BUILD_CALL: &str = "./.github/workflows/release-build.yml";
 /// The branch name this SPEC retired.
 const OLD_BRANCH: &str = "v2026.11.0";
 
@@ -101,9 +103,28 @@ fn check_job_names() -> Vec<String> {
 fn release_run_holds_the_plan_three_checks_one_build_matrix_and_one_aggregate() {
     let flow = workflow(RELEASE);
     // SPEC-20261212-release-ci-time adds the `docs-site` job of a docs-only release.
-    let mut want: BTreeSet<String> = names(&["plan", "build", "v3-checksums", "docs-site", "ci"]);
+    // SPEC-20261217-release-rehearsal moves the build and the checksum job into `release-build.yml`:
+    // `release.yml` calls it once, as the job `build`.
+    let mut want: BTreeSet<String> = names(&["plan", "build", "docs-site", "ci"]);
     want.extend(check_job_names());
     assert_eq!(keys(at(&flow, "jobs")), want, "the jobs of {RELEASE}");
+    // The build set holds the build, the jobs that read its binary, the checksum job and the
+    // aggregate of the set.
+    let build_set = workflow(BUILD_SET);
+    assert_eq!(
+        keys(at(&build_set, "jobs")),
+        names(&[
+            "build",
+            "glibc-ceiling",
+            "baseline-container",
+            "binary-version",
+            "v3-archive",
+            "installer-archive",
+            "v3-checksums",
+            "build-set",
+        ]),
+        "the jobs of {BUILD_SET}"
+    );
 }
 
 #[test]
@@ -158,14 +179,31 @@ fn release_run_checks_call_the_target_workflow_with_the_planned_commit_and_the_t
 #[test]
 fn release_run_build_is_one_matrix_over_the_three_targets_and_waits_for_the_plan_only() {
     let flow = workflow(RELEASE);
-    let build = at(&flow, "jobs.build");
+    let call = at(&flow, "jobs.build");
     // SPEC-20261212-release-ci-time REQ-14: the build starts as soon as the plan is done; the
     // aggregate `ci` is what fails when a check failed.
     assert_eq!(
-        needs(build),
+        needs(call),
         names(&["plan"]),
         "build needs the plan and nothing else"
     );
+    // The build is the call of the build set (SPEC-20261217-release-rehearsal), the one file a
+    // rehearsal calls too; its inputs name the plan's commit, version and clock reading.
+    assert_eq!(text_at(call, "uses"), BUILD_CALL);
+    for (input, value) in [
+        ("sha", "${{ needs.plan.outputs.sha }}"),
+        ("version", "${{ needs.plan.outputs.version }}"),
+        ("serial", "${{ needs.plan.outputs.serial }}"),
+        ("tag", "${{ needs.plan.outputs.tag }}"),
+        ("epoch", "${{ needs.plan.outputs.epoch }}"),
+        ("kind", "release"),
+        ("ref_name", "${{ github.ref_name }}"),
+    ] {
+        assert_eq!(text_at(call, &format!("with.{input}")), value, "{input}");
+    }
+    // The matrix of the build job is the one over the three targets.
+    let build_set = workflow(BUILD_SET);
+    let build = at(&build_set, "jobs.build");
     assert_eq!(text_at(build, "runs-on"), "${{ matrix.runner }}");
     let include = at(build, "strategy.matrix.include")
         .seq()
@@ -200,16 +238,16 @@ fn release_run_build_is_one_matrix_over_the_three_targets_and_waits_for_the_plan
 
 #[test]
 fn release_run_build_takes_its_version_from_the_plan_and_sets_no_local_number() {
-    let flow = workflow(RELEASE);
+    let flow = workflow(BUILD_SET);
     let env = at(&flow, "jobs.build.env");
     assert_eq!(
         text_at(env, "MOAI_RELEASE_VERSION"),
-        "${{ needs.plan.outputs.version }}"
+        "${{ inputs.version }}"
     );
     for never in ["MOAI_LOCAL_BUILD", "MOAI_BUILD_NUMBER"] {
         assert!(env.get(never).is_none(), "the build sets {never}");
     }
-    let text = repo(RELEASE);
+    let text = repo(BUILD_SET);
     assert!(
         text.contains(
             "linux-x86_64) cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.17 ;;"
@@ -228,10 +266,10 @@ fn release_run_aggregate_is_named_ci_waits_for_every_job_and_is_never_skipped() 
     let ci = at(&flow, "jobs.ci");
     assert_eq!(text_at(ci, "name"), "ci");
     assert_eq!(text_at(ci, "if"), "${{ !cancelled() }}");
+    // The build set's own aggregate (`build-set`) stands behind the one entry `build`.
     let mut want = vec![
         "plan".to_string(),
         "build".to_string(),
-        "v3-checksums".to_string(),
         "docs-site".to_string(),
     ];
     want.extend(check_job_names());
@@ -332,26 +370,26 @@ mod aggregate_script {
     use tempfile::TempDir;
 
     /// The env variable each needed job's result arrives in, and the job name the script reports.
-    const RESULTS: [(&str, &str); 7] = [
+    const RESULTS: [(&str, &str); 6] = [
         ("PLAN", "plan"),
         ("CHECK_LINUX", "check-linux-x86_64"),
         ("CHECK_MACOS", "check-macos-arm64"),
         ("CHECK_WINDOWS", "check-windows-x86_64"),
         ("BUILD", "build"),
-        ("V3_CHECKSUMS", "v3-checksums"),
         ("DOCS_SITE", "docs-site"),
     ];
 
     /// SPEC-20261212-release-ci-time REQ-15: the result each job must have, per mode. In mode
     /// `full` the three checks ran and `docs-site` was skipped; in mode `docs` it is the other
-    /// way round. The builds and the checksums always run.
-    const FULL: [&str; 7] = [
-        "success", "success", "success", "success", "success", "success", "skipped",
+    /// way round. The build set (its checksums included, since SPEC-20261217-release-rehearsal) always
+    /// runs, and its one result is the `build` entry.
+    const FULL: [&str; 6] = [
+        "success", "success", "success", "success", "success", "skipped",
     ];
-    const DOCS: [&str; 7] = [
-        "success", "skipped", "skipped", "skipped", "success", "success", "success",
+    const DOCS: [&str; 6] = [
+        "success", "skipped", "skipped", "skipped", "success", "success",
     ];
-    const MODES: [(&str, [&str; 7]); 2] = [("full", FULL), ("docs", DOCS)];
+    const MODES: [(&str, [&str; 6]); 2] = [("full", FULL), ("docs", DOCS)];
 
     fn script() -> String {
         let flow = workflow(RELEASE);
@@ -364,7 +402,7 @@ mod aggregate_script {
     }
 
     /// Runs the real aggregate script the way the runner does, with this mode and these results.
-    fn run(mode: &str, results: [&str; 7]) -> (bool, String) {
+    fn run(mode: &str, results: [&str; 6]) -> (bool, String) {
         let dir = TempDir::new().unwrap();
         let summary = dir.path().join("summary.md");
         fs::write(&summary, "").unwrap();
@@ -428,7 +466,7 @@ mod aggregate_script {
         let (ok, stderr) = run(
             "full",
             [
-                "success", "skipped", "success", "success", "success", "success", "skipped",
+                "success", "skipped", "success", "success", "success", "skipped",
             ],
         );
         assert!(!ok);
@@ -448,7 +486,6 @@ mod aggregate_script {
                 "failure",
                 "success",
                 "cancelled",
-                "success",
                 "success",
             ],
         );
@@ -549,11 +586,44 @@ fn triggers_a_candidate_push_runs_the_card_check_and_nothing_else() {
         at(&on, "push.branches"),
         &Yaml::Seq(vec![
             Yaml::Str("candidate/**".to_string()),
-            Yaml::Str("!candidate/land-**".to_string())
+            Yaml::Str("!candidate/land-**".to_string()),
+            Yaml::Str("!candidate/release-dry-**".to_string())
         ]),
-        "{rel} starts on a push of candidate/** and leaves candidate/land-** to the gate"
+        "{rel} starts on a push of candidate/** and leaves candidate/land-** to the gate and \
+         candidate/release-dry-** to the rehearsal"
     );
     assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
+}
+
+/// SPEC-20261217-release-rehearsal REQ-6: the rehearsal starts on a push of
+/// `candidate/release-dry-**` and on nothing else.
+#[test]
+fn triggers_a_rehearsal_push_runs_the_rehearsal_and_nothing_else() {
+    let rel = format!("{WORKFLOW_DIR}/release-rehearsal.yml");
+    let (events, on) = events(&rel);
+    assert_eq!(events, names(&["push"]), "{rel} starts on");
+    assert_eq!(
+        at(&on, "push.branches"),
+        &Yaml::Seq(vec![Yaml::Str("candidate/release-dry-**".to_string())]),
+        "{rel} starts on a push of candidate/release-dry-** only"
+    );
+    assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
+}
+
+/// SPEC-20261217-release-rehearsal REQ-7: no job of the rehearsal is named `ci`, and its one
+/// aggregate job is named `rehearsal`, so a second check run named `ci` never stands on one commit.
+#[test]
+fn a_rehearsal_names_no_job_ci_and_aggregates_in_one_job_named_rehearsal() {
+    let flow = workflow(&format!("{WORKFLOW_DIR}/release-rehearsal.yml"));
+    let jobs = at(&flow, "jobs");
+    assert!(jobs.get("ci").is_none(), "a job id `ci`");
+    for (id, job) in jobs.map().expect("jobs") {
+        if let Some(name) = job.get("name").and_then(Yaml::str) {
+            assert_ne!(name, "ci", "the job `{id}` is named ci");
+        }
+    }
+    assert_eq!(text_at(at(jobs, "rehearsal"), "name"), "rehearsal");
+    assert_eq!(text_at(at(jobs, "rehearsal"), "if"), "${{ !cancelled() }}");
 }
 
 /// SPEC-20261212-land-gate-ci REQ-11: the landing gate starts on a push of `candidate/land-**` and
@@ -631,6 +701,13 @@ fn triggers_the_other_workflows_start_on_no_push_and_no_pull_request() {
         names(&["workflow_call"]),
         "candidate-target.yml is only called"
     );
+    for called in ["release-build.yml", "land-gate-linux.yml"] {
+        assert_eq!(
+            events(&format!("{WORKFLOW_DIR}/{called}")).0,
+            names(&["workflow_call"]),
+            "{called} is only called"
+        );
+    }
     assert_eq!(
         events(&format!("{WORKFLOW_DIR}/moai-label-sync.yml")).0,
         names(&["workflow_dispatch"]),
@@ -659,8 +736,11 @@ fn triggers_every_workflow_file_is_judged_here() {
             "candidate-target.yml",
             "candidate.yml",
             "check-guard.yml",
+            "land-gate-linux.yml",
             "land-gate.yml",
             "moai-label-sync.yml",
+            "release-build.yml",
+            "release-rehearsal.yml",
             "release.yml",
             "windows-check.yml"
         ],
@@ -814,7 +894,8 @@ const CHECK_FILE: &str = ".github/workflows/candidate-target.yml";
 const LAND_GATE: &str = ".github/workflows/land-gate.yml";
 
 /// The legs each target of the release run gets: the bucket count after `of` and whether the
-/// target also runs the `rest` leg (clippy, rustfmt, the diff check; the one place they run).
+/// target also runs the `rest` leg (clippy, rustfmt, the diff check; on Linux and, since revision 2
+/// of SPEC-20261217-release-rehearsal, on Windows native).
 /// macOS has the fewest runners to spare: a plan allows five concurrent macOS jobs (GitHub
 /// Actions limits page, read 2026-12-12), so its buckets and the one build job stay within five:
 /// SPEC-20261217-ci-speed (user decision 2026-12-17) raised the macOS buckets from three to four,
@@ -822,7 +903,7 @@ const LAND_GATE: &str = ".github/workflows/land-gate.yml";
 const LEGS: [(&str, usize, bool); 3] = [
     ("linux-x86_64", 2, true),
     ("macos-arm64", 4, false),
-    ("windows-x86_64", 2, false),
+    ("windows-x86_64", 2, true),
 ];
 const MACOS_CONCURRENT_BUDGET: usize = 5;
 
@@ -986,10 +1067,28 @@ fn release_ci_time_default_leg() {
         text_at(&flow, "jobs.check.strategy.matrix.leg"),
         "${{ fromJSON(inputs.legs) }}"
     );
+    // The caller decides whether one failing leg cancels the others (SPEC-20261213-landing-pipeline-waste
+    // REQ-34): the default keeps every leg running, so a release run shows every failing leg.
     assert_eq!(
-        at(&flow, "jobs.check.strategy.fail-fast"),
+        at(&flow, "on.workflow_call.inputs.fail_fast.default"),
         &Yaml::Bool(false),
-        "one failing leg never cancels the others"
+        "one failing leg never cancels the others unless the caller says so"
+    );
+    assert_eq!(
+        at(&flow, "on.workflow_call.inputs.fail_fast.required"),
+        &Yaml::Bool(false)
+    );
+    assert_eq!(
+        text_at(&flow, "on.workflow_call.inputs.fail_fast.type"),
+        "boolean"
+    );
+    assert_eq!(
+        text_at(&flow, "jobs.check.strategy.fail-fast"),
+        "${{ inputs.fail_fast }}"
+    );
+    assert!(
+        !repo(RELEASE).contains("fail_fast"),
+        "{RELEASE} turns the fail-fast input on"
     );
     // The outputs the callers always read now come from the tally, under the same names.
     for name in ["sha", "tests_run", "tests_passed", "tests_skipped"] {
@@ -1014,6 +1113,12 @@ fn release_ci_time_default_leg() {
         text_at(at(&gate, "jobs.windows"), "name"),
         "windows",
         "{LAND_GATE}: the landing matches job names on the substring `windows`"
+    );
+    // SPEC-20261213-landing-pipeline-waste: the land gate turns fail-fast on for its Windows legs.
+    assert_eq!(
+        at(&gate, "jobs.windows.with.fail_fast"),
+        &Yaml::Bool(true),
+        "{LAND_GATE} must turn fail-fast on"
     );
     // The job keeps its name `check` for the default leg.
     assert!(text_at(&flow, "jobs.check.name").contains("matrix.leg == 'all' && 'check'"));

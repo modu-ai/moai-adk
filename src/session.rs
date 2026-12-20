@@ -547,6 +547,24 @@ fn glm_alias_pinned(r: &SessionRequest) -> Result<Option<String>, String> {
 // @cc:careful never pass this on `cc`: it also turns MCP tool search off, so every MCP tool
 // loads upfront on a direct Anthropic connection (card C-1104, GitHub #3260, decision 342).
 pub const HOST_ENV: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")];
+/// The two pairs only a lane launch adds (SPEC-20261215-lane-foreground REQ-1 and REQ-2): Claude
+/// Code then runs long commands in the foreground, where the lane's screen shows them, and lets
+/// one command take up to an hour.
+const LANE_ENV: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+    ("BASH_MAX_TIMEOUT_MS", "3600000"),
+];
+
+/// The [`LANE_ENV`] pairs this launch adds: none unless it is a lane (`-a`, resumed or not, or
+/// the agent role), and never a name the caller's environment already carries, an empty value
+/// included — unlike [`HOST_ENV`], the caller's own value wins (REQ-3).
+fn lane_env(r: &SessionRequest) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let lane = r.role.as_deref() == Some("agent")
+        || (r.role.is_none() && r.first_input.as_deref() == Some(FIRST_INPUT_AGENT));
+    LANE_ENV
+        .into_iter()
+        .filter(move |(name, _)| lane && std::env::var_os(name).is_none())
+}
 /// The z.ai MCP server reads the same key under this name; the launcher passes it along.
 pub const GLM_MCP_KEY_VAR: &str = "Z_AI_API_KEY";
 /// Taken from the caller's environment, else from a key file (#2359). The value is passed to
@@ -1396,7 +1414,8 @@ fn compose_resolved(
         });
         }
     }
-    let mut env_keys: Vec<&str> = Vec::new();
+    // The lane env (SPEC-20261215-lane-foreground) applies on every host; HOST_ENV stays glm only.
+    let mut env_keys: Vec<&str> = lane_env(r).map(|(k, _)| k).collect();
     let mut key_source: Option<String> = None;
     // The moved-folder warning of the glm arm (REQ-5, REQ-6 of
     // SPEC-20261202-key-cli-usability): set only when the launch's own vault read fell
@@ -1566,6 +1585,18 @@ fn glm_lane_env(
     command.env_remove(CALLER_API_KEY_VAR);
 }
 
+/// The variable the launcher sets on the host process to name the launch's host
+/// (SPEC-20261219-card-host-record REQ-1); `card take` and `card verdict` read it.
+pub const SESSION_HOST_VAR: &str = "MOAI_SESSION_HOST";
+
+/// Puts the launch's host word (`claude` or `glm`) into the host process environment. The value is
+/// no key and no token: it is only the name of the host.
+fn host_session_env(command: &mut std::process::Command, host: &str) {
+    if matches!(host, "claude" | "glm") {
+        command.env(SESSION_HOST_VAR, host);
+    }
+}
+
 /// Composes and, unless `dry_run`, starts the host and waits for it to exit.
 pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     // The same request as `compose` uses.
@@ -1602,6 +1633,7 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     let program = crate::claude::start_program(&argv[0])?;
     let mut command = std::process::Command::new(program);
     command.args(&argv[1..]);
+    host_session_env(&mut command, &r.host);
     if r.host == "glm" {
         let (token, source) = glm_key.expect("the glm host resolved its key above");
         glm_lane_env(
@@ -1616,6 +1648,9 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
         // caller's own CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS loses on this host only.
         command.envs(HOST_ENV);
     }
+    // The lane env on every host (SPEC-20261215-lane-foreground): only the pairs the caller
+    // did not set itself, so the caller's own value wins.
+    command.envs(lane_env(r));
     let status = command
         .status()
         .map_err(|e| format!("cannot start {}: {e}", argv[0]))?;
@@ -1640,6 +1675,36 @@ mod home_arg_claim_group_tests {
                 assert!(dir.ends_with("sessions"), "{}", dir.display());
             },
         );
+    }
+}
+
+/// SPEC-20261219-card-host-record AC-1 (REQ-1): both hosts get `MOAI_SESSION_HOST` with their own
+/// word, and the value is a plain word, never a key.
+#[cfg(test)]
+mod card_host_env {
+    use super::{host_session_env, SESSION_HOST_VAR};
+
+    fn value_of(host: &str) -> Option<String> {
+        let mut command = std::process::Command::new("unused");
+        host_session_env(&mut command, host);
+        command
+            .get_envs()
+            .find(|(name, _)| *name == SESSION_HOST_VAR)
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn card_host_env_names_the_launch_host() {
+        assert_eq!(SESSION_HOST_VAR, "MOAI_SESSION_HOST");
+        assert_eq!(value_of("claude").as_deref(), Some("claude"));
+        assert_eq!(value_of("glm").as_deref(), Some("glm"));
+    }
+
+    #[test]
+    fn card_host_env_carries_no_other_word() {
+        // The launcher only knows the two hosts; any other word is not exported.
+        assert_eq!(value_of("codex"), None);
+        assert_eq!(value_of(""), None);
     }
 }
 

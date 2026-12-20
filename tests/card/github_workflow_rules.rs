@@ -33,6 +33,7 @@ const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
 const CANDIDATE: &str = ".github/workflows/candidate.yml";
 const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
 const LAND_GATE: &str = ".github/workflows/land-gate.yml";
+const LAND_GATE_LINUX: &str = ".github/workflows/land-gate-linux.yml";
 const LABEL_SYNC: &str = ".github/workflows/moai-label-sync.yml";
 const RELEASE: &str = ".github/workflows/release.yml";
 const WINDOWS_CHECK: &str = ".github/workflows/windows-check.yml";
@@ -40,24 +41,29 @@ const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 10] = [
+const WORKFLOWS: [&str; 13] = [
     "audit-gate.yml",
     "cache-warm.yml",
     "candidate-os.yml",
     "candidate-target.yml",
     "candidate.yml",
     "check-guard.yml",
+    "land-gate-linux.yml",
     "land-gate.yml",
     "moai-label-sync.yml",
+    "release-build.yml",
+    "release-rehearsal.yml",
     "release.yml",
     "windows-check.yml",
 ];
 
 /// The only write scopes a workflow may hold, as (file, job, scope).
-const ALLOWED_WRITES: [(&str, &str, &str); 3] = [
+const ALLOWED_WRITES: [(&str, &str, &str); 4] = [
     ("moai-label-sync.yml", "apply", "issues"),
     ("audit-gate.yml", "audit-gate", "statuses"),
     ("check-guard.yml", "check-guard", "issues"),
+    // SPEC-20261213-landing-pipeline-waste REQ-10: the job that cancels a red land gate run.
+    ("land-gate.yml", "stop-on-red", "actions"),
 ];
 
 /// The three supported platforms of the candidate verification with their runners.
@@ -2668,6 +2674,21 @@ fn text_rules() -> Vec<TextRule> {
         on(LAND_GATE, values_reach_scripts_through_env),
         on(LAND_GATE, actions_pinned),
         on(LAND_GATE, land_gate_is_a_read_only_check_of_the_pushed_join),
+        on(
+            LAND_GATE,
+            land_gate_windows_runs_buckets_and_a_rest_leg_rule,
+        ),
+        on(LAND_GATE, land_gate_job_names_mark_checks_only_rule),
+        on(
+            LAND_GATE,
+            land_gate_stops_the_other_leg_when_linux_fails_rule,
+        ),
+        on(LAND_GATE_LINUX, values_reach_scripts_through_env),
+        on(LAND_GATE_LINUX, actions_pinned),
+        on(
+            LAND_GATE_LINUX,
+            land_gate_linux_is_a_read_only_reusable_check,
+        ),
         on(CANDIDATE, candidate_leaves_the_land_branches_alone),
         on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
@@ -2700,7 +2721,10 @@ fn text_rules() -> Vec<TextRule> {
         on(CACHE_WARM, cache_warm_is_started_by_a_push_or_by_hand),
         on(CACHE_WARM, cache_warm_saves_the_gate_cache),
         on(CACHE_WARM, cache_warm_summary_only_reads),
-        on(LAND_GATE, gate_restores_the_shared_cache_and_never_saves),
+        on(
+            LAND_GATE_LINUX,
+            gate_restores_the_shared_cache_and_never_saves,
+        ),
         on(CANDIDATE, gate_restores_the_shared_cache_and_never_saves),
         on(CANDIDATE_OS, gate_restores_the_shared_cache_and_never_saves),
         on(
@@ -2791,11 +2815,25 @@ fn land_gate_is_a_read_only_check_of_the_pushed_join(file: &str, text: &str) -> 
     let jobs = map_at(file, &flow, "jobs")?;
     let ids: BTreeSet<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
     need(
-        ids == BTreeSet::from(["linux", "windows"]),
+        ids == BTreeSet::from(["linux", "stop-on-red", "windows"]),
         file,
-        format!("the jobs are {ids:?}, not linux and windows"),
+        format!("the jobs are {ids:?}, not linux, stop-on-red and windows"),
     )?;
-    is_text(file, &flow, "jobs.linux.runs-on", "ubuntu-24.04")?;
+    // The Linux job calls the reusable job `land-gate-linux.yml` (SPEC-20261217-release-rehearsal
+    // REQ-4), which the rehearsal calls too; its steps are judged in that file.
+    is_text(
+        file,
+        &flow,
+        "jobs.linux.uses",
+        "./.github/workflows/land-gate-linux.yml",
+    )?;
+    is_text(
+        file,
+        &flow,
+        "jobs.linux.with.branch",
+        "${{ github.ref_name }}",
+    )?;
+    is_text(file, &flow, "jobs.linux.with.sha", "${{ github.sha }}")?;
     is_text(
         file,
         &flow,
@@ -2804,7 +2842,13 @@ fn land_gate_is_a_read_only_check_of_the_pushed_join(file: &str, text: &str) -> 
     )?;
     is_text(file, &flow, "jobs.windows.with.runner", "windows-2025")?;
     for (job_id, job) in jobs {
-        is_map(file, job, "permissions", &[("contents", s("read"))])?;
+        // REQ-10: the cancelling job holds `actions: write` and nothing else; every other job
+        // reads the contents only.
+        if job_id == "stop-on-red" {
+            is_map(file, job, "permissions", &[("actions", s("write"))])?;
+        } else {
+            is_map(file, job, "permissions", &[("contents", s("read"))])?;
+        }
         need(
             job.get("secrets").is_none(),
             file,
@@ -2859,9 +2903,9 @@ fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
                 "`permissions`",
             ),
             (
-                "    runs-on: ubuntu-24.04\n",
-                "    runs-on: macos-15\n",
-                "`jobs.linux.runs-on`",
+                "    uses: ./.github/workflows/land-gate-linux.yml\n",
+                "    uses: ./.github/workflows/candidate-target.yml\n",
+                "`jobs.linux.uses`",
             ),
             (
                 "      runner: windows-2025\n",
@@ -2878,12 +2922,445 @@ fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
                 "    name: linux\n    secrets: inherit\n",
                 "reads a secret or a token",
             ),
+        ],
+    );
+}
+
+/// SPEC-20261217-release-rehearsal REQ-4: `land-gate-linux.yml` is the Linux wide check of the land
+/// gate as a reusable workflow, called by `land-gate.yml` and by `release-rehearsal.yml`. It starts
+/// by a call only, holds the read scope at the top and on its one job, reads no secret, publishes
+/// nothing, has no `concurrency`, runs `moai check affected <tip>..<join>` bare on Linux and takes
+/// the artifact prefix as its input.
+fn land_gate_linux_is_a_read_only_reusable_check(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let after = |key: &str, next: &str| {
+        text.split(key)
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with(next))
+    };
+    need(
+        !after("${{", "secrets.")
+            && !after("secrets:", "inherit")
+            && !text.contains("GITHUB_TOKEN")
+            && !text.contains("id-token"),
+        file,
+        "reads a secret or a token",
+    )?;
+    let flow = load(file, text)?;
+    keys_are(file, &flow, "on", &["workflow_call"])?;
+    keys_are(
+        file,
+        &flow,
+        "on.workflow_call.inputs",
+        &["artifact_prefix", "branch", "sha"],
+    )?;
+    is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
+    no_concurrency(file, &flow)?;
+    let jobs = map_at(file, &flow, "jobs")?;
+    let ids: BTreeSet<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
+    need(
+        ids == BTreeSet::from(["linux"]),
+        file,
+        format!("the jobs are {ids:?}, not linux alone"),
+    )?;
+    is_text(file, &flow, "jobs.linux.runs-on", "ubuntu-24.04")?;
+    is_map(
+        file,
+        &flow,
+        "jobs.linux.permissions",
+        &[("contents", s("read"))],
+    )?;
+    need(
+        text.contains("./target/debug/moai check affected \"${TIP}..${JOIN}\""),
+        file,
+        "does not run `moai check affected` on the range bare",
+    )?;
+    for (job_id, job) in jobs {
+        for step in job_steps(file, job)? {
+            let words = format!(
+                "{}{}",
+                step.get("run").and_then(Yaml::str).unwrap_or(""),
+                uses_of(step)
+            )
+            .to_ascii_lowercase();
+            for forbidden in [
+                "gh release",
+                "git tag",
+                "git push",
+                "download-artifact",
+                "attest",
+                "cargo publish",
+                "npm publish",
+                "docker push",
+                "gh api",
+                "gh pr",
+                "gh issue",
+            ] {
+                need(
+                    !words.contains(forbidden),
+                    file,
+                    format!("job `{job_id}`: a step holds `{forbidden}`"),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn land_gate_linux_is_a_called_read_only_check() {
+    holds(
+        LAND_GATE_LINUX,
+        &repo(LAND_GATE_LINUX),
+        land_gate_linux_is_a_read_only_reusable_check,
+        &[
+            (
+                "on:\n  workflow_call:\n",
+                "on:\n  push:\n    branches: [x]\n  workflow_call:\n",
+                "`on` has the keys",
+            ),
+            (
+                "permissions:\n  contents: read\n\njobs",
+                "permissions:\n  contents: write\n\njobs",
+                "`permissions`",
+            ),
+            (
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "`jobs.linux.runs-on`",
+            ),
+            (
+                "jobs:\n  linux:\n",
+                "concurrency: x\n\njobs:\n  linux:\n",
+                "has concurrency",
+            ),
+            (
+                "    name: linux\n",
+                "    name: linux\n    secrets: inherit\n",
+                "reads a secret or a token",
+            ),
             (
                 "        run: cargo build --locked --bin moai\n",
                 "        run: cargo build --locked --bin moai && git push x\n",
                 "holds `git push`",
             ),
+            (
+                "./target/debug/moai check affected \"${TIP}..${JOIN}\"",
+                "./target/debug/moai check affected --card \"${TIP}..${JOIN}\"",
+                "does not run `moai check affected` on the range bare",
+            ),
         ],
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-9, REQ-10, REQ-11, REQ-61: the land gate has one job
+/// that cancels the run when the Linux check fails. It needs `linux` only (so a Windows failure
+/// never cancels the Linux job), runs only on a failed Linux result, holds `actions: write` and
+/// nothing else, has no `uses` step (it checks nothing out and runs no repository code) and
+/// reaches the shell through `env:` only. No other job needs it or writes `actions`.
+fn land_gate_stops_the_other_leg_when_linux_fails_rule(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    is_text(file, &flow, "jobs.stop-on-red.name", "stop on red")?;
+    is(file, &flow, "jobs.stop-on-red.needs", &list(&["linux"]))?;
+    is_text(
+        file,
+        &flow,
+        "jobs.stop-on-red.if",
+        "${{ always() && needs.linux.result == 'failure' }}",
+    )?;
+    is_text(file, &flow, "jobs.stop-on-red.runs-on", "ubuntu-24.04")?;
+    is_map(
+        file,
+        &flow,
+        "jobs.stop-on-red.permissions",
+        &[("actions", s("write"))],
+    )?;
+    let job = at(file, &flow, "jobs.stop-on-red")?;
+    let steps = job_steps(file, job)?;
+    need(
+        steps.len() == 1,
+        file,
+        format!("`jobs.stop-on-red` has {} steps, not one", steps.len()),
+    )?;
+    need(
+        steps.iter().all(|step| step.get("uses").is_none()),
+        file,
+        "`jobs.stop-on-red` has a `uses` step",
+    )?;
+    is_text(file, &steps[0], "run", "gh run cancel \"$RUN_ID\"")
+        .map_err(|e| format!("{e} (the `jobs.stop-on-red` script)"))?;
+    is_map(
+        file,
+        &steps[0],
+        "env",
+        &[
+            ("GH_TOKEN", s("${{ github.token }}")),
+            ("GH_REPO", s("${{ github.repository }}")),
+            ("RUN_ID", s("${{ github.run_id }}")),
+        ],
+    )?;
+    for (job_id, other) in map_at(file, &flow, "jobs")? {
+        if job_id == "stop-on-red" {
+            continue;
+        }
+        let needs_it = other.get("needs").is_some_and(|n| {
+            n.str() == Some("stop-on-red")
+                || n.seq()
+                    .is_some_and(|items| items.iter().any(|i| i.str() == Some("stop-on-red")))
+        });
+        need(
+            !needs_it,
+            file,
+            format!("job `{job_id}` needs `stop-on-red`"),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn land_gate_stops_the_other_leg_when_linux_fails() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_stops_the_other_leg_when_linux_fails_rule,
+        &[
+            (
+                "    needs: [linux]\n",
+                "    needs: [linux, windows]\n",
+                "`jobs.stop-on-red.needs`",
+            ),
+            (
+                "needs.linux.result == 'failure'",
+                "needs.windows.result == 'failure'",
+                "`jobs.stop-on-red.if`",
+            ),
+            (
+                "      actions: write\n",
+                "      actions: write\n      contents: write\n",
+                "`jobs.stop-on-red.permissions`",
+            ),
+            (
+                "      actions: write\n",
+                "      contents: read\n",
+                "`jobs.stop-on-red.permissions`",
+            ),
+            (
+                "      - name: Cancel the run\n",
+                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - name: Cancel the run\n",
+                "has 2 steps",
+            ),
+            (
+                "        run: gh run cancel \"$RUN_ID\"\n",
+                "        run: gh run cancel \"$RUN_ID\" && git push x\n",
+                "the `jobs.stop-on-red` script",
+            ),
+            (
+                "    name: stop on red\n",
+                "    name: windows stop\n",
+                "`jobs.stop-on-red.name`",
+            ),
+            (
+                "    name: windows\n    permissions:",
+                "    name: windows\n    needs: [stop-on-red]\n    permissions:",
+                "job `windows` needs `stop-on-red`",
+            ),
+        ],
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-57, REQ-58, REQ-59: the Windows check of the gate runs
+/// nextest buckets `p<k>of<N>` (k from 1 to N, each once) and the `rest` leg, and one red leg
+/// cancels the others. SPEC-20261217-ci-speed (revision 2) set the buckets to two, so the floor
+/// is two; `release_ci_v4` pins the exact legs.
+fn land_gate_windows_runs_buckets_and_a_rest_leg_rule(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let legs = text_at(file, &flow, "jobs.windows.with.legs")?;
+    let names: Vec<String> = serde_json::from_str(legs)
+        .map_err(|e| format!("{file}: `jobs.windows.with.legs` is no JSON array of names: {e}"))?;
+    let mut buckets = Vec::new();
+    let mut rests = 0;
+    for name in &names {
+        if name == "rest" {
+            rests += 1;
+            continue;
+        }
+        let parsed = name
+            .strip_prefix('p')
+            .and_then(|rest| rest.split_once("of"))
+            .and_then(|(k, n)| Some((k.parse::<u32>().ok()?, n.parse::<u32>().ok()?)));
+        match parsed {
+            Some(pair) => buckets.push(pair),
+            None => {
+                return Err(format!(
+                    "{file}: the leg `{name}` is no `p<k>of<N>` or `rest`"
+                ))
+            }
+        }
+    }
+    let total = buckets.first().map_or(0, |(_, n)| *n);
+    need(
+        total >= 2 && buckets.iter().all(|(_, n)| *n == total),
+        file,
+        format!("the Windows legs are {names:?}, not at least two buckets of one total"),
+    )?;
+    let ks: BTreeSet<u32> = buckets.iter().map(|(k, _)| *k).collect();
+    need(
+        buckets.len() == total as usize && ks == (1..=total).collect::<BTreeSet<u32>>(),
+        file,
+        format!("the Windows buckets {names:?} are not k from 1 to {total}, each once"),
+    )?;
+    need(
+        rests == 1,
+        file,
+        format!("the Windows legs {names:?} hold {rests} `rest` legs, not one"),
+    )?;
+    is(
+        file,
+        &flow,
+        "jobs.windows.with.fail_fast",
+        &Yaml::Bool(true),
+    )
+}
+
+#[test]
+fn land_gate_windows_runs_buckets_and_a_rest_leg() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_windows_runs_buckets_and_a_rest_leg_rule,
+        &[
+            (
+                "\"p1of2\",\"p2of2\",\"rest\"",
+                "\"p1of1\",\"rest\"",
+                "not at least two buckets",
+            ),
+            ("\"p2of2\",", "\"p1of2\",", "not k from 1 to 2, each once"),
+            (",\"rest\"]", "]", "hold 0 `rest` legs"),
+            (
+                "      fail_fast: true\n",
+                "      fail_fast: false\n",
+                "`jobs.windows.with.fail_fast`",
+            ),
+            (
+                "      fail_fast: true\n",
+                "",
+                "nothing at `jobs.windows.with.fail_fast`",
+            ),
+            (
+                "      legs: '",
+                "      legs_off: '",
+                "nothing at `jobs.windows.with.legs`",
+            ),
+        ],
+    );
+}
+
+/// REQ-60: a job of the land gate that runs a check carries `linux` or `windows` in its name, and
+/// no other job does, so the landing reads the targets from the job names of a run.
+fn land_gate_job_names_mark_checks_only_rule(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    for (job_id, job) in map_at(file, &flow, "jobs")? {
+        let name = job
+            .get("name")
+            .and_then(Yaml::str)
+            .unwrap_or(job_id)
+            .to_lowercase();
+        let marked = name.contains("linux") || name.contains("windows");
+        // A call of `land-gate-linux.yml` runs the Linux wide check (SPEC-20261217-release-rehearsal
+        // REQ-4; `land_gate_linux_is_a_read_only_reusable_check` pins that it runs it).
+        let calls_check = job.get("uses").and_then(Yaml::str).is_some_and(|u| {
+            u.ends_with("candidate-target.yml") || u.ends_with("land-gate-linux.yml")
+        });
+        let runs_check = calls_check
+            || job_steps_or_none(job).iter().any(|step| {
+                step.get("run")
+                    .and_then(Yaml::str)
+                    .is_some_and(|run| run.contains("check affected"))
+            });
+        need(
+            marked == runs_check,
+            file,
+            format!(
+                "job `{job_id}` is named `{name}`, and it {}",
+                if runs_check {
+                    "runs a check"
+                } else {
+                    "runs no check"
+                }
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+fn job_steps_or_none(job: &Yaml) -> &[Yaml] {
+    job.get("steps").and_then(Yaml::seq).unwrap_or(&[])
+}
+
+#[test]
+fn land_gate_job_names_mark_checks_only() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_job_names_mark_checks_only_rule,
+        &[
+            (
+                "  linux:\n    name: linux\n",
+                "  linux:\n    name: wide\n",
+                "runs a check",
+            ),
+            (
+                "  windows:\n    name: windows\n",
+                "  windows:\n    name: check\n",
+                "runs a check",
+            ),
+        ],
+    );
+}
+
+/// REQ-62: the failing-tests step keeps the `TRY <n> PASS` lines next to the `FAIL` lines, and no
+/// plain `PASS` line.
+#[cfg(unix)]
+#[test]
+fn land_gate_keeps_flaky_pass_lines() {
+    // The Linux job's steps live in the reusable `land-gate-linux.yml` that `land-gate.yml` calls
+    // (SPEC-20261217-release-rehearsal REQ-4).
+    let flow = load(LAND_GATE_LINUX, &repo(LAND_GATE_LINUX)).unwrap();
+    let step = seq_at(LAND_GATE_LINUX, &flow, "jobs.linux.steps")
+        .unwrap()
+        .iter()
+        .find(|step| step.get("name").and_then(Yaml::str) == Some("Failing tests"))
+        .expect("the Failing tests step");
+    let script = run_of(LAND_GATE_LINUX, step).unwrap().to_string();
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("target/check-affected-abc");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("ci-test.log"),
+        "        FAIL [   0.100s] moai::a one\n  TRY 2 PASS [   0.200s] moai::b flaky\n        PASS [   0.100s] moai::c fine\n  TRY 1 FAIL [   0.100s] moai::b flaky\n",
+    )
+    .unwrap();
+    let out = Command::new("bash")
+        .args(["-eo", "pipefail", "-c", &script])
+        .current_dir(dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let kept = fs::read_to_string(dir.path().join("failed-tests.txt")).unwrap();
+    let lines: Vec<&str> = kept.lines().map(str::trim).collect();
+    assert_eq!(
+        lines,
+        [
+            "FAIL [   0.100s] moai::a one",
+            "TRY 2 PASS [   0.200s] moai::b flaky",
+            "TRY 1 FAIL [   0.100s] moai::b flaky"
+        ],
+        "{kept}"
     );
 }
 
@@ -2894,7 +3371,11 @@ fn candidate_leaves_the_land_branches_alone(file: &str, text: &str) -> Checked {
         file,
         &flow,
         "on.push.branches",
-        &list(&["candidate/**", "!candidate/land-**"]),
+        &list(&[
+            "candidate/**",
+            "!candidate/land-**",
+            "!candidate/release-dry-**",
+        ]),
     )
 }
 
@@ -2904,7 +3385,14 @@ fn candidate_check_does_not_start_for_a_land_gate_branch() {
         CANDIDATE,
         &repo(CANDIDATE),
         candidate_leaves_the_land_branches_alone,
-        &[("      - \"!candidate/land-**\"\n", "", "`on.push.branches`")],
+        &[
+            ("      - \"!candidate/land-**\"\n", "", "`on.push.branches`"),
+            (
+                "      - \"!candidate/release-dry-**\"\n",
+                "",
+                "`on.push.branches`",
+            ),
+        ],
     );
 }
 
@@ -2921,7 +3409,7 @@ const TOOLCHAIN_STEP: &str = "Toolchain (rust-toolchain.toml)";
 /// The workflows that restore the cache, each with the job id that holds a `Dependency cache`
 /// step (for the env comparison with `cache-warm.yml`).
 const RESTORING: [(&str, &str); 4] = [
-    (LAND_GATE, "linux"),
+    (LAND_GATE_LINUX, "linux"),
     (CANDIDATE, "check"),
     (CANDIDATE_OS, "check"),
     (CANDIDATE_TARGET, "check"),
@@ -2981,13 +3469,13 @@ fn cache_warm_saves_the_gate_cache(file: &str, text: &str) -> Checked {
     // Saving stays on: the step carries no save condition at all.
     lacks(file, text, "save-if")?;
     let flow = load(file, text)?;
-    let gate = repo(LAND_GATE);
-    let gate_flow = load(LAND_GATE, &gate)?;
+    let gate = repo(LAND_GATE_LINUX);
+    let gate_flow = load(LAND_GATE_LINUX, &gate)?;
     let gate_toolchain = run_of(
-        LAND_GATE,
+        LAND_GATE_LINUX,
         step(
-            LAND_GATE,
-            seq_at(LAND_GATE, &gate_flow, "jobs.linux.steps")?,
+            LAND_GATE_LINUX,
+            seq_at(LAND_GATE_LINUX, &gate_flow, "jobs.linux.steps")?,
             TOOLCHAIN_STEP,
         )?
         .1,

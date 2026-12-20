@@ -332,6 +332,140 @@ fn check_backup(backup: &Path) -> Result<(), LedgerError> {
     Ok(())
 }
 
+/// The `meta` key that records the `card_link` host upgrade: `<DB clock seconds>|<backup name>`.
+pub const LINK_HOSTS_META_KEY: &str = "card_link_hosts_other";
+
+/// Whether the ledger's `card_link` table already accepts the host `other`
+/// (SPEC-20261218-card-pr-merged-record). Reads only. A file with no such table is not this
+/// upgrade's business and counts as current.
+pub fn card_link_hosts_current(conn: &Connection) -> Result<bool, LedgerError> {
+    let sql: Option<String> = match conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'card_link'",
+        [],
+        |r| r.get(0),
+    ) {
+        Ok(sql) => Some(sql),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => return Err(e.into()),
+    };
+    Ok(sql.is_none_or(|sql| sql.contains("'other'")))
+}
+
+/// Gives a ledger whose `card_link.target_host` check accepts only `github` and `gitlab` a check
+/// that also accepts `other` (SPEC-20261218-card-pr-merged-record REQ-10, REQ-11). SQLite cannot
+/// change a check in place, so the table is rebuilt in one `BEGIN IMMEDIATE` transaction after a
+/// backup copy: the new table is the stored table text with only that check widened, every row is
+/// copied with its `link_id`, and the indexes and triggers of the table are created again from
+/// their stored text. `legacy_alter_table` keeps the rename from re-reading the triggers of other
+/// tables (the done guard reads `card_link`) while the table is briefly absent. `Ok(None)` means
+/// the ledger was current and nothing was written. Any error rolls back; the backup is removed
+/// only when the file shows the rollback. `user_version` stays 1.
+pub fn upgrade_card_link_hosts(
+    conn: &mut Connection,
+    ledger: &Path,
+) -> Result<Option<Upgraded>, LedgerError> {
+    if card_link_hosts_current(conn)? {
+        return Ok(None);
+    }
+    conn.pragma_update(None, "legacy_alter_table", true)?;
+    let outcome = rebuild_card_link(conn, ledger);
+    let _ = conn.pragma_update(None, "legacy_alter_table", false);
+    outcome
+}
+
+fn rebuild_card_link(
+    conn: &mut Connection,
+    ledger: &Path,
+) -> Result<Option<Upgraded>, LedgerError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Another process may have upgraded it while this one waited for the lock.
+    if card_link_hosts_current(&tx)? {
+        return Ok(None);
+    }
+    let (now, stamp): (i64, String) = tx.query_row(
+        "SELECT unixepoch(), strftime('%Y%m%dT%H%M%SZ', unixepoch(), 'unixepoch')",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    // A different suffix keeps this backup apart from the done guard's one of the same second.
+    let backup = backup_path(ledger, &format!("{stamp}-hosts"))?;
+    let mut made = false;
+    let work = (|| -> Result<(), LedgerError> {
+        let table_sql: String = tx.query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'card_link'",
+            [],
+            |r| r.get(0),
+        )?;
+        let widened = table_sql
+            .replace(
+                "target_host IN ('github','gitlab')",
+                "target_host IN ('github','gitlab','other')",
+            )
+            .replacen("CREATE TABLE card_link", "CREATE TABLE card_link_new", 1);
+        if !widened.contains("'other'") || !widened.contains("card_link_new") {
+            return Err(LedgerError::Unavailable(
+                "the card_link table has a form this build does not know how to widen".into(),
+            ));
+        }
+        let mut again: Vec<String> = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT sql FROM sqlite_master WHERE tbl_name = 'card_link' \
+                 AND type IN ('index', 'trigger') AND sql IS NOT NULL \
+                 ORDER BY type DESC, name",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                again.push(row?);
+            }
+        }
+        make_backup(ledger, &backup)?;
+        made = true;
+        check_backup(&backup)?;
+        tx.execute_batch(&widened)?;
+        tx.execute_batch("INSERT INTO card_link_new SELECT * FROM card_link;")?;
+        tx.execute_batch("DROP TABLE card_link;")?;
+        tx.execute_batch("ALTER TABLE card_link_new RENAME TO card_link;")?;
+        for sql in &again {
+            tx.execute_batch(sql)?;
+        }
+        let name = backup
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            rusqlite::params![LINK_HOSTS_META_KEY, format!("{now}|{name}")],
+        )?;
+        Ok(())
+    })();
+    let outcome = match work {
+        Ok(()) => tx.commit().map_err(LedgerError::from),
+        Err(e) => {
+            drop(tx); // rolls back
+            Err(e)
+        }
+    };
+    match outcome {
+        Ok(()) => Ok(Some(Upgraded { backup })),
+        Err(e) => {
+            if !conn.is_autocommit() {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
+            if made {
+                match card_link_hosts_current(conn) {
+                    // The rebuild did not happen: the backup this call made is not needed.
+                    Ok(false) => remove_backup_files(&backup),
+                    // It did commit after all: the backup is its record.
+                    Ok(true) => return Ok(Some(Upgraded { backup })),
+                    Err(_) => {}
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

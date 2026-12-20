@@ -60,7 +60,7 @@
 //! - a tip that moves after a check passed sends the heads through the join and the check again,
 //!   at most [`MAX_TIP_MOVES`] times.
 
-use super::{check, ci_gate, LandRequest};
+use super::{check, ci_gate, p0_fast_path, LandRequest};
 use crate::card::input::{self, CardRef};
 use crate::card::landed::{self, Containment, Standing};
 use crate::landcore;
@@ -71,6 +71,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub mod bisect;
 pub(in crate::card::land) mod gate_red;
 pub(in crate::card::land) mod land_check;
 mod precompile;
@@ -443,6 +444,23 @@ pub(super) fn short(sha: &str) -> &str {
 /// `--by leader` prove nothing; an unreadable registry is a refusal, never an answer of "yes".
 pub(crate) fn confirm_leader(project: &Path, session: Option<&str>, now: i64) -> Result<()> {
     leader_reason(project, session, now, "land-batch")
+}
+
+/// The host session ids of the registered leader entries (SPEC-20261219-rejoin-note-binding D-1):
+/// the `session` of each entry in mode `leader` and its `previous_sessions`, so a note the leader
+/// wrote before a restart is still the leader's. `live_at` set keeps only the entries whose lease
+/// runs past that time (the gate of a write); `None` keeps every leader entry (the read of an
+/// old note). An unreadable registry is an error, never an empty list.
+pub fn leader_session_ids(project: &Path, live_at: Option<i64>) -> Result<Vec<String>> {
+    let entries = crate::lane_registry::session_entries(project)
+        .map_err(|why| format!("the lane registry cannot be read ({why})"))?;
+    Ok(entries
+        .iter()
+        .filter(|e| e.mode.as_deref() == Some("leader"))
+        .filter(|e| live_at.is_none_or(|now| e.lease_until > now))
+        .flat_map(|e| e.session.iter().chain(&e.previous_sessions))
+        .cloned()
+        .collect())
 }
 
 /// The one leader gate of the card commands that move the integration branch beyond the head a
@@ -855,6 +873,10 @@ pub(super) struct Checker<'a> {
     /// The world folder this process names for its checks while the batch runs, unless the caller
     /// named one (SPEC-20261211-land-workshop-boundary-world REQ-1 to REQ-3).
     world: Option<EnvDefault>,
+    /// The landing takes the p0 fast path (SPEC-20261217-release-rehearsal REQ-16): a complete
+    /// green rehearsal run of the join answers the gate before the land gate is asked. Only a
+    /// single landing sets it; the batch never does.
+    p0: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -871,6 +893,7 @@ impl<'a> Checker<'a> {
             slot: None,
             slot_wait: None,
             env_set: false,
+            p0: false,
             world: None,
         }
     }
@@ -918,6 +941,26 @@ impl<'a> Checker<'a> {
         self.env_set = true;
         self.slot = Some(held);
         Ok(())
+    }
+
+    /// Gives the batch's heavy slot back while no local check runs: the batch waits for the remote
+    /// gate, or its heads are landing (SPEC-20261218-batch-slot-idle-release REQ-1). The variable
+    /// that hands the slot to an in-process check goes with it. A later local check takes the
+    /// slot again at the front place (REQ-3: `prepare` sees no slot), and a slot that cannot be
+    /// taken then is that check's `check_not_started` (REQ-2). A batch that holds no slot (a
+    /// check program of the test seam, or the slot already given back) changes nothing.
+    pub(super) fn give_slot_back(&mut self) {
+        Self::release_slot(&mut self.slot, &mut self.env_set);
+    }
+
+    /// [`Checker::give_slot_back`] on the two fields it changes, so a closure can hold them while
+    /// the rest of the checker is borrowed.
+    fn release_slot(slot: &mut Option<crate::heavy_slot::Held>, env_set: &mut bool) {
+        if *env_set {
+            std::env::remove_var(crate::heavy_slot::SLOT_FD_ENV);
+            *env_set = false;
+        }
+        *slot = None;
     }
 
     /// The private worktree at `last`, placed without running anything: the tree the batch
@@ -1161,8 +1204,61 @@ impl Checker<'_> {
             home: self.record_home.as_deref(),
             cards: &self.record_cards,
         };
-        let attempt = ci_gate::attempt(self.project, &recording, tip, last, &out, &gate_log);
         let log = base.join(format!("{stem}.log"));
+        // The p0 fast path (SPEC-20261217-release-rehearsal REQ-16 to REQ-20): a complete green
+        // rehearsal run of this join answers the gate; every other answer, with its reason in the
+        // gate log, goes on to the ordinary land gate below.
+        if self.p0 {
+            let p0_out = base.join(format!("{stem}-p0"));
+            let tried =
+                p0_fast_path::attempt(self.project, &recording, tip, last, &p0_out, &gate_log);
+            if let ci_gate::Outcome::Green { line } = &tried.outcome {
+                append_log(&log, line);
+                let scans_covered = receipt_covers(line, last);
+                if scans_covered {
+                    if let Some(home) = self.home {
+                        let _ = super::runner_row::record_full(self.project, home, &p0_out, line);
+                    }
+                }
+                let mut gate = ci_gate::record(&tried, None, &gate_log);
+                gate["source"] = serde_json::Value::from("p0-rehearsal");
+                return Ok(Run {
+                    exit: 0,
+                    log,
+                    scans_covered,
+                    logs: None,
+                    logs_note: None,
+                    gate: Some(gate),
+                });
+            }
+            let why = match &tried.outcome {
+                ci_gate::Outcome::Unanswered { why } => why.clone(),
+                _ => "the run gave no green answer".to_string(),
+            };
+            append_log(
+                &gate_log,
+                &format!("p0 rehearsal: no answer: {why}; the land gate decides\n"),
+            );
+            eprintln!("moai: p0 rehearsal: {why}; asking the land gate instead");
+        }
+        // The remote run needs no local slot: it goes back once the branch is pushed and the
+        // wait starts, and is taken again only when the gate gives no answer and the local wide
+        // check decides. An attempt that ends before the push (no GitHub remote, no workflow
+        // file) keeps the slot, which the local check then inherits.
+        let slot = &mut self.slot;
+        let env_set = &mut self.env_set;
+        let mut give_back = || {
+            Self::release_slot(slot, env_set);
+        };
+        let attempt = ci_gate::attempt(
+            self.project,
+            &recording,
+            tip,
+            last,
+            &out,
+            &gate_log,
+            &mut give_back,
+        );
         match &attempt.outcome {
             ci_gate::Outcome::Green { line } => {
                 append_log(&log, line);
@@ -1204,6 +1300,98 @@ impl Checker<'_> {
                 Ok(run)
             }
         }
+    }
+}
+
+/// The bisect's gate over the real GitHub attempts (SPEC-20261216-land-gate-github-bisect): a
+/// half join is built on the tip, precompiled (REQ-8, D-6 — a join that does not compile is
+/// never pushed) and pushed without waiting (D-2); the answers are read after both pushes, and
+/// every branch pushed is deleted before the bisect goes on (REQ-10). It is the provider of
+/// [`bisect::decide`], whose decision rules live in [`bisect`].
+struct BisectGate<'a, 'b, 'c> {
+    project: &'a Path,
+    session: Option<&'a str>,
+    branch: &'a str,
+    tip: &'a str,
+    checker: &'c mut Checker<'b>,
+    /// The HOME the runs of the halves are recorded under.
+    record_home: Option<PathBuf>,
+    /// The folder the half joins' precompile logs and worktrees are named under.
+    base: PathBuf,
+    /// The gate log of the red answer the bisect narrows.
+    log: PathBuf,
+    /// The `(join, branch)` pairs pushed and not yet deleted, in push order: `answer` waits in
+    /// this order (D-2), `cleanup` deletes every branch of them (REQ-10).
+    pushed: std::collections::VecDeque<(String, String)>,
+    /// The pushes `answer` has waited for already, so it asks for the next one.
+    awaited: usize,
+    /// The branches that stayed on the remote (SPEC-20261212-land-gate-ci REQ-8).
+    left: Vec<String>,
+    /// The rounds this bisect ran: one cleanup is one round.
+    rounds: usize,
+    /// The next number of the private worktree and the logs a half's precompile names; the
+    /// batch's own runs take `runs.len() + n`, so each red run's bisect takes a block of its own.
+    seq: usize,
+}
+
+impl bisect::GateAnswers<Item> for BisectGate<'_, '_, '_> {
+    fn push(&mut self, half: &[Item]) -> std::result::Result<(), String> {
+        let (cands, bad) = join(self.project, self.session, self.branch, self.tip, half)
+            .map_err(|why| format!("the half join cannot be read: {why}"))?;
+        if let Some((item, why)) = bad.first() {
+            return Err(format!(
+                "the half join cannot be made: {} leaves it: {why}",
+                item.name
+            ));
+        }
+        let commit = chain_end(self.project, self.tip, &cands);
+        self.seq += 1;
+        if let Some(broken) = self
+            .checker
+            .precompile(&commit, self.seq, &self.base)
+            .map_err(|why| format!("check_not_started: {why}"))?
+        {
+            let why = broken
+                .gate
+                .as_ref()
+                .and_then(|g| g["error"].as_str())
+                .unwrap_or("the compile check found no error line");
+            return Err(format!(
+                "the half join does not compile, so no run can answer for it: {why}"
+            ));
+        }
+        let branch = ci_gate::push_bisect_join(self.project, self.tip, &commit, &self.log)?;
+        self.pushed.push_back((commit, branch));
+        Ok(())
+    }
+
+    fn answer(&mut self, half: &[Item]) -> bisect::Answer {
+        let join = match self.pushed.get(self.awaited) {
+            Some((join, _)) => join.clone(),
+            None => return bisect::Answer::Undecided,
+        };
+        self.awaited += 1;
+        let cards: Vec<String> = half.iter().map(|i| i.name.clone()).collect();
+        let recording = ci_gate::Recording {
+            home: self.record_home.as_deref(),
+            cards: &cards,
+        };
+        match ci_gate::wait_bisect_join(self.project, &recording, &join, &self.log) {
+            ci_gate::HalfAnswer::Green => bisect::Answer::Green,
+            ci_gate::HalfAnswer::Red => bisect::Answer::Red,
+            ci_gate::HalfAnswer::Undecided => bisect::Answer::Undecided,
+        }
+    }
+
+    fn cleanup(&mut self) {
+        let branches: Vec<String> = self.pushed.drain(..).map(|(_, branch)| branch).collect();
+        self.awaited = 0;
+        self.rounds += 1;
+        self.left.extend(ci_gate::delete_bisect_branches(
+            self.project,
+            &branches,
+            &self.log,
+        ));
     }
 }
 
@@ -1294,7 +1482,22 @@ pub(super) fn run_check(
     last: &str,
     number: usize,
 ) -> Result<Run> {
+    run_check_with(project, recording, check, tip, last, number, false)
+}
+
+/// [`run_check`] with the p0 fast path of a single landing (`p0`, SPEC-20261217-release-rehearsal
+/// REQ-16): a complete green rehearsal run of the join answers the gate first.
+pub(super) fn run_check_with(
+    project: &Path,
+    recording: &ci_gate::Recording<'_>,
+    check: Option<&Path>,
+    tip: &str,
+    last: &str,
+    number: usize,
+    p0: bool,
+) -> Result<Run> {
     let mut checker = Checker::new(project, None);
+    checker.p0 = p0;
     checker.record_home = recording.home.map(Path::to_path_buf);
     checker.record_cards = recording.cards.to_vec();
     let run = checker.run_gated(check, tip, last, number, None);
@@ -1342,11 +1545,12 @@ pub(super) fn run_single_check(
     check: Option<&Path>,
     tip: &str,
     head: &str,
+    p0: bool,
 ) -> Result<Option<Run>> {
     if own_check_skipped(check) {
         return Ok(None);
     }
-    run_check(project, recording, check, tip, head, 1).map(Some)
+    run_check_with(project, recording, check, tip, head, 1, p0).map(Some)
 }
 
 /// The test switch that skips the wide check of a single landing (SPEC-20261213-land-single-gate
@@ -1873,6 +2077,68 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                     .last()
                     .and_then(|r| r["log"].as_str())
                     .and_then(|log| check::failure_text(failed_logs.as_deref(), Path::new(log)));
+                // SPEC-20261216-land-gate-github-bisect REQ-1: a red answer of the GitHub gate
+                // for a join of two or more heads is bisected on GitHub — both half joins are
+                // pushed at once, exactly one red half narrows the set, and the culprit is
+                // dropped while the rest re-joins here (REQ-3 to REQ-5). Every other red takes
+                // today's local path below, and a bisect that names no culprit hands the set to
+                // it unchanged (REQ-6, REQ-7, REQ-9).
+                if req.check_cmd.is_none()
+                    && ci_gate::enabled(project)
+                    && set.len() >= 2
+                    && runs.last().and_then(|r| r["gate"]["outcome"].as_str()) == Some("red")
+                {
+                    let record_home = checker.record_home.clone();
+                    let base = project.join("target").join("land-batch");
+                    let log = runs
+                        .last()
+                        .and_then(|r| r["gate"]["log"].as_str())
+                        .map(PathBuf::from)
+                        .unwrap_or_default();
+                    let mut gate = BisectGate {
+                        project,
+                        session: req.session,
+                        branch: &branch,
+                        tip: &tip,
+                        checker: &mut checker,
+                        record_home,
+                        base,
+                        log,
+                        pushed: std::collections::VecDeque::new(),
+                        awaited: 0,
+                        left: Vec::new(),
+                        rounds: 0,
+                        seq: runs.len() * 1000,
+                    };
+                    let outcome = bisect::decide(&set, &mut gate);
+                    gate_left.append(&mut gate.left);
+                    let rounds = gate.rounds;
+                    if let Some(last_run) = runs.last_mut() {
+                        last_run["bisect"] = match &outcome {
+                            bisect::Decision::Culprit { drop, .. } => json!({
+                                "outcome": "drop",
+                                "card": drop.name.as_str(),
+                                "rounds": rounds,
+                            }),
+                            bisect::Decision::Local { why } => json!({
+                                "outcome": "local",
+                                "rounds": rounds,
+                                "why": why.as_str(),
+                            }),
+                        };
+                    }
+                    match outcome {
+                        bisect::Decision::Culprit { drop, why, land } => {
+                            let tests = gate_red::head_failures(failure.as_deref());
+                            red_heads.record(&drop, &tests, &why);
+                            dropped.push(entry(&drop, Some(&why)));
+                            pending.retain(|p| p.name != drop.name);
+                            set = land;
+                            continue;
+                        }
+                        bisect::Decision::Local { .. } => {}
+                    }
+                }
                 if let Some(text) = failure.as_deref() {
                     let failed = check::failed_tests(text);
                     let machine = check::machine_failures(text, &failed);
@@ -2080,6 +2346,16 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 continue 'outer;
             }
             receipts_used.append(&mut used_now);
+            // The checks are done when every head still pending lands in this round: the
+            // landings and what follows them run no check, so the slot goes back now. A head
+            // left for a later check keeps the slot, which the next run inherits (REQ-3 of
+            // SPEC-20261206-batch-landing-reuse); the landings in between are short.
+            if pending
+                .iter()
+                .all(|p| cands.iter().any(|c| c.item.name == p.name))
+            {
+                checker.give_slot_back();
+            }
             for cand in &cands {
                 let answer = super::land_in_batch(
                     project,
@@ -2095,6 +2371,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         audited: cand.joined.then_some(cand.item.head.as_str()),
                         check_cmd: None,
                         internal_join: false,
+                        p0_rehearsal: false,
                     },
                     scans_covered,
                 );
@@ -2507,6 +2784,7 @@ fn refused_by_landing(
             audited: cand.joined.then_some(cand.item.head.as_str()),
             check_cmd: None,
             internal_join: false,
+            p0_rehearsal: false,
         };
         match super::land_preflight(project, home, &cand.item.name, &one, &parent, scans_covered) {
             Ok(_) => {
@@ -2559,6 +2837,56 @@ mod tests {
     use super::*;
 
     const LAST: &str = "da585ae4d507bec047ab5a6446bda6e367649282";
+
+    /// SPEC-20261218-batch-slot-idle-release REQ-1: while the batch waits for the remote gate or
+    /// its heads land, it holds no slot, and giving back twice or with no slot changes nothing.
+    /// The gate and landing call sites are read in `run_gated` and `land_batch`; this test pins
+    /// what they call.
+    #[cfg(unix)]
+    #[test]
+    fn land_batch_gives_the_slot_back_while_it_runs_no_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("slots");
+        let limits = crate::heavy_slot::Limits {
+            min_free_gb: 0,
+            ..crate::heavy_slot::DEFAULT_LIMITS
+        };
+        let mut sink = std::io::sink();
+        let held = crate::heavy_slot::hold_ordered(
+            &folder,
+            2,
+            "land-batch",
+            &["land-batch".to_string()],
+            limits,
+            &mut sink,
+            true,
+        )
+        .unwrap();
+        let mut checker = Checker::new(dir.path(), None);
+        checker.slot = Some(held);
+        let held_now = |folder: &Path| {
+            crate::heavy_slot::status(folder).unwrap()["heavy_runs"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(held_now(&folder), 1, "the batch holds its slot");
+        checker.give_slot_back();
+        assert!(checker.slot.is_none());
+        assert_eq!(held_now(&folder), 0, "the slot was not given back");
+        checker.give_slot_back();
+        assert_eq!(held_now(&folder), 0);
+        // The slot is free for another caller at once.
+        let again = crate::heavy_slot::hold_ordered(
+            &folder,
+            2,
+            "next",
+            &["next".to_string()],
+            limits,
+            &mut sink,
+            true,
+        );
+        assert!(again.is_ok(), "the given-back slot could not be taken");
+    }
 
     /// SPEC-20261125-check-affected-rerun AC-6: the wide check of a batch reads no earlier run.
     #[test]

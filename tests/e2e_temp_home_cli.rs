@@ -218,8 +218,12 @@ fn listed(preview: &Value) -> Vec<(String, PathBuf, String)> {
         }
     }
     for h in preview["routing"]["hosts"].as_array().unwrap() {
-        for part in ["section", "flow"] {
+        for part in ["section", "flow", "language"] {
             let p = &h[part];
+            // The language rule row is absent (null) when the package carries no language text.
+            if part == "language" && p.is_null() {
+                continue;
+            }
             out.push((
                 "routing".into(),
                 PathBuf::from(s(&p["path"])),

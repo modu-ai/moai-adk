@@ -2297,6 +2297,7 @@ mod card_floor_walk {
     /// compose commands whose own gates are on the floor, and decide nothing that may land. A
     /// file moves onto the floor by one `FLOOR_CLASSES` entry and the removal of its line here.
     const OFF: &[(&str, &str)] = &[
+        ("audit_stats.rs", "counts verdicts and records exposed runs; lands nothing"),
         (
             "base_failures.rs",
             "reads a log and words a message; decides nothing",

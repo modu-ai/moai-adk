@@ -50,6 +50,9 @@ enum Class {
     HookSkip,
     ProcessKill,
     WorktreeNested,
+    /// A Python command in a project whose profile declares `work_flow.deny_python`
+    /// (SPEC-20261218-python-hook-guard).
+    NoPython,
     Unreadable,
 }
 
@@ -62,6 +65,7 @@ impl Class {
             Class::HookSkip => "hook-skip",
             Class::ProcessKill => "process-kill",
             Class::WorktreeNested => "worktree-nested",
+            Class::NoPython => "no-python",
             Class::Unreadable => "unreadable",
         }
     }
@@ -74,6 +78,7 @@ impl Class {
             Class::HookSkip => "commit hooks are skipped or replaced here. Fix what the hook reports and run the command again without the skip.",
             Class::ProcessKill => "this command ends processes by name, group or pattern (`pkill`, `killall`, a `kill` filled by `pgrep`, `pidof`, `ps`, `lsof` or `fuser` or by a name that holds their result, `kill 0` or a negative pid, or `kill` run by `xargs`, `parallel` or `find -exec`), which can reach the processes of other sessions. End only a pid that a command of this session recorded, for example `kill \"$(cat <pidfile>)\"` after `echo $! > <pidfile>`.",
             Class::WorktreeNested => "this `git worktree add` would put a worktree inside another worktree or under a build folder. Make it with `moai worktree-new <name> --branch <branch>`, or add it directly under the primary checkout's `.claude/worktrees/`.",
+            Class::NoPython => "this project's profile declares that its sessions run no Python (`python`, `python3`, `pip` and the like). Use `moai` commands, `sqlite3`, `jq`, shell or a Rust test instead.",
             Class::Unreadable => "a value this check needs cannot be read from the command text (an expansion, a substitution, a glob root, an alias, a computed command word, or syntax that cannot be split). Write the path, branch or command literally.",
         };
         format!("moai-boundary/{}: {}", self.word(), text)
@@ -299,10 +304,17 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
     if command.len() > MAX_BYTES {
         return (Err(Class::Unreadable), Some(Unread::TooLong.sentence()));
     }
-    if !needs_walk(command) {
+    // The declaration is read only for a text that holds a Python word (SPEC-20261218-python-hook-
+    // guard REQ-8); a text without one costs what it cost before.
+    let deny_python = has_python_word(command)
+        .then(|| deny_python_line(env.project_root))
+        .flatten();
+    // Without a declaration the walk starts exactly where it started before (REQ-3).
+    if !needs_walk(command) && deny_python.is_none() {
         return (Ok(()), None);
     }
-    let world = World::build(input, env);
+    let mut world = World::build(input, env);
+    world.deny_python = deny_python;
     let mut walker = Walker {
         world: &world,
         prev_finder: false,
@@ -325,6 +337,11 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
         // `unreadable` reason: not with a control character or a secret shape, and cut to the
         // fragment limit (SPEC-20261209-kill-guard-remaining REQ-8). Otherwise the sentence is
         // left out and the fixed text of the reason stands.
+        // The declared line is the reason the project gave (REQ-7); it is repeated by the same
+        // rule as the other classes, else the fixed sentence stands alone.
+        Err(Class::NoPython) => world.deny_python.as_deref().and_then(|line| {
+            repeatable(line).then(|| format!(" Declared: {}", cut_to_limit(line)))
+        }),
         Err(Class::WorktreeNested) => walker.nested.and_then(|place| {
             let text = place.display().to_string();
             repeatable(&text).then(|| format!(" Place: {}", cut_to_limit(&text)))
@@ -407,6 +424,9 @@ pub(crate) struct World {
     protected: Vec<String>,
     /// Resolved boundary roots that are never a target themselves.
     pub(crate) roots: Vec<PathBuf>,
+    /// The `work_flow.deny_python` line of the profile, read only for a command that holds a
+    /// Python word (SPEC-20261218-python-hook-guard); `None` means no rule.
+    deny_python: Option<String>,
 }
 
 impl World {
@@ -440,6 +460,7 @@ impl World {
             home: env.home.map(Path::to_path_buf),
             protected,
             roots,
+            deny_python: None,
         }
     }
 
@@ -530,6 +551,7 @@ fn enters_worktree(
         home: home.map(Path::to_path_buf),
         protected: Vec::new(),
         roots: Vec::new(),
+        deny_python: None,
     };
     let walker = Walker {
         world: &world,
@@ -694,6 +716,20 @@ pub(crate) fn command_words(mut words: &[Word]) -> &[Word] {
 }
 
 fn integration_branch(project_root: &Path) -> Option<String> {
+    work_flow_text(project_root, "integration_branch")
+}
+
+/// The `work_flow.deny_python` line of the profile: one line of 1 to 200 characters, else `None`
+/// (SPEC-20261218-python-hook-guard REQ-1; the profile loader refuses any other value, so a value
+/// the hook cannot use is read as no declaration).
+fn deny_python_line(project_root: &Path) -> Option<String> {
+    work_flow_text(project_root, "deny_python")
+        .filter(|t| t.chars().count() <= 200 && !t.chars().any(char::is_control))
+}
+
+/// One string key of `work_flow` in `.moai/project.yaml`; a file over the limit, unreadable or not
+/// JSON reads as absent.
+fn work_flow_text(project_root: &Path, key: &str) -> Option<String> {
     use std::io::Read;
     let file = fs::File::open(project_root.join(".moai/project.yaml")).ok()?;
     let mut bytes = Vec::new();
@@ -704,11 +740,43 @@ fn integration_branch(project_root: &Path) -> Option<String> {
         return None;
     }
     let value: Value = serde_json::from_slice(&bytes).ok()?;
-    let name = value
-        .get("work_flow")?
-        .get("integration_branch")?
-        .as_str()?;
+    let name = value.get("work_flow")?.get(key)?.as_str()?;
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Whether the command text may hold a Python command word: the text with quotes and backslashes
+/// removed, lower-cased, holds `python` or `pip`, or holds `py` as a whole word. A false hit costs
+/// one walk and one read of the profile.
+fn has_python_word(command: &str) -> bool {
+    let flat: String = command
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    flat.contains("python")
+        || flat.contains("pip")
+        || flat
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|w| w == "py")
+}
+
+/// Whether a command word (already a basename) is a Python command: `python`, `python2`,
+/// `python3`, `pythonw`, `py`, `pip`, `pip3`, or `python`, `pip` or `pip3` with a version suffix of
+/// digits and dots (`python3.12`, `pip3.11`) (SPEC-20261218-python-hook-guard REQ-4, D-5).
+fn is_python_command(name: &str) -> bool {
+    if matches!(
+        name,
+        "python" | "python2" | "python3" | "pythonw" | "py" | "pip" | "pip3"
+    ) {
+        return true;
+    }
+    ["python", "pip"].iter().any(|stem| {
+        name.strip_prefix(stem).is_some_and(|rest| {
+            rest.starts_with(|c: char| c.is_ascii_digit())
+                && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && !rest.ends_with('.')
+        })
+    })
 }
 
 /// Resolves links component by component, as the kernel does for an absolute path. The last
@@ -2484,9 +2552,9 @@ fn may_take_next_word(option: &str) -> bool {
     option.len() == 2 || option.ends_with(|c| "IELPSadjnNsJR".contains(c))
 }
 
-fn script_runs_kill(src: &str) -> bool {
+fn script_runs(src: &str, wanted: fn(&str) -> bool) -> bool {
     lex(src).items.iter().any(|item| match item {
-        Item::Cmd(cmd) => words_run(&cmd.words, is_kill_command, 0),
+        Item::Cmd(cmd) => words_run(&cmd.words, wanted, 0),
         Item::Open | Item::Close => false,
     })
 }
@@ -2494,11 +2562,11 @@ fn script_runs_kill(src: &str) -> bool {
 /// Whether the command that starts at `words[0]` runs `kill`, `pkill` or `killall`: the word read
 /// as a script when it is a quoted command (`'kill {}'`), or the words as one command behind the
 /// wrapping commands of `is_wrapper` (`env kill`, `ionice -c3 kill`).
-fn command_runs_kill(words: &[Word]) -> bool {
+fn command_runs(words: &[Word], wanted: fn(&str) -> bool) -> bool {
     words
         .first()
-        .is_some_and(|w| !w.dynamic && script_runs_kill(&w.text()))
-        || words_run(words, is_kill_command, 0)
+        .is_some_and(|w| !w.dynamic && script_runs(&w.text(), wanted))
+        || words_run(words, wanted, 0)
 }
 
 /// Whether `xargs` or `parallel` may run `kill`, `pkill` or `killall` (REQ-1, REQ-2, REQ-6,
@@ -2506,6 +2574,12 @@ fn command_runs_kill(words: &[Word]) -> bool {
 /// and no option's value, found by the option tables. After an option no table lists, the search
 /// goes on past the one word it may have taken, as before the tables.
 fn may_run_kill(args: &[Word], tool: Runner) -> bool {
+    may_run(args, tool, is_kill_command)
+}
+
+/// The same search for any command the predicate names (SPEC-20261218-python-hook-guard REQ-5
+/// asks it for Python commands).
+fn may_run(args: &[Word], tool: Runner, wanted: fn(&str) -> bool) -> bool {
     #[derive(PartialEq)]
     enum Skip {
         No,
@@ -2532,7 +2606,7 @@ fn may_run_kill(args: &[Word], tool: Runner) -> bool {
             };
             continue;
         }
-        if command_runs_kill(&args[at..end]) {
+        if command_runs(&args[at..end], wanted) {
             return true;
         }
         if next != Skip::Maybe {
@@ -2543,7 +2617,7 @@ fn may_run_kill(args: &[Word], tool: Runner) -> bool {
     // With no command, `parallel` runs the words after `:::` as commands.
     args[end..]
         .iter()
-        .any(|w| !w.dynamic && script_runs_kill(&w.text()))
+        .any(|w| !w.dynamic && script_runs(&w.text(), wanted))
 }
 
 impl Walker<'_> {
@@ -2804,6 +2878,12 @@ impl Walker<'_> {
             let name = basename(&text);
             let args = &words[1..];
             match name {
+                // SPEC-20261218-python-hook-guard REQ-4: a project that declares it runs no
+                // Python refuses the command word in every kind of session. The wrappers below
+                // peel to the word that runs, so a wrapped call reaches this arm too (REQ-5).
+                n if self.world.deny_python.is_some() && is_python_command(n) => {
+                    return Err(Class::NoPython);
+                }
                 "cd" | "pushd" | "popd" => {
                     self.change_dir(name, args, state, &prefix);
                     return Ok(());
@@ -2884,7 +2964,15 @@ impl Walker<'_> {
                 "git" => return self.git(args, &prefix, state, depth),
                 "eval" => return self.eval(args, &with_prefix(state, &prefix), depth),
                 "emulate" => return self.emulate(args, &with_prefix(state, &prefix), depth),
-                "xargs" => return xargs(args, self.in_lane()),
+                "xargs" => {
+                    // REQ-5: `xargs` that runs a Python command word, behind a wrapper too.
+                    if self.world.deny_python.is_some()
+                        && may_run(args, Runner::Xargs, is_python_command)
+                    {
+                        return Err(Class::NoPython);
+                    }
+                    return xargs(args, self.in_lane());
+                }
                 // SPEC-20261208-hook-kill-by-name: a lane session does not end processes by name
                 // or pattern. Any other session is not judged by this rule.
                 "pkill" | "killall" => {
@@ -2911,6 +2999,12 @@ impl Walker<'_> {
                     // `parallel` whatever feeds it (D-7).
                     if self.in_lane() && may_run_kill(args, Runner::Parallel) {
                         return Err(Class::ProcessKill);
+                    }
+                    // REQ-5: `parallel` that runs a Python command word.
+                    if self.world.deny_python.is_some()
+                        && may_run(args, Runner::Parallel, is_python_command)
+                    {
+                        return Err(Class::NoPython);
                     }
                     return if args
                         .iter()
@@ -3348,6 +3442,10 @@ impl Walker<'_> {
                     // `pkill` and `killall` are judged by the command walk below (D-7).
                     if self.in_lane() && words_run(&inner, is_kill_command, 0) {
                         return Err(Class::ProcessKill);
+                    }
+                    // REQ-5: `find -exec` that runs a Python command word.
+                    if self.world.deny_python.is_some() && words_run(&inner, is_python_command, 0) {
+                        return Err(Class::NoPython);
                     }
                     // `{}` stands for a file below the start folders: the starts decide.
                     let deleting = inner

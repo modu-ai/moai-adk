@@ -27,6 +27,17 @@
 //! with the join's reason, before any check runs for it. A head that clashes only with a head
 //! before it in its group is listed too: once that head lands it needs a new join on the new tip.
 //!
+//! A stale head (the tip is not on its first-parent line) is put on the tip before it is grouped
+//! (SPEC-20261219-land-queue-auto-rejoin): a clean merge gets its join as `card rejoin` builds it
+//! (`rejoined`), a conflicting one is named under `needs_resolution` with the paths and the
+//! `card rejoin --resolve-tree` call, and a pick whose join waits for its reviewer's PASS is kept
+//! out of every group under `rejoin_waiting`. A clean stale head that needs no review stays in its
+//! group. `--preflight` plans the same and writes no commit, ref, note or assignment.
+//!
+//! A head whose merge with a head kept before it in the queue conflicts is left out of every group
+//! and named under `overlaps` with the earlier card, the paths and the next step
+//! (SPEC-20261218-land-overlap-notice); the group sizes count only the heads that stay.
+//!
 //! A head that does not qualify is left out and printed with its card and the reason; it never
 //! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads, so it
 //! waits for a partner and is named under `waiting`.
@@ -40,6 +51,8 @@ use super::batch::{self, gate_red, land_check, BatchRequest, MAX_HEADS};
 use super::receipt;
 use crate::card::input;
 use crate::card::landed;
+use crate::card::overlap;
+use crate::card::rejoin::{self, RejoinRequest};
 use crate::ledger::{self, workflow, workflow::LEADER_BY, LedgerError};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -127,6 +140,30 @@ fn group_sizes(n: usize) -> Vec<usize> {
     (0..groups)
         .map(|i| if i < extra { base + 1 } else { base })
         .collect()
+}
+
+/// The heads of a queue (card and head, in queue order) that stay, the sizes of the groups they
+/// make and the entries of the heads left out because their merge with an earlier kept head
+/// conflicts (SPEC-20261218-land-overlap-notice REQ-3, REQ-7): a head left out does not count in
+/// the sizes.
+pub fn sized_groups(
+    project: &Path,
+    queue: &[(String, String)],
+) -> (Vec<usize>, Vec<usize>, Vec<Value>) {
+    let (kept, left_out) = overlap::split_conflicting(project, queue);
+    let sizes = group_sizes(kept.len());
+    (kept, sizes, left_out)
+}
+
+/// The cards in `review` that the queue picks, as (card number, card name, head) in queue order;
+/// the exceptions of [`picks`] are left out. `card review` reads it to judge the heads that wait
+/// (SPEC-20261218-land-overlap-notice).
+pub(crate) fn waiting_heads(project: &Path, home: &Path) -> Result<Vec<(i64, String, String)>> {
+    let (found, _) = picks(project, home)?;
+    Ok(found
+        .into_iter()
+        .map(|p| (p.card_id, p.name, p.head))
+        .collect())
 }
 
 /// The cards in `review` and what each one's newest verdict says: the heads that may be asked of
@@ -288,6 +325,122 @@ fn split_held(project: &Path, tip: &str, picked: Vec<Pick>) -> Result<(Vec<Pick>
     Ok((queue, landed_open))
 }
 
+/// What the queue made of its stale picks (SPEC-20261219-land-queue-auto-rejoin REQ-11 to REQ-13).
+struct Rejoins {
+    /// The picks that stay in the queue.
+    queue: Vec<Pick>,
+    /// The joins built (or, with `--preflight`, planned) for a stale clean pick.
+    rejoined: Vec<Value>,
+    /// The stale picks whose merge with the tip conflicts, with the call that resolves them.
+    needs_resolution: Vec<Value>,
+    /// The picks whose join waits for its reviewer's PASS; they join no group.
+    rejoin_waiting: Vec<Value>,
+    /// The picks a rejoin refused, left out with the reason.
+    refused: Vec<Value>,
+}
+
+/// Puts each stale pick on the tip: a clean merge gets a join built as `card rejoin` does it, a
+/// conflicting one is named with the call that takes the leader's resolution tree. A clean stale
+/// pick that needs no review (it shares no file with what the tip gained) and a pick whose merge
+/// cannot be judged stay in the queue: the landing's own join covers them. `--preflight` only
+/// plans: no commit, ref, note or assignment is written.
+fn rejoin_stale(
+    project: &Path,
+    home: &Path,
+    req: &QueueRequest<'_>,
+    tip: &str,
+    picked: Vec<Pick>,
+) -> Rejoins {
+    let mut out = Rejoins {
+        queue: Vec::new(),
+        rejoined: Vec::new(),
+        needs_resolution: Vec::new(),
+        rejoin_waiting: Vec::new(),
+        refused: Vec::new(),
+    };
+    for pick in picked {
+        let stale = matches!(
+            landed::standing(project, &pick.head, tip),
+            Ok(landed::Standing::Stale)
+        );
+        if !stale {
+            out.queue.push(pick);
+            continue;
+        }
+        match overlap::judge_merge(project, tip, &pick.head) {
+            overlap::Merge::Conflict(paths) => {
+                out.needs_resolution.push(json!({
+                    "card": pick.name,
+                    "head": pick.head,
+                    "paths": paths,
+                    "call": format!(
+                        "card rejoin {} --head {} --by leader --resolve-tree <tree>",
+                        pick.name, pick.head
+                    ),
+                }));
+            }
+            overlap::Merge::Unjudged(_) => out.queue.push(pick),
+            overlap::Merge::Clean => {
+                let request = RejoinRequest {
+                    session: req.session,
+                    head: &pick.head,
+                    resolve_tree: None,
+                    preflight: true,
+                };
+                let planned = match rejoin::plan(project, home, &pick.name, &request) {
+                    Ok(planned) => planned,
+                    Err(why) => {
+                        out.refused.push(exception(
+                            &pick.name,
+                            Some(&pick.head),
+                            &format!("rejoin_refused: {why}"),
+                        ));
+                        continue;
+                    }
+                };
+                if planned["review"] == "none" {
+                    out.queue.push(pick);
+                    continue;
+                }
+                let answer = if req.preflight {
+                    planned
+                } else {
+                    let request = RejoinRequest {
+                        preflight: false,
+                        ..request
+                    };
+                    match rejoin::build(project, home, &pick.name, &request) {
+                        Ok(built) => built,
+                        Err(why) => {
+                            out.refused.push(exception(
+                                &pick.name,
+                                Some(&pick.head),
+                                &format!("rejoin_refused: {why}"),
+                            ));
+                            continue;
+                        }
+                    }
+                };
+                let mut entry = answer.clone();
+                entry["card"] = json!(pick.name);
+                if answer["reused"] != json!(true) {
+                    out.rejoined.push(entry);
+                }
+                out.rejoin_waiting.push(json!({
+                    "card": pick.name,
+                    "head": pick.head,
+                    "join": answer["join"],
+                    "review": answer["review"],
+                    "reviewer": answer["reviewer"],
+                    "reason": answer["reason"],
+                    "diff": answer["diff"],
+                }));
+            }
+        }
+    }
+    out
+}
+
 /// The most failures the stop names in its sentence; the answer holds them all.
 const STOP_SHOWN: usize = 5;
 
@@ -353,8 +506,52 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
     // to close (SPEC-20261213-land-queue-tip-only REQ-1, REQ-2).
     let tip = landed::tip_of(project, &branch)
         .map_err(|why| refused(format!("the integration tip cannot be read ({why})")))?;
-    let (queue, landed_open) = split_held(project, &tip, picked)?;
-    let mut needs_rejoin: Vec<Value> = Vec::new();
+    let (held_queue, landed_open) = split_held(project, &tip, picked)?;
+    // A stale pick gets its join, or is named for the leader's resolution; a pick that waits for
+    // its join's review joins no group (SPEC-20261219-land-queue-auto-rejoin REQ-11 to REQ-13).
+    let Rejoins {
+        queue: held_queue,
+        rejoined,
+        needs_resolution,
+        rejoin_waiting,
+        refused: rejoin_refused,
+    } = rejoin_stale(project, home, req, &tip, held_queue);
+    exceptions.extend(rejoin_refused);
+    // A head whose merge with a head kept before it conflicts leaves the groups and is named for
+    // the leader; the groups are sized on the heads that stay (SPEC-20261218-land-overlap-notice
+    // REQ-3 to REQ-7). `--preflight` judges the same way.
+    let (queue, sizes, overlaps) = {
+        let heads: Vec<(String, String)> = held_queue
+            .iter()
+            .map(|p| (p.name.clone(), p.head.clone()))
+            .collect();
+        let (kept, sizes, left_out) = sized_groups(project, &heads);
+        let queue: Vec<Pick> = kept.iter().map(|&at| held_queue[at].clone()).collect();
+        (queue, sizes, left_out)
+    };
+    // The old key keeps naming a head that does not join the tip, now also for a stale conflicting
+    // pick that never reaches the batch.
+    let mut needs_rejoin: Vec<Value> = needs_resolution
+        .iter()
+        .map(|n| {
+            let paths = n["paths"]
+                .as_array()
+                .map(|p| {
+                    p.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            json!({
+                "card": n["card"],
+                "head": n["head"],
+                "reason": format!(
+                    "join_failed: the merge with the tip conflicts in {paths}; see needs_resolution"
+                ),
+            })
+        })
+        .collect();
     // The same failure in the two newest landing checks stops the queue before any group is sent
     // (SPEC-20261214-land-gate-precompile REQ-7 to REQ-9): read from the ledger only, so
     // `--preflight` answers the same and `card land-batch` by hand never reads it.
@@ -363,11 +560,7 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
     } else {
         None
     };
-    let sizes = if repeat.is_some() {
-        Vec::new()
-    } else {
-        group_sizes(queue.len())
-    };
+    let sizes = if repeat.is_some() { Vec::new() } else { sizes };
     let waiting: Vec<Value> = if queue.len() == 1 {
         vec![json!({
             "card": queue[0].name,
@@ -457,13 +650,25 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
         "exceptions": exceptions,
         "landed_open": landed_open,
         "needs_rejoin": needs_rejoin,
+        "rejoined": rejoined,
+        "needs_resolution": needs_resolution,
+        "rejoin_waiting": rejoin_waiting,
+        "overlaps": overlaps,
         "waiting": waiting,
         "not_run": not_run,
         "stopped": stopped,
         "writes": wrote,
     });
     if queue.is_empty() {
-        answer["note"] = if landed_open.is_empty() {
+        let rejoining = !answer["needs_resolution"]
+            .as_array()
+            .is_none_or(|a| a.is_empty())
+            || !answer["rejoin_waiting"]
+                .as_array()
+                .is_none_or(|a| a.is_empty());
+        answer["note"] = if rejoining && landed_open.is_empty() {
+            json!("nothing to land yet: see rejoin_waiting and needs_resolution")
+        } else if landed_open.is_empty() {
             json!("nothing qualifies: no card in review has a PASS to land")
         } else {
             json!("nothing to land: every head that qualifies is already in the integration tip, see landed_open")

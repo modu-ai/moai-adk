@@ -7,7 +7,7 @@
 mod common;
 
 use common::git::git_ok;
-use common::home::TempHome;
+use common::home::{Entry, TempHome};
 use serde_json::{json, Value};
 use std::fs;
 #[cfg(unix)]
@@ -46,6 +46,20 @@ fn world() -> World {
     let origin = home.path().join("origin.git");
     fs::create_dir_all(&origin).unwrap();
     git_ok(&origin, &["init", "-q", "--bare"]);
+    // The release CI failure of C-1141 (macOS, run 50051397715): the snapshot taken before `show`
+    // held `origin.git/objects/maintenance.lock` and the one after did not. A background
+    // `git maintenance run --auto` of the bare `origin`, started by the `git push` of a release
+    // tag, was still running when the first snapshot was taken, although the fixture runner
+    // passes `gc.auto=0` and `maintenance.auto=false` to its own git calls: the process that runs
+    // in `origin` reads that repository's configuration, so `origin` carries the settings itself
+    // and never runs maintenance.
+    for (key, value) in [
+        ("receive.autogc", "false"),
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+    ] {
+        git_ok(&origin, &["config", key, value]);
+    }
     git_ok(&project, &["init", "-q"]);
     git_ok(
         &project,
@@ -106,6 +120,51 @@ impl World {
     fn release(&self, serial: u32) {
         self.tag(&format!("moai-adk-v4.{}.{serial}", this_week()));
     }
+}
+
+/// The paths that differ between two HOME snapshots, one line each, with what differs: an entry
+/// that was added or removed, or the fields (kind, length, modification time, bytes) that changed.
+fn home_diff(before: &[Entry], after: &[Entry]) -> String {
+    let mut lines = Vec::new();
+    for old in before {
+        match after.iter().find(|e| e.path == old.path) {
+            None => lines.push(format!("removed: {}", old.path)),
+            Some(new) if new != old => {
+                let mut what = Vec::new();
+                if new.kind != old.kind {
+                    what.push(format!("kind {} -> {}", old.kind, new.kind));
+                }
+                if new.len != old.len {
+                    what.push(format!("len {} -> {}", old.len, new.len));
+                }
+                if new.mtime_ns != old.mtime_ns {
+                    what.push(format!("mtime_ns {} -> {}", old.mtime_ns, new.mtime_ns));
+                }
+                if new.bytes != old.bytes {
+                    what.push("bytes differ".to_string());
+                }
+                lines.push(format!("changed: {} ({})", old.path, what.join(", ")));
+            }
+            Some(_) => {}
+        }
+    }
+    for new in after {
+        if !before.iter().any(|e| e.path == new.path) {
+            lines.push(format!(
+                "added: {} ({}, {} bytes)",
+                new.path, new.kind, new.len
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// The HOME holds exactly what `before` saw; when it does not, the message names every path that
+/// was added, removed or changed.
+#[track_caller]
+fn assert_home_unchanged(w: &World, before: &[Entry], why: &str) {
+    let after = w.home.snapshot();
+    assert!(after == before, "{why}:\n{}", home_diff(before, &after));
 }
 
 fn envelope(out: &Output) -> Value {
@@ -368,7 +427,7 @@ fn a_project_without_an_origin_gets_no_number_and_a_reason() {
         "{message}"
     );
     assert_eq!(w.log(), "", "a refused run recorded a number");
-    assert_eq!(w.home.snapshot(), before, "a refused run changed the HOME");
+    assert_home_unchanged(&w, &before, "a refused run changed the HOME");
     let message = refused(&w.run("show"));
     assert!(
         message.contains("remote tags could not be read"),
@@ -493,7 +552,7 @@ fn show_answers_the_version_and_the_serial_and_writes_nothing() {
     assert_eq!(r["next"], json!(1), "{r}");
     assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+1")), "{r}");
     assert_eq!(r["last"], Value::Null, "{r}");
-    assert_eq!(w.home.snapshot(), before, "show changed the HOME");
+    assert_home_unchanged(&w, &before, "show changed the HOME");
     assert_eq!(build(&w.run("next")), 1);
     assert_eq!(build(&w.run("next")), 2);
     let r = result(&w.run("show"));
@@ -568,7 +627,7 @@ fn show_writes_nothing() {
     let r = result(&w.run("show"));
     assert_eq!(r["last"], Value::Null, "{r}");
     assert_eq!(r["next"], json!(1), "{r}");
-    assert_eq!(w.home.snapshot(), before, "show changed the HOME");
+    assert_home_unchanged(&w, &before, "show changed the HOME");
 
     assert_eq!(build(&w.run("next")), 1);
     assert_eq!(build(&w.run("next")), 2);
@@ -576,7 +635,7 @@ fn show_writes_nothing() {
     let r = result(&w.run("show"));
     assert_eq!(r["last"]["build"], json!(2), "{r}");
     assert_eq!(r["next"], json!(3), "{r}");
-    assert_eq!(w.home.snapshot(), before, "show changed the HOME");
+    assert_home_unchanged(&w, &before, "show changed the HOME");
 }
 
 #[test]

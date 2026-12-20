@@ -1303,3 +1303,63 @@ fn confirmed_lines_refuse_one_worktree_named_twice_with_a_matching_code() {
         "{refused}"
     );
 }
+
+// C-1074 (review note 15031 N1): the ready-made apply line goes to a shell, so a worktree path
+// with spaces, quotes or `$` must reach `--line` as one word, unchanged.
+#[test]
+fn the_apply_line_quotes_a_path_with_spaces_quotes_and_a_dollar_sign() {
+    let fx = fixture();
+    let odd = fx.place("two words 'q' $HOME");
+    let wt = fx.landed_at("odd", &odd);
+    profile_folder(&wt.join("target/debug"), 1);
+    age(&wt, 30);
+
+    let plan = fx.plan();
+    let lines = remove_lines(&plan);
+    assert_eq!(lines.len(), 1, "{plan}");
+    let want = format!("{}:{}", lines[0].0, lines[0].1);
+    assert!(lines[0].0.contains("two words 'q' $HOME"), "{plan}");
+
+    // Let a real shell read the line the way the user's terminal would, and print each word
+    // it makes of it, NUL-terminated.
+    let line = plan["apply"]
+        .as_str()
+        .unwrap()
+        .replace("<the user's confirmation reference>", "fixture-approved");
+    let rest = line
+        .strip_prefix("moai ")
+        .unwrap_or_else(|| panic!("{line}"));
+    let script = format!("set -- {rest}\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done");
+    let out = Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("run sh");
+    assert!(
+        out.status.success(),
+        "{line}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let words: Vec<String> = out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|w| !w.is_empty())
+        .map(|w| String::from_utf8(w.to_vec()).unwrap())
+        .collect();
+    let at = words
+        .iter()
+        .position(|w| w == "--line")
+        .unwrap_or_else(|| panic!("{words:?}"));
+    assert_eq!(words[at + 1], want, "{line}");
+    assert_eq!(
+        words.last().unwrap(),
+        fx.project.to_str().unwrap(),
+        "{line}"
+    );
+
+    // The words the shell made run the apply, and it removes that worktree.
+    let tokens: Vec<&str> = words.iter().map(String::as_str).collect();
+    assert_eq!(tokens[0], "worktree-remove-apply", "{words:?}");
+    let applied = fx.moai(&tokens, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert!(!fx.registered(&wt), "{applied}");
+}

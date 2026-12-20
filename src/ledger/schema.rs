@@ -79,7 +79,7 @@ CREATE TABLE card_link (
   from_card      INTEGER NOT NULL REFERENCES card(card_id),
   kind           TEXT    NOT NULL CHECK (kind IN ('blocks','split_of','relates','pr')),
   to_card        INTEGER REFERENCES card(card_id),
-  target_host    TEXT    CHECK (target_host IN ('github','gitlab')),
+  target_host    TEXT    CHECK (target_host IN ('github','gitlab','other')),
   target_project TEXT    CHECK (target_project IS NULL OR (length(target_project) > 0
                            AND target_project = lower(target_project)
                            AND instr(target_project, ' ') = 0)),

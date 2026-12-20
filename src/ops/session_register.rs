@@ -79,7 +79,16 @@ pub struct Args {
     mode: Option<String>,
     /// After a `/clear` or a restart: take over the entry of this name when it names another
     /// host session in the same git worktree, or in a worktree that a held card of that session
-    /// or of a previous one records. The entry then lists the replaced session id first
+    /// or of a previous one records — or, when the entry's lease has ended and its mode is
+    /// `agent`, from any worktree of this clone (SPEC-20261217-session-registry-cleanup REQ-9;
+    /// a `leader` entry keeps the worktree condition even when ended, its name carrying the
+    /// `--by leader` authority, REQ-11). A `leader` entry whose lease has not ended is refused
+    /// (SPEC-20261218-continue-keeps-mode REQ-1), and a live `agent` entry whose recorded host
+    /// session is gone (`--lane-check` says `host_session: absent`) is taken over from any
+    /// worktree (REQ-4); a host session that is present or unreadable keeps the worktree
+    /// condition (REQ-5). The resumed entry keeps its mode (REQ-10, REQ-2), and a `--mode` that
+    /// differs from it is refused (REQ-3). The entry
+    /// then lists the replaced session id first
     /// in `previous_sessions` and gets a fresh `instance` (`continued`); `card adopt` reads that
     /// list. Refused, with the missing proof named and the entry left as it was, when the entry
     /// names no session, the running worktree is neither the entry's nor such a card's, or this

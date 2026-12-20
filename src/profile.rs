@@ -484,12 +484,33 @@ pub struct WorkFlowSettings {
     /// profile that holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land_gate: Option<String>,
+    /// Where a p0 head's landing takes its gate answer from (SPEC-20261217-release-rehearsal
+    /// REQ-16, REQ-22): one of [`P0_FAST_PATH_MODES`]; no key means `off`. As with `card_check`,
+    /// an installed moai older than this field refuses a profile that holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p0_fast_path: Option<String>,
     /// The guard mode the project declares for the integration branch
     /// (SPEC-20261213-integration-guard-modes REQ-15); no key means `enforce`. As with
     /// `card_check`, an installed moai older than this field refuses a profile that holds the
     /// key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<GuardSettings>,
+    /// The line a project declares to refuse Python commands in its sessions
+    /// (SPEC-20261218-python-hook-guard REQ-1, D-1): one line of 1 to
+    /// [`DENY_PYTHON_MAX_CHARS`] characters without a control character, shown as the reason of
+    /// the Bash boundary hook's `no-python` denial; no key means the hook judges as before. As
+    /// with `card_check`, an installed moai older than this field refuses a profile that holds
+    /// the key: declare it only after the installed binary is updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_python: Option<String>,
+    /// Whether the project's integration branch is one developer's own `next/<name>` branch whose
+    /// landed work goes to the default branch by pull request (SPEC-20261218-project-team-mode
+    /// REQ-5, REQ-6); no key means solo. Held as a JSON value so a value of another type is
+    /// refused with the `invalid work_flow setting` reason of this file, not the reader's generic
+    /// one; [`validate`] accepts a boolean only. As with `card_check`, an installed moai older
+    /// than this field refuses a profile that holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_mode: Option<serde_json::Value>,
     /// A key an earlier moai wrote (`work_flow.leader_autocompact`); the launcher no longer reads
     /// it (SPEC-20261215-launcher-no-default-autocompact D-1). The field stays so a profile that
     /// still holds the key reads without failure; it takes any JSON value and nothing writes it.
@@ -562,9 +583,17 @@ pub const DOCS_GATE_MODES: &[&str] = &["observe", "enforce"];
 /// computer, `actions` runs it on GitHub Actions through `moai card ci-check`.
 pub const CARD_CHECK_MODES: &[&str] = &["local", "actions"];
 
+/// The longest `work_flow.deny_python` line, in characters (SPEC-20261218-python-hook-guard REQ-1).
+pub const DENY_PYTHON_MAX_CHARS: usize = 200;
+
 /// The two words of `work_flow.land_gate`: `actions` runs the wide check of a landing's join on
 /// GitHub Actions (with the local check as the fallback), `local` always runs it on this computer.
 pub const LAND_GATE_MODES: &[&str] = &["actions", "local"];
+
+/// The two words of `work_flow.p0_fast_path`: `off` (the default) keeps the land gate as the only
+/// gate answer, `rehearsal` lets `card land --p0-rehearsal` take a green rehearsal run of the join
+/// as the gate answer of one p0 head.
+pub const P0_FAST_PATH_MODES: &[&str] = &["off", "rehearsal"];
 
 /// The three words of `work_flow.guard.mode`, and of the mode record.
 pub const GUARD_MODES: &[&str] = &["enforce", "warn", "allow"];
@@ -951,6 +980,13 @@ fn validate(p: &Profile) -> Result<()> {
                 CARD_CHECK_MODES.join(" or ")
             ));
         }
+        // The reason names the key and the two words, never the value that was read.
+        if w.team_mode.as_ref().is_some_and(|v| !v.is_boolean()) {
+            return Err(
+                "invalid work_flow setting: team_mode must be true or false; no values were logged"
+                    .into(),
+            );
+        }
         if w.land_gate
             .as_deref()
             .is_some_and(|m| !LAND_GATE_MODES.contains(&m))
@@ -958,6 +994,15 @@ fn validate(p: &Profile) -> Result<()> {
             return Err(format!(
                 "invalid work_flow setting: land_gate must be {}; no values were logged",
                 LAND_GATE_MODES.join(" or ")
+            ));
+        }
+        if w.p0_fast_path
+            .as_deref()
+            .is_some_and(|m| !P0_FAST_PATH_MODES.contains(&m))
+        {
+            return Err(format!(
+                "invalid work_flow setting: p0_fast_path must be {}; no values were logged",
+                P0_FAST_PATH_MODES.join(" or ")
             ));
         }
         if let Some(why) = sync_sources_problem(w) {
@@ -976,6 +1021,15 @@ fn validate(p: &Profile) -> Result<()> {
                 "invalid work_flow setting: full_set_every is at least 1; no values were logged"
                     .into(),
             );
+        }
+        if w.deny_python.as_deref().is_some_and(|t| {
+            t.is_empty()
+                || t.chars().count() > DENY_PYTHON_MAX_CHARS
+                || t.chars().any(char::is_control)
+        }) {
+            return Err(format!(
+                "invalid work_flow setting: deny_python is one line of 1 to {DENY_PYTHON_MAX_CHARS} characters without a control character; no values were logged"
+            ));
         }
         if let Some(why) = w.guard.as_ref().and_then(guard_problem) {
             return Err(format!(
@@ -1329,8 +1383,11 @@ fn compute_delta(
             continue;
         }
         // schema_version is MoAI-owned schema state, never user content (leader decision
-        // on the #2052 audit): a v1 file upgrades to v2 even without a baseline, while
-        // every other key keeps the conservative no-baseline conflict.
+        // on the #2052 audit): a v1 file upgrades to v2 even without a baseline. The
+        // machine-recorded `detected` key applies without a baseline too (C-1064 REQ-7:
+        // a fresh worktree has no baseline file and detected facts are project_detect's,
+        // never user content), while every other user-owned key keeps the conservative
+        // no-baseline conflict.
         let decision = if key == "schema_version" {
             if c == d {
                 KeyDecision::KeepCurrent
@@ -1339,6 +1396,7 @@ fn compute_delta(
             }
         } else if (key == "hosts" && retired_hosts_update(active, c, d))
             || (key == "work_flow" && flow_migration(c, d))
+            || (key == "detected" && baseline.is_none() && c != d)
         {
             KeyDecision::Apply
         } else {
@@ -2218,7 +2276,10 @@ mod tests {
                 card_size_cap: None,
                 card_check: None,
                 land_gate: None,
+                p0_fast_path: None,
                 guard: None,
+                deny_python: None,
+                team_mode: None,
                 leader_autocompact: None,
             }),
             lane_run: Some(LaneRunSettings {
@@ -2680,6 +2741,46 @@ mod tests {
         assert!(!why.contains("sentinel"), "{why}");
     }
 
+    /// SPEC-20261218-python-hook-guard REQ-1, REQ-2: `deny_python` is one line of 1 to 200
+    /// characters; a profile without the key reads as no setting, and an empty, a too long or a
+    /// control-character text is refused with a message that does not hold the value.
+    #[test]
+    fn deny_python_key_is_validated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(profile.work_flow.unwrap().deny_python, None);
+        for good in ["No Python".to_string(), "x".repeat(DENY_PYTHON_MAX_CHARS)] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "deny_python": good}));
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.deny_python.as_deref(), Some(good.as_str()));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(kept["deny_python"], json!(good), "kept when written back");
+        }
+        for bad in [
+            String::new(),
+            "y".repeat(DENY_PYTHON_MAX_CHARS + 1),
+            "two\nlines".to_string(),
+            "tab\there".to_string(),
+        ] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "deny_python": bad}));
+            let why = read_profile(tmp.path()).unwrap_err().to_string();
+            assert!(why.contains("deny_python"), "{why}");
+            assert!(!why.contains("lines") && !why.contains("yyyy"), "{why}");
+        }
+    }
+
     /// SPEC-20261210-card-check-actions REQ-7, D-5: `card_check` is `local` or `actions`, loads
     /// from a hand-edited file and is kept when the profile is written back; a profile without
     /// the key reads as no setting (the local default) and another word is refused.
@@ -2795,6 +2896,48 @@ mod tests {
         }
     }
 
+    /// SPEC-20261217-release-rehearsal REQ-22: `p0_fast_path` is `off` or `rehearsal`, no key is
+    /// `off`, and another word is refused without being logged.
+    #[test]
+    fn p0_fast_path_key_is_validated_and_defaults_to_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(
+            profile.work_flow.unwrap().p0_fast_path,
+            None,
+            "no key is the default, which reads as off"
+        );
+        for word in ["off", "rehearsal"] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "p0_fast_path": word}));
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.p0_fast_path.as_deref(), Some(word));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(kept["p0_fast_path"], json!(word), "kept when written back");
+        }
+        for bad in ["sentinel-word", "Rehearsal", "rehearsal ", "on"] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "p0_fast_path": bad}));
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.expect("another word is refused");
+            assert!(
+                why.contains("p0_fast_path") && why.contains("off or rehearsal"),
+                "{why}"
+            );
+            assert!(!why.contains("sentinel"), "{why}");
+        }
+    }
+
     /// SPEC-20261215-launcher-no-default-autocompact REQ-7, REQ-8, D-1: a profile that still holds
     /// `leader_autocompact` of any JSON type is read without failure and the key is ignored.
     #[test]
@@ -2826,6 +2969,47 @@ mod tests {
             let (profile, _) = read_profile(tmp.path())
                 .unwrap_or_else(|e| panic!("a held key must read: {held}: {e}"));
             assert_eq!(profile.work_flow.unwrap().leader_autocompact, Some(held));
+        }
+    }
+
+    /// SPEC-20261218-project-team-mode REQ-5, REQ-6, AC-4: `team_mode` reads as a boolean and
+    /// every other value is refused with the key named and the value never echoed.
+    #[test]
+    fn team_mode_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for held in [true, false] {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = json!({
+                "flow": "next-flow", "integration_branch": "next/ada", "team_mode": held,
+            });
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let kept = serde_json::to_value(&profile).unwrap();
+            assert_eq!(kept["work_flow"]["team_mode"], json!(held));
+        }
+        for bad in [
+            json!("yes"),
+            json!("true"),
+            json!(1),
+            json!(["sentinel-word-not-echoed"]),
+        ] {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = json!({
+                "flow": "next-flow", "integration_branch": "next/ada", "team_mode": bad,
+            });
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.unwrap_or_else(|| panic!("{bad} must be refused"));
+            assert!(
+                why.contains("invalid work_flow setting") && why.contains("team_mode"),
+                "the reason names the key: {why}"
+            );
+            assert!(!why.contains("sentinel-word-not-echoed"), "{why}");
         }
     }
 
@@ -3533,6 +3717,45 @@ mod tests {
             decide(Some(&v("old")), Some(&v("old")), None),
             KeyDecision::Apply
         );
+    }
+
+    /// C-1064 REQ-7, REQ-8 (SPEC-20261217-install-update-cleanup): with no baseline the
+    /// machine-recorded `detected` difference applies instead of the conservative conflict
+    /// (a fresh worktree has no baseline file and detected facts are project_detect's,
+    /// never user content), and every other user-owned key keeps the conflict. With a
+    /// baseline the detected key plans through the ordinary table again.
+    #[test]
+    fn detected_applies_without_a_baseline_and_other_keys_stay_conflict() {
+        let current = serde_json::json!({
+            "schema_version": 2, "project_id": "demo", "purpose": "p",
+            "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"]
+        });
+        let mut desired = current.clone();
+        desired["detected"] = serde_json::json!({"manifests": ["tools/repo_scans.json"]});
+        let delta = compute_delta(&KNOWN_HOSTS, None, Some(&current), &desired);
+        // A detected key the current file does not hold yet lands in the added bucket.
+        assert_eq!(delta.added, vec!["detected"]);
+        assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
+        // A detected value that differs from the current one applies without a baseline too:
+        // this is the case the guard decides (the added key above never reaches it).
+        let mut held = current.clone();
+        held["detected"] = serde_json::json!({"manifests": []});
+        let delta = compute_delta(&KNOWN_HOSTS, None, Some(&held), &desired);
+        assert_eq!(delta.changed, vec!["detected"]);
+        assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
+        // REQ-8: a user-owned key keeps the conservative no-baseline conflict.
+        desired["purpose"] = serde_json::json!("q");
+        let delta = compute_delta(&KNOWN_HOSTS, None, Some(&current), &desired);
+        assert_eq!(delta.added, vec!["detected"]);
+        assert_eq!(delta.conflict, vec!["purpose"]);
+        // With a baseline the ordinary table decides the detected key as before.
+        let mut baseline = current.clone();
+        baseline["detected"] = serde_json::json!({"manifests": []});
+        let mut later = baseline.clone();
+        later["detected"] = serde_json::json!({"manifests": ["tools/repo_scans.json"]});
+        let delta = compute_delta(&KNOWN_HOSTS, Some(&baseline), Some(&baseline), &later);
+        assert_eq!(delta.changed, vec!["detected"]);
+        assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
     }
 
     #[test]

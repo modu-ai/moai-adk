@@ -153,10 +153,56 @@ pub(crate) fn linked(primary: &Path) -> Result<Vec<WorktreeEntry>> {
         .collect())
 }
 
+/// The free share of the disk that holds `path`, in whole percent. A debug build can be told the
+/// share (`free_pct=<0..100>` of `MOAI_TEST_MACHINE`, see [`injected_free_percent`]); every
+/// other case, and every release build, measures the disk.
+pub(crate) fn free_percent(path: &Path) -> Result<u64> {
+    if let Some(pct) = injected_free_percent() {
+        return Ok(pct);
+    }
+    measured_free_percent(path)
+}
+
+/// The `free_pct` a debug build is told to have: `MOAI_TEST_MACHINE` is the same text
+/// `heavy_slot` reads (a comma list of `key=value`, or `@<file>` holding it, read anew on
+/// every call), of which only the `free_pct` key counts here. A missing key, a value that is
+/// not a number or one over 100 is `None`, and the real measurement runs. A release build
+/// never reads the variable.
+fn injected_free_percent() -> Option<u64> {
+    #[cfg(debug_assertions)]
+    if let Ok(value) = std::env::var("MOAI_TEST_MACHINE") {
+        return free_pct_of_value(&value);
+    }
+    None
+}
+
+/// The `free_pct` of a `MOAI_TEST_MACHINE` value: the text itself, or the text of the file an
+/// `@<file>` value names (an unreadable file is an empty text).
+#[cfg(any(debug_assertions, test))]
+fn free_pct_of_value(value: &str) -> Option<u64> {
+    match value.strip_prefix('@') {
+        Some(file) => free_pct_key(&fs::read_to_string(file).unwrap_or_default()),
+        None => free_pct_key(value),
+    }
+}
+
+/// The `free_pct=<0..100>` key of a machine text; a later key wins, as in `heavy_slot`'s
+/// parser, and a value that is not a number from 0 to 100 leaves it empty.
+#[cfg(any(debug_assertions, test))]
+fn free_pct_key(text: &str) -> Option<u64> {
+    let mut pct = None;
+    for part in text.trim().split(',') {
+        if let Some(("free_pct", v)) = part.split_once('=') {
+            pct = v.parse::<u64>().ok().filter(|p| *p <= 100);
+        }
+    }
+    pct
+}
+
 /// The free share of the disk that holds `path`, in whole percent, from `df -P -k`. A `df`
 /// that fails or prints no block counts refuses.
 #[cfg(unix)]
-pub(crate) fn free_percent(path: &Path) -> Result<u64> {
+fn measured_free_percent(path: &Path) -> Result<u64> {
     let out = Command::new("df")
         .args(["-P", "-k"])
         .arg(path)
@@ -189,7 +235,7 @@ pub(crate) fn free_percent(path: &Path) -> Result<u64> {
 /// ratio the Unix `df -P -k` branch reads. A refusal from the call or an empty disk
 /// refuses (the caller then refuses the slot operation with the error's text).
 #[cfg(windows)]
-pub(crate) fn free_percent(path: &Path) -> Result<u64> {
+fn measured_free_percent(path: &Path) -> Result<u64> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<u16> = path
@@ -630,7 +676,38 @@ pub fn ensure(project: &Path, name: &str, at: &str, caps: Caps) -> Result<Value>
 
 #[cfg(test)]
 mod tests {
-    use super::git_reason;
+    use super::{free_pct_key, free_pct_of_value, git_reason};
+
+    // C-1148: the `free_pct` key of a machine text, from the text or from an `@<file>`.
+    #[test]
+    fn free_pct_key_reads_a_valid_value_and_falls_back_on_anything_else() {
+        assert_eq!(free_pct_key("free_gb=1000,free_pct=50"), Some(50));
+        assert_eq!(free_pct_key(" free_pct=0 \n"), Some(0));
+        assert_eq!(free_pct_key("free_pct=100"), Some(100));
+        assert_eq!(free_pct_key("free_pct=101"), None);
+        assert_eq!(free_pct_key("free_pct=abc"), None);
+        assert_eq!(free_pct_key("free_pct=-3"), None);
+        assert_eq!(free_pct_key("free_pct="), None);
+        assert_eq!(free_pct_key("free_gb=1000,swap_pct=0"), None);
+        assert_eq!(free_pct_key(""), None);
+    }
+
+    #[test]
+    fn injected_free_percent_reads_the_at_file_form_anew_on_every_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("machine.txt");
+        std::fs::write(&file, "free_gb=1,free_pct=42").unwrap();
+        let value = format!("@{}", file.display());
+        assert_eq!(free_pct_of_value(&value), Some(42));
+        std::fs::write(&file, "free_pct=200").unwrap();
+        assert_eq!(free_pct_of_value(&value), None);
+        std::fs::write(&file, "free_pct=7").unwrap();
+        assert_eq!(free_pct_of_value(&value), Some(7));
+        // A file that cannot be read is an empty text: nothing is injected.
+        let missing = format!("@{}", dir.path().join("none.txt").display());
+        assert_eq!(free_pct_of_value(&missing), None);
+        assert_eq!(free_pct_of_value("free_pct=33"), Some(33));
+    }
 
     #[test]
     fn git_reason_keeps_the_fatal_line_over_the_progress_line() {

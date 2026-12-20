@@ -154,6 +154,8 @@ fn the_head_branch_name_reaches_scripts_through_env_only() {
         .filter(|l| l.contains("github.ref_name"))
         .map(|l| l.trim())
         .filter(|l| !l.starts_with("REF_NAME: "))
+        // the input of the reusable build call: that file reads it through `env` only
+        .filter(|l| *l != "ref_name: ${{ github.ref_name }}")
         .collect();
     assert!(elsewhere.is_empty(), "{elsewhere:#?}");
     let plan = job_block(&release, "plan");

@@ -261,7 +261,26 @@ pub struct Gathered {
     pub version: VersionResult,
     /// `None` unless `--auth-status` was given.
     pub auth: Option<AuthResult>,
+    /// Whether the relocated config folder still loads the `~/.claude` instructions.
+    pub config_link: ConfigLink,
 }
+
+/// What [`gather`] read of a relocated Claude config folder (C-1145): since Claude Code 2.1.347
+/// a `CLAUDE_CONFIG_DIR` that is not `~/.claude` no longer loads `~/.claude/CLAUDE.md` and
+/// `~/.claude/rules` (https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md,
+/// read 2026-12-18).
+pub enum ConfigLink {
+    /// The variable is unset, or the folder is `~/.claude` itself.
+    NotRelocated,
+    /// The folder could not be resolved (the `config_folder` check says why).
+    Unresolved,
+    /// A relocated folder: whether its `CLAUDE.md` has the import line and whether its `rules`
+    /// is a link to `~/.claude/rules`.
+    Relocated { import: bool, rules: bool },
+}
+
+/// The import line that keeps `~/.claude/CLAUDE.md` loading from a relocated folder.
+const IMPORT_LINE: &str = "@~/.claude/CLAUDE.md";
 
 /// Options of the command.
 pub struct Options {
@@ -370,6 +389,7 @@ pub fn gather(opts: &Options) -> Gathered {
     );
     // Only the host of the base URL decides the column; the URL itself is never kept.
     let base_url = std::env::var("ANTHROPIC_BASE_URL").ok();
+    let config_link = read_config_link(&opts.home, &folder);
     Gathered {
         folder,
         set_names,
@@ -380,7 +400,46 @@ pub fn gather(opts: &Options) -> Gathered {
         table: opts.table,
         version,
         auth,
+        config_link,
     }
+}
+
+/// Reads (never writes) whether a relocated config folder keeps the `~/.claude` instructions.
+fn read_config_link(
+    home: &Result<PathBuf, String>,
+    folder: &Result<PathBuf, String>,
+) -> ConfigLink {
+    let (Ok(home), Ok(dir)) = (home, folder) else {
+        return ConfigLink::Unresolved;
+    };
+    let default = home.join(Host::Claude.default_dir());
+    let same = match (std::fs::canonicalize(dir), std::fs::canonicalize(&default)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => *dir == default,
+    };
+    if same {
+        return ConfigLink::NotRelocated;
+    }
+    let mut text = Vec::new();
+    let _ = std::fs::File::open(dir.join("CLAUDE.md"))
+        .and_then(|f| f.take(SETTINGS_LIMIT).read_to_end(&mut text));
+    let absolute = format!("@{}/CLAUDE.md", default.display());
+    let import = String::from_utf8_lossy(&text).lines().any(|l| {
+        let l = l.trim();
+        l == IMPORT_LINE || l == absolute
+    });
+    let rules_path = dir.join("rules");
+    let rules = std::fs::symlink_metadata(&rules_path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+        && matches!(
+            (
+                std::fs::canonicalize(&rules_path),
+                std::fs::canonicalize(default.join("rules"))
+            ),
+            (Ok(a), Ok(b)) if a == b
+        );
+    ConfigLink::Relocated { import, rules }
 }
 
 fn read_settings(path: &Path) -> Settings {
@@ -472,6 +531,7 @@ fn auth_status() -> AuthResult {
 pub fn report(g: &Gathered, platform: &str) -> Value {
     let checks = [
         config_folder_check(g),
+        config_dir_link_check(&g.config_link),
         version_check(&g.version, platform),
         login_check(g),
         api_key_check(g),
@@ -506,6 +566,63 @@ fn config_folder_check(g: &Gathered) -> Check {
             evidence: json!({ "variable": Host::Claude.variable() }),
             next: "set CLAUDE_CONFIG_DIR to an absolute folder or unset it; checks that read the folder are unknown until then".into(),
         },
+    }
+}
+
+/// C-1145: warns when `CLAUDE_CONFIG_DIR` points away from `~/.claude` and the folder neither
+/// imports `~/.claude/CLAUDE.md` nor links `rules` to `~/.claude/rules`. The folder's value is
+/// never printed.
+fn config_dir_link_check(link: &ConfigLink) -> Check {
+    let id = "config_dir_link";
+    match link {
+        ConfigLink::NotRelocated => Check {
+            id,
+            state: State::NotApplicable,
+            summary: "CLAUDE_CONFIG_DIR is unset or is the ~/.claude folder".into(),
+            evidence: json!({ "relocated": false }),
+            next: String::new(),
+        },
+        ConfigLink::Unresolved => Check {
+            id,
+            state: State::Unknown,
+            summary:
+                "the Claude config folder is not resolved, so its link to ~/.claude is not read"
+                    .into(),
+            evidence: json!({ "relocated": null }),
+            next: "fix the config_folder check first".into(),
+        },
+        ConfigLink::Relocated { import, rules } => {
+            let evidence = json!({ "relocated": true, "import": import, "rules": rules });
+            if *import && *rules {
+                return Check {
+                    id,
+                    state: State::Ok,
+                    summary:
+                        "the relocated config folder imports ~/.claude/CLAUDE.md and links rules"
+                            .into(),
+                    evidence,
+                    next: String::new(),
+                };
+            }
+            let mut missing = Vec::new();
+            if !import {
+                missing.push(format!(
+                    "add the line {IMPORT_LINE} to CLAUDE.md in the CLAUDE_CONFIG_DIR folder"
+                ));
+            }
+            if !rules {
+                missing.push(
+                    "link rules in the CLAUDE_CONFIG_DIR folder to ~/.claude/rules".to_string(),
+                );
+            }
+            Check {
+                id,
+                state: State::Warn,
+                summary: "since Claude Code 2.1.347 CLAUDE_CONFIG_DIR is not ~/.claude, so ~/.claude/CLAUDE.md and ~/.claude/rules are not loaded".into(),
+                evidence,
+                next: missing.join("; "),
+            }
+        }
     }
 }
 

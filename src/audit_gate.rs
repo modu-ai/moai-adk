@@ -83,6 +83,13 @@ pub struct Input {
     /// or is no ancestor is not listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub release_forks: Vec<String>,
+    /// The `REC` lines (record merges, 40-hex commits) of the member summaries whose facts GitHub
+    /// confirmed: two parents, the first parent as the line says, the second parent starting with
+    /// the line's `m`, equal tree ids, and the second parent an ancestor of `release_base`
+    /// (SPEC-20261218-release-summary-record-merge REQ-4). A line that could not be read or is
+    /// false is not listed, and the decision is then `missing` (REQ-5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_recs: Vec<String>,
 }
 
 /// The two sides of the scan registry's change; a side that could not be read is `None`.
@@ -468,12 +475,14 @@ fn named_list(items: &[String]) -> String {
 /// The landings of `s` the gate does not count as passed, each as `sha12 (cards …)`: a line with
 /// no passing verdict, and a `PASS` line with no verdict or one the gate does not count
 /// ([`summary::Verdict::counts`], REQ-14). `ABS` lines belong to a later line and add nothing.
-fn uncounted(s: &Summary) -> Vec<String> {
+fn uncounted(s: &Summary, recs: &[String]) -> Vec<String> {
     let name = |line: &Line, cards: &[i64]| format!("{} ({})", &line.sha[..12], cards_text(cards));
     s.lines
         .iter()
         .filter_map(|line| match &line.kind {
             Kind::Abs { .. } => None,
+            // A `REC` line counts only when GitHub confirmed its facts (REQ-4, REQ-5).
+            Kind::Rec { .. } => (!recs.contains(&line.sha)).then(|| name(line, &[])),
             Kind::None { cards, .. } | Kind::Fail { cards, .. } => Some(name(line, cards)),
             // A `PRE` line committed before the cutoff is counted (its comment's `pre` field was
             // matched to its lines when the comment was read); one at or after it is read as a
@@ -669,7 +678,7 @@ pub fn decide(input: &Input) -> Value {
         let mut open: Vec<String> = Vec::new();
         let mut first_open: Option<u64> = None;
         for (id, s) in &unit.parts {
-            let part_open = uncounted(s);
+            let part_open = uncounted(s, &input.release_recs);
             if !part_open.is_empty() {
                 first_open.get_or_insert(*id);
                 open.extend(part_open);
@@ -866,6 +875,10 @@ pub fn collect<T: Transport>(
         .as_deref()
         .map(|merge_base| ancestor_forks(t, &base, merge_base, &comments, &head))
         .unwrap_or_default();
+    let release_recs = release_base
+        .as_deref()
+        .map(|merge_base| confirmed_recs(t, &base, merge_base, &comments, &head))
+        .unwrap_or_default();
     Ok(Input {
         schema_version: 1,
         pr,
@@ -877,7 +890,76 @@ pub fn collect<T: Transport>(
         registry,
         release_base,
         release_forks,
+        release_recs,
     })
+}
+
+/// The most `REC` lines the gate reads from GitHub; a line beyond it is not counted (REQ-5).
+const MAX_REC_READS: usize = 8;
+
+/// The `REC` lines of the member summaries of `head` whose facts GitHub confirms (REQ-4): the
+/// commit has two parents, the first starts with the line's `p`, the second with its `m`, the
+/// commit's tree id equals the first parent's, and GitHub compare `merge_base...second` answers
+/// `behind` or `identical`. Each commit is asked once, at most [`MAX_REC_READS`] of them; one
+/// answer that is missing or different leaves the line out.
+fn confirmed_recs<T: Transport>(
+    t: &T,
+    base_url: &str,
+    merge_base: &str,
+    comments: &[Comment],
+    head: &str,
+) -> Vec<String> {
+    use crate::gate_collect::get_json;
+    let mut members = comments.to_vec();
+    crate::comment_authority::retain_members(&mut members);
+    let wanted: std::collections::BTreeMap<String, (String, String)> = summaries(&members, head)
+        .units
+        .into_iter()
+        .flat_map(|unit| unit.parts)
+        .flat_map(|(_, s)| s.lines)
+        .filter_map(|line| match line.kind {
+            Kind::Rec { m } => Some((line.sha, (line.parent, m))),
+            _ => None,
+        })
+        .collect();
+    let full = |v: &Value| {
+        v.as_str()
+            .filter(|s| gate::is_full_sha(s))
+            .map(String::from)
+    };
+    wanted
+        .into_iter()
+        .take(MAX_REC_READS)
+        .filter(|(sha, (p, m))| {
+            let confirmed = || -> Option<bool> {
+                let (commit, _) = get_json(t, &format!("{base_url}/commits/{sha}")).ok()?;
+                let parents = commit["parents"].as_array()?;
+                let [first, second] = parents.as_slice() else {
+                    return Some(false);
+                };
+                let (first, second) = (full(&first["sha"])?, full(&second["sha"])?);
+                let tree = full(&commit["commit"]["tree"]["sha"])?;
+                if !first.starts_with(p.as_str()) || !second.starts_with(m.as_str()) {
+                    return Some(false);
+                }
+                let (parent, _) = get_json(t, &format!("{base_url}/commits/{first}")).ok()?;
+                if full(&parent["commit"]["tree"]["sha"])? != tree {
+                    return Some(false);
+                }
+                let (cmp, _) = get_json(
+                    t,
+                    &format!("{base_url}/compare/{merge_base}...{second}?per_page=1"),
+                )
+                .ok()?;
+                Some(matches!(
+                    cmp["status"].as_str(),
+                    Some("behind" | "identical")
+                ))
+            };
+            confirmed() == Some(true)
+        })
+        .map(|(sha, _)| sha)
+        .collect()
 }
 
 /// The distinct forks of the member summaries of `head` that are ancestors of `merge_base`
@@ -1065,6 +1147,7 @@ mod tests {
             registry: None,
             release_base: None,
             release_forks: Vec::new(),
+            release_recs: Vec::new(),
         }
     }
 
@@ -1561,6 +1644,7 @@ mod tests {
             registry: None,
             release_base: base.map(String::from),
             release_forks: Vec::new(),
+            release_recs: Vec::new(),
         }
     }
 
@@ -2020,6 +2104,295 @@ mod tests {
         assert_eq!(compares(&t), 1);
         assert_eq!(i.release_base, None);
         assert!(i.registry.is_some());
+    }
+
+    // ---- the record merge line (SPEC-20261218-release-summary-record-merge) -------------------
+
+    /// The second parent every `REC` fixture names.
+    fn rec_second() -> String {
+        "7a".repeat(20)
+    }
+
+    fn rec_kind() -> Kind {
+        Kind::Rec {
+            m: rec_second()[..12].to_string(),
+        }
+    }
+
+    /// REQ-4, REQ-5: a `REC` line counts only when the input lists it as confirmed by GitHub.
+    #[test]
+    fn a_rec_line_counts_only_when_github_confirmed_its_facts() {
+        let s = standard(vec![pass(), rec_kind(), pass()]);
+        let rec = landing_sha(1);
+        let mut i = release_input(Some(MB), vec![posted(21, &s)]);
+        assert_eq!(state(&i), missing("summary-landings"));
+        let why = reason(&i);
+        assert!(why.contains(&rec[..12]), "{why}");
+        assert!(why.contains("1 landing"), "{why}");
+        i.release_recs = vec![rec.clone()];
+        assert_eq!(state(&i), ("pass".into(), "release-summary".into()));
+        // A confirmation of another commit confirms nothing here.
+        i.release_recs = vec![landing_sha(0)];
+        assert_eq!(state(&i), missing("summary-landings"));
+        // The same line in a PR whose merge base is not the summary's base is the base's failure.
+        i.release_recs = vec![rec];
+        i.release_base = Some(OTHER_HEAD.into());
+        assert_eq!(state(&i), missing("summary-base"));
+    }
+
+    /// REQ-6: a `PASS` verdict with event 0 is read at tier 0 or 1; at tier 2 the summary does not
+    /// read, which is a FAIL at every tier.
+    #[test]
+    fn event_0_at_tier_2_makes_the_summary_malformed() {
+        let at = |tier: u8, event: i64| {
+            let mut v = pass_verdict(1, 1, vec![0]);
+            v.tier = tier;
+            v.event = event;
+            standard(vec![Kind::Pass(vec![v])])
+        };
+        for tier in [0u8, 1] {
+            let i = release_input(Some(MB), vec![posted(21, &at(tier, 0))]);
+            assert_eq!(
+                state(&i),
+                ("pass".into(), "release-summary".into()),
+                "tier {tier} with event 0 is a receipt landing"
+            );
+        }
+        let ok = release_input(Some(MB), vec![posted(21, &at(2, 5))]);
+        assert_eq!(state(&ok).0, "pass");
+        // The posted text of a tier 2 verdict with event 0 does not read.
+        let bad = summary::comment(&at(2, 0)).unwrap();
+        let i = release_input(Some(MB), vec![member(21, bad)]);
+        assert_eq!(state(&i), ("fail".into(), "summary-malformed".into()));
+        assert!(reason(&i).contains("tier 2"), "{}", reason(&i));
+    }
+
+    /// One commit answer of the GitHub commits API.
+    fn commit_answer<S: AsRef<str>>(parents: &[S], tree: &str) -> Value {
+        json!({
+            "parents": parents.iter().map(|p| json!({"sha": p.as_ref()})).collect::<Vec<_>>(),
+            "commit": {"tree": {"sha": tree}},
+        })
+    }
+
+    /// `collect` over a release PR whose comment is `text`, with the merge base read and then the
+    /// `reads` answered in order (what GitHub says of the `REC` line's commit and parents).
+    fn collect_with_reads(text: &str, reads: Vec<(String, Value)>) -> (Input, RecordedTransport) {
+        let api = "https://api.github.com/repos/o/r";
+        let ex = |url: String, body: Value| Exchange {
+            request: HttpRequest::new("GET", url),
+            response: HttpResponse::new(200).with_body(body),
+        };
+        let mut all = vec![
+            ex(
+                format!("{api}/pulls/9"),
+                json!({"head": {"sha": H}, "base": {"sha": B}, "body": "audit-tier: 2",
+                       "commits": 1000}),
+            ),
+            ex(
+                format!("{api}/pulls/9/files?per_page=100"),
+                json!([{"filename": "src/a.rs"}]),
+            ),
+            ex(
+                format!("{api}/issues/9/comments?per_page=100"),
+                json!([{"id": 21, "body": text, "author_association": "MEMBER"}]),
+            ),
+            ex(
+                format!("{api}/compare/{B}...{H}?per_page=1"),
+                json!({"merge_base_commit": {"sha": MB}}),
+            ),
+        ];
+        all.extend(
+            reads
+                .into_iter()
+                .map(|(path, body)| ex(format!("{api}/{path}"), body)),
+        );
+        let t = RecordedTransport::new(all);
+        let i = collect("o", "r", 9, None, &t).unwrap();
+        (i, t)
+    }
+
+    /// The three reads GitHub is asked for one `REC` line: the commit, its first parent and the
+    /// compare of the merge base with its second parent.
+    fn rec_reads(
+        sha: &str,
+        commit: Value,
+        first: &str,
+        first_answer: Value,
+        second: &str,
+        status: &str,
+    ) -> Vec<(String, Value)> {
+        vec![
+            (format!("commits/{sha}"), commit),
+            (format!("commits/{first}"), first_answer),
+            (
+                format!("compare/{MB}...{second}?per_page=1"),
+                json!({"status": status}),
+            ),
+        ]
+    }
+
+    /// REQ-4, REQ-5: the gate reads the two parents, the tree ids and the ancestry itself; a fact
+    /// that differs or cannot be read leaves the line out and the decision `missing`.
+    #[test]
+    fn collect_confirms_a_rec_line_from_what_github_says() {
+        let s = standard(vec![pass(), rec_kind(), pass()]);
+        let text = summary::comment(&s).unwrap();
+        let (rec, first, second) = (landing_sha(1), landing_sha(0), rec_second());
+        let tree = "1".repeat(40);
+        let other_tree = "2".repeat(40);
+        let good = || {
+            rec_reads(
+                &rec,
+                commit_answer(&[&first, &second], &tree),
+                &first,
+                commit_answer(&[&landing_sha(9)], &tree),
+                &second,
+                "behind",
+            )
+        };
+
+        let (i, t) = collect_with_reads(&text, good());
+        assert_eq!(t.remaining(), 0, "three reads for one REC line");
+        assert_eq!(i.release_recs, vec![rec.clone()]);
+        assert_eq!(state(&i), ("pass".into(), "release-summary".into()));
+        // `identical` (the second parent is the merge base itself) is an ancestor too.
+        let mut identical = good();
+        identical[2].1 = json!({"status": "identical"});
+        assert_eq!(
+            collect_with_reads(&text, identical).0.release_recs,
+            vec![rec.clone()]
+        );
+
+        let mut cases: Vec<(&str, Vec<(String, Value)>)> = Vec::new();
+        // The trees differ: the merge carries a change.
+        cases.push((
+            "a different tree id",
+            rec_reads(
+                &rec,
+                commit_answer(&[&first, &second], &tree),
+                &first,
+                commit_answer(&[&landing_sha(9)], &other_tree),
+                &second,
+                "behind",
+            ),
+        ));
+        // One parent only: no second parent to be an ancestor of anything.
+        cases.push((
+            "a one-parent commit",
+            vec![(format!("commits/{rec}"), commit_answer(&[&first], &tree))],
+        ));
+        // Three parents.
+        cases.push((
+            "a three-parent commit",
+            vec![(
+                format!("commits/{rec}"),
+                commit_answer(&[&first, &second, &landing_sha(8)], &tree),
+            )],
+        ));
+        // The first parent is not the one the line names. Every other fact holds (the trees are
+        // equal, the second parent is behind the merge base), so only the line's `p` refuses it.
+        let (wrong_first, wrong_second) = (landing_sha(7), "7b".repeat(20));
+        cases.push((
+            "another first parent",
+            rec_reads(
+                &rec,
+                commit_answer(&[&wrong_first, &second], &tree),
+                &wrong_first,
+                commit_answer(&[&landing_sha(9)], &tree),
+                &second,
+                "behind",
+            ),
+        ));
+        // The second parent does not start with the line's `m`, with every other fact holding.
+        cases.push((
+            "another second parent",
+            rec_reads(
+                &rec,
+                commit_answer(&[&first, &wrong_second], &tree),
+                &first,
+                commit_answer(&[&landing_sha(9)], &tree),
+                &wrong_second,
+                "behind",
+            ),
+        ));
+        // The second parent is not an ancestor of the merge base.
+        for status in ["ahead", "diverged"] {
+            cases.push((
+                status,
+                rec_reads(
+                    &rec,
+                    commit_answer(&[&first, &second], &tree),
+                    &first,
+                    commit_answer(&[&landing_sha(9)], &tree),
+                    &second,
+                    status,
+                ),
+            ));
+        }
+        // GitHub does not answer at all, or answers part of it.
+        cases.push(("no answer", vec![]));
+        cases.push((
+            "no answer for the first parent",
+            vec![(
+                format!("commits/{rec}"),
+                commit_answer(&[&first, &second], &tree),
+            )],
+        ));
+        cases.push((
+            "an answer with no tree id",
+            rec_reads(
+                &rec,
+                commit_answer(&[&first, &second], &tree),
+                &first,
+                json!({"parents": [], "commit": {}}),
+                &second,
+                "behind",
+            ),
+        ));
+        for (what, reads) in cases {
+            let (i, _) = collect_with_reads(&text, reads);
+            assert!(i.release_recs.is_empty(), "{what}: {:?}", i.release_recs);
+            assert_eq!(state(&i), missing("summary-landings"), "{what}");
+        }
+    }
+
+    /// REQ-5: at most eight `REC` lines are read; a ninth is not counted.
+    #[test]
+    fn at_most_eight_rec_lines_are_read_from_github() {
+        let mut kinds: Vec<Kind> = (0..9).map(|_| rec_kind()).collect();
+        kinds.push(pass());
+        let s = standard(kinds);
+        let text = summary::comment(&s).unwrap();
+        let second = rec_second();
+        let tree = "1".repeat(40);
+        let mut reads = Vec::new();
+        for n in 0..8 {
+            let previous = if n == 0 {
+                MB.to_string()
+            } else {
+                landing_sha(n - 1)
+            };
+            reads.extend(rec_reads(
+                &landing_sha(n),
+                commit_answer(&[&previous, &second], &tree),
+                &previous,
+                commit_answer(&[&landing_sha(9)], &tree),
+                &second,
+                "behind",
+            ));
+        }
+        let (i, t) = collect_with_reads(&text, reads);
+        assert_eq!(i.release_recs.len(), 8, "{:?}", i.release_recs);
+        assert!(!i.release_recs.contains(&landing_sha(8)));
+        assert_eq!(t.remaining(), 0);
+        assert_eq!(
+            t.sent.borrow().len(),
+            4 + 8 * 3,
+            "no request for the ninth line"
+        );
+        assert_eq!(state(&i), missing("summary-landings"));
+        assert!(reason(&i).contains(&landing_sha(8)[..12]), "{}", reason(&i));
     }
 
     // ---- a summary in parts (SPEC-20261126-release-summary-parts) ----------------------------
@@ -2659,13 +3032,13 @@ mod tests {
     #[test]
     fn a_pass_line_without_a_verdict_is_not_counted() {
         let empty = standard(vec![Kind::Pass(vec![]), pass()]);
-        let open = uncounted(&empty);
+        let open = uncounted(&empty, &[]);
         assert_eq!(open.len(), 1, "{open:?}");
         assert!(open[0].starts_with(&landing_sha(0)[..12]), "{open:?}");
-        assert!(uncounted(&standard(vec![pass(), pass()])).is_empty());
+        assert!(uncounted(&standard(vec![pass(), pass()]), &[]).is_empty());
         let absorbed = Kind::Abs {
             target: H[..12].to_string(),
         };
-        assert!(uncounted(&standard(vec![absorbed, pass()])).is_empty());
+        assert!(uncounted(&standard(vec![absorbed, pass()]), &[]).is_empty());
     }
 }

@@ -2467,6 +2467,15 @@ pub fn plan_settled(
         if let (Some(entry), Some(candidate)) = (install_entry, candidates.last_mut()) {
             candidate["rebuildable_install"] = entry;
         }
+        // SPEC-20261219-merged-branch-gc REQ-6: in the removal preview a candidate with a branch
+        // says whether that branch is merged — its tip, which is the worktree's head, is an
+        // ancestor of the integration tip — so the preview shows which branch can go with the
+        // worktree. Report only: the line and plan digests do not bind it (REQ-9).
+        if pace.remove_place && e.branch.is_some() {
+            if let (Some(merged_now), Some(candidate)) = (f.merged, candidates.last_mut()) {
+                candidate["branch_merged"] = json!(merged_now && merged_by == Some("ancestor"));
+            }
+        }
     }
     for (at, paths) in unmeasured {
         let (bytes, partial) = bytes_under(&paths, deadline);
@@ -3227,6 +3236,37 @@ pub fn apply_settled(
     plan_digest: &str,
     permission_reference: &str,
 ) -> Result<Value> {
+    apply_settled_with_plan(
+        project,
+        integration_ref,
+        recent,
+        budget,
+        now_unix,
+        pace,
+        settled,
+        home,
+        plan_digest,
+        permission_reference,
+    )
+    .map(|(_, answer)| answer)
+}
+
+/// [`apply_settled`] that also hands back the recomputed plan the apply acted on, for a caller
+/// that needs what the plan said about an entry after the entry is gone (the branch of a removed
+/// worktree, SPEC-20261219-merged-branch-gc).
+#[allow(clippy::too_many_arguments)]
+fn apply_settled_with_plan(
+    project: &Path,
+    integration_ref: &str,
+    recent: Duration,
+    budget: Duration,
+    now_unix: Option<u64>,
+    pace: &Pace,
+    settled: &[PathBuf],
+    home: Option<&Path>,
+    plan_digest: &str,
+    permission_reference: &str,
+) -> Result<(Value, Value)> {
     validate_permission(permission_reference)?;
     let fresh = plan_settled(
         project,
@@ -3242,7 +3282,8 @@ pub fn apply_settled(
     if fresh["plan_digest"].as_str() != Some(plan_digest) {
         return Err("stale or altered plan: the recomputed digest differs; re-preview required, nothing was written".into());
     }
-    apply_planned(project, &fresh, home, plan_digest, pace)
+    let answer = apply_planned(project, &fresh, home, plan_digest, pace)?;
+    Ok((fresh, answer))
 }
 
 /// Acts on the `trim` and `remove` entries of `fresh`, a plan just recomputed and already
@@ -3414,7 +3455,7 @@ pub fn apply_remove_place(
     plan_digest: &str,
     permission_reference: &str,
 ) -> Result<Value> {
-    let answer = apply_settled(
+    let (fresh, answer) = apply_settled_with_plan(
         project,
         integration_ref,
         recent,
@@ -3434,12 +3475,75 @@ pub fn apply_remove_place(
         plan_digest,
         permission_reference,
     )?;
-    finish_remove(project, answer)
+    finish_remove(project, integration_ref, &fresh, answer)
+}
+
+/// The branch each `remove` candidate of `plan` had, by its shown path (`None`: a detached head).
+fn planned_branches(plan: &Value) -> std::collections::BTreeMap<String, Option<String>> {
+    plan["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["action"] == "remove")
+        .filter_map(|c| {
+            Some((
+                c["path"].as_str()?.to_string(),
+                c["branch"].as_str().map(str::to_string),
+            ))
+        })
+        .collect()
+}
+
+/// The `branch` entry of one removed worktree (SPEC-20261219-merged-branch-gc REQ-1..5, REQ-7):
+/// a detached worktree is `absent`; otherwise the branch the `branch_gc` plan read after the
+/// prune lists as `delete` goes through `git branch -d` ([`crate::branch_gc::delete_planned`]),
+/// and any other row is `kept` with the plan's own reasons. A plan that could not be read is
+/// `failed`; the worktree removal stands either way.
+fn branch_outcome(
+    project: &Path,
+    name: Option<&str>,
+    branch_plan: &std::result::Result<Value, String>,
+) -> Value {
+    let Some(name) = name else {
+        return json!({"name": Value::Null, "tip": Value::Null, "status": "absent", "reasons": []});
+    };
+    let outcome = |tip: Value, status: &str, reasons: Value, detail: Value| json!({"name": name, "tip": tip, "status": status, "reasons": reasons, "detail": detail});
+    let plan = match branch_plan {
+        Ok(plan) => plan,
+        Err(e) => return outcome(Value::Null, "failed", json!([]), json!(e)),
+    };
+    let Some(planned) = plan["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["branch"].as_str() == Some(name))
+    else {
+        // No local branch of that name any more: nothing to delete.
+        return outcome(Value::Null, "absent", json!([]), Value::Null);
+    };
+    let tip = planned["tip"].clone();
+    if planned["action"] != "delete" {
+        return outcome(tip, "kept", planned["reasons"].clone(), Value::Null);
+    }
+    match crate::branch_gc::delete_planned(project, name, tip.as_str().unwrap_or_default()) {
+        Ok(()) => outcome(tip, "deleted", json!([]), Value::Null),
+        // The branch changed after the plan, or git refused `-d`: it stays.
+        Err(("refused", detail)) => outcome(tip, "kept", json!([]), json!(detail)),
+        Err((_, detail)) => outcome(tip, "failed", json!([]), json!(detail)),
+    }
 }
 
 /// The tail both removal appliers share: when at least one entry came back `removed`, one
-/// `git worktree prune` runs and its outcome rides in the answer's `prune` key.
-fn finish_remove(project: &Path, mut answer: Value) -> Result<Value> {
+/// `git worktree prune` runs and its outcome rides in the answer's `prune` key; then the branch
+/// of each removed worktree is judged by one `branch_gc` plan read after the prune and goes with
+/// the worktree only when that plan lists it as `delete` (SPEC-20261219-merged-branch-gc). With no
+/// removal no branch command runs. `plan` is the recomputed plan the apply acted on.
+fn finish_remove(
+    project: &Path,
+    integration_ref: &str,
+    plan: &Value,
+    mut answer: Value,
+) -> Result<Value> {
     let removed = answer["results"]
         .as_array()
         .is_some_and(|rows| rows.iter().any(|r| r["status"] == "removed"));
@@ -3481,6 +3585,34 @@ fn finish_remove(project: &Path, mut answer: Value) -> Result<Value> {
         Err(_) => (false, "git worktree prune could not run".to_string()),
     };
     answer["prune"] = json!({"ran": true, "ok": prune_ok, "detail": detail});
+
+    // One branch plan for the whole run, read after the prune so the removed worktrees no longer
+    // hold their branches; each removed row then carries its own `branch` entry.
+    let branches = planned_branches(plan);
+    let branch_of = |row: &Value| -> Option<String> {
+        row["path"]
+            .as_str()
+            .and_then(|p| branches.get(p))
+            .cloned()
+            .flatten()
+    };
+    let rows = answer["results"].as_array().cloned().unwrap_or_default();
+    let any_named = rows
+        .iter()
+        .any(|r| r["status"] == "removed" && branch_of(r).is_some());
+    // A run whose removed worktrees were all detached reads no branch plan and runs no branch
+    // command (REQ-7).
+    let branch_plan = if any_named {
+        crate::branch_gc::plan(project, integration_ref, None)
+    } else {
+        Err("no removed worktree had a branch".to_string())
+    };
+    if let Some(rows) = answer["results"].as_array_mut() {
+        for r in rows.iter_mut().filter(|r| r["status"] == "removed") {
+            let name = branch_of(r);
+            r["branch"] = branch_outcome(project, name.as_deref(), &branch_plan);
+        }
+    }
     Ok(answer)
 }
 
@@ -3672,7 +3804,7 @@ pub fn apply_remove_lines(
     });
     answer["results"] = json!(results);
     answer["mode"] = json!("confirmed_lines");
-    finish_remove(project, answer)
+    finish_remove(project, integration_ref, &acting, answer)
 }
 
 #[cfg(test)]

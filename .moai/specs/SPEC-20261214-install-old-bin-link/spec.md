@@ -115,4 +115,20 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-구현 전이에요.
+구현이 랜딩됐어요(커밋 `f9d24501be`, 카드 머리 `eff9eb327b6632f444b14bf997c9bf3606469df4`). 바뀐 경로는 `src/bin_names.rs`, `src/update.rs`, `install/install.sh`, `install/install.ps1`, `install/README.md`, `tests/bin_names_cli.rs`, `tests/install_script_cli.rs`예요. 아래는 그 head의 리뷰와 체크 결과에서 읽은 것이에요.
+
+| REQ | 결과 |
+| --- | --- |
+| REQ-1, REQ-2, REQ-3, REQ-4, REQ-5, REQ-7 | `install.sh`가 `<상태 폴더>/bin/moai`를 임시 링크 + 이름 바꾸기로 새 버전에 옮겨요. 이미 새 버전이거나 없으면 아무것도 만들지 않고, 일반 파일·폴더·`versions/` 밖 링크는 그대로 두며 무엇인지 알려요. 쓸 수 없는 폴더는 링크를 그대로 두고 `ln -sf` 명령만 안내해요(설치는 성공). 임시 HOME에서 4.2650.1 위에 설치하면 4.2651.0을 보고하는 것까지 직접 돌렸어요. |
+| REQ-6 | 남겨 둔 링크가 있으면 링크 폴더를 PATH 앞에 두는 줄을 보여 줘요(`kept` 테스트가 그 줄을 확인해요). |
+| REQ-8 | `install.ps1`에 같은 단계를 넣었어요. 복사본은 `versions/*/bin/moai.exe`와 바이트가 같을 때만 우리 것으로 봐요. 이 맥의 `pwsh`로 옛 링크 이동과 사용자 파일 유지를 돌렸고, Windows 실행은 하지 않았어요(not_verified). Windows에서는 복사 규칙을 글자 테스트와 코드 읽기로만 확인했어요. |
+| REQ-9, REQ-10, REQ-11 | `moai update`의 `bin_names` 계획이 `earlier_link`를 `absent`, `current`, `stale`, `kept`로 구분하고 `stale`만 쓰기로 세요. 더 새로운 버전이나 비교할 수 없는 이름은 `kept`예요. |
+| REQ-12, REQ-13 | 확인한 적용이 `stale` 링크를 이 빌드의 `bin/moai`로 바꾸고, 미리 보기 뒤에 링크가 바뀌었으면 거절해요. |
+
+테스트 결과(리뷰 노트 기준):
+
+- `install_script_cli` 6개(옛 링크 교체, 현재·없음 무변경, 사용자 파일·밖 링크 유지와 PATH 줄, 쓸 수 없는 폴더, ps1 글자 확인, `pwsh` 실행)와 `bin_names_cli` 3개(계획 4상태, 적용 교체와 변경 거절, update 교체와 `kept` 유지)가 통과했어요(9 passed).
+- 마지막 head `eff9eb327b`는 Windows 게이트에서 `update::user_layer_tests::the_summary_names_the_earlier_link`가 실패한 뒤의 수정이에요. 테스트가 PATH 안내 줄을 `/` 문자열로 고정했던 것을 제품과 같은 `Path::join`으로 만든 줄 전체로 바꿨어요(제품 코드는 그대로). 카드 체크(Actions, Linux)는 `result=PASS`였어요.
+- 이 head를 실제 Windows에서 돌린 결과는 이 SPEC에 없어요. Windows 확인은 랜딩 게이트가 맡았어요.
+
+SPEC과 달라진 점은 없어요. 요구, 기준, Decisions는 승인된 그대로예요. 자동 업데이트의 링크 바꾸기는 Non-goals대로 건드리지 않았어요.

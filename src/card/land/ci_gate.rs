@@ -207,7 +207,7 @@ fn wait<T: Transport, C: Clock>(
 }
 
 /// Appends one line to the gate's own log; a log that cannot be written never changes an answer.
-fn note(log: &Path, text: &str) {
+pub(super) fn note(log: &Path, text: &str) {
     use std::io::Write;
     let written = std::fs::OpenOptions::new()
         .create(true)
@@ -219,14 +219,15 @@ fn note(log: &Path, text: &str) {
 
 /// The one summary line of the downloaded Linux job: a `check-affected` line of a single line that
 /// ends in `result=PASS`. Anything else is no receipt.
-fn green_line(
+pub(super) fn green_line(
     gh_bin: &str,
     owner: &str,
     repo: &str,
     run_id: u64,
+    artifact: Option<&str>,
     out: &Path,
 ) -> Result<String, String> {
-    download_fresh(gh_bin, owner, repo, run_id, out)?;
+    download_fresh(gh_bin, owner, repo, run_id, artifact, out)?;
     let line = ci_check::find_summary(out)?;
     let one = line.strip_suffix('\n').unwrap_or(&line);
     if one.contains('\n') || !one.starts_with("check-affected ") || !one.ends_with(" result=PASS") {
@@ -244,12 +245,13 @@ fn download_fresh(
     owner: &str,
     repo: &str,
     run_id: u64,
+    artifact: Option<&str>,
     out: &Path,
 ) -> Result<(), String> {
     if out.exists() {
         std::fs::remove_dir_all(out).map_err(|e| format!("cannot clear {}: {e}", out.display()))?;
     }
-    ci_check::download_artifacts(gh_bin, owner, repo, run_id, out)
+    ci_check::download_artifacts_named(gh_bin, owner, repo, run_id, artifact, out)
 }
 
 /// The text of every failing-tests file under `dir` (a regular file named [`FAILED_TESTS_FILE`],
@@ -311,6 +313,7 @@ fn drive(
     log: &Path,
     on_remote: &mut Option<String>,
     run_id: &mut Option<u64>,
+    before_wait: &mut dyn FnMut(),
 ) -> Outcome {
     let unanswered = |why: String| Outcome::Unanswered { why };
     let (owner, repo) = match ci_check::owner_repo(project) {
@@ -363,6 +366,9 @@ fn drive(
         join,
         SystemClock.now(),
     ));
+    // The branch is on the remote and the wait starts: the caller needs no local slot from here
+    // (SPEC-20261218-batch-slot-idle-release REQ-1). An attempt that ended above never gets here.
+    before_wait();
     let waited = {
         let tracked = run_record::Tracked {
             inner: &transport,
@@ -389,7 +395,8 @@ fn drive(
                 Verdict::Red => {
                     // The artifact is a help, never a requirement: no artifact is the rule that
                     // holds for a log that names no test (REQ-6).
-                    let failed = match download_fresh(&transport.bin, &owner, &repo, id, out) {
+                    let failed = match download_fresh(&transport.bin, &owner, &repo, id, None, out)
+                    {
                         Ok(()) => failed_tests_text(out),
                         Err(why) => {
                             note(log, &format!("run {id} is red and its artifacts: {why}"));
@@ -398,7 +405,7 @@ fn drive(
                     };
                     Outcome::Red { failed }
                 }
-                Verdict::Green => match green_line(&transport.bin, &owner, &repo, id, out) {
+                Verdict::Green => match green_line(&transport.bin, &owner, &repo, id, None, out) {
                     Ok(line) => Outcome::Green { line },
                     Err(why) => unanswered(format!("run {id} ended green and {why}")),
                 },
@@ -416,6 +423,7 @@ pub(super) fn attempt(
     join: &str,
     out: &Path,
     log: &Path,
+    before_wait: &mut dyn FnMut(),
 ) -> Attempt {
     let mut on_remote = None;
     let mut run_id = None;
@@ -428,6 +436,7 @@ pub(super) fn attempt(
         log,
         &mut on_remote,
         &mut run_id,
+        before_wait,
     );
     let mut left = None;
     if let Some(branch) = &on_remote {
@@ -470,6 +479,139 @@ pub(super) fn record(attempt: &Attempt, why: Option<&str>, log: &Path) -> Value 
         gate["left"] = Value::from(left.as_str());
     }
     gate
+}
+
+/// What one bisect half's gate answer is (SPEC-20261216-land-gate-github-bisect REQ-2): only a
+/// Green or Red verdict decides; an Unanswered or Unusable run is no answer — its reason goes
+/// to the gate's log — and the bisect hands the set to the local path over it (REQ-7).
+pub(super) enum HalfAnswer {
+    Green,
+    Red,
+    Undecided,
+}
+
+/// Pushes one bisect half's join to its `candidate/land-` branch — reusing the branch that is on
+/// the remote already — and waits for nothing: a bisect pushes both halves before it waits for
+/// either (SPEC-20261216-land-gate-github-bisect D-2), so this is [`drive`]'s push part alone.
+/// The workflow file must be in the join's tree, and a branch that cannot be pushed is `Err`: no
+/// run can answer for the half then.
+pub(super) fn push_bisect_join(
+    project: &Path,
+    tip: &str,
+    join: &str,
+    log: &Path,
+) -> std::result::Result<String, String> {
+    match ci_check::file_in_tree(project, join, WORKFLOW_FILE) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(format!(
+                "the workflow file {WORKFLOW_FILE} is not in the join's tree, so no Actions run \
+                 can handle this push"
+            ))
+        }
+        Err(why) => return Err(format!("git could not read the join's tree: {why}")),
+    }
+    let branch = branch_name(join, tip);
+    match ci_check::remote_branch(project, &branch) {
+        Err(why) => Err(format!(
+            "the remote could not be asked about {branch}: {why}"
+        )),
+        Ok(Some(_)) => {
+            note(
+                log,
+                &format!("{branch} is on origin already: its run is waited for"),
+            );
+            Ok(branch)
+        }
+        Ok(None) => match ci_check::push_rev(project, join, &branch) {
+            Ok(('!', why)) | Err(why) => Err(format!("the push of {branch} was refused: {why}")),
+            Ok(_) => {
+                note(log, &format!("pushed {join} to {branch}"));
+                Ok(branch)
+            }
+        },
+    }
+}
+
+/// Waits for the run of a pushed bisect half — the run matched by the join's head sha — and maps
+/// its ending (SPEC-20261216-land-gate-github-bisect REQ-2): a Green or Red verdict is decided,
+/// an Unanswered or Unusable run is [`HalfAnswer::Undecided`] (REQ-7). No artifact is read and
+/// no summary is downloaded: the bisect's verdicts need no failing-test text (REQ-8), and a
+/// green half needs no receipt, because the reduced set re-joins and is gated again by the batch
+/// (REQ-5). The run is recorded like every gate run, and the branch stays for the bisect's
+/// cleanup to delete (REQ-10).
+pub(super) fn wait_bisect_join(
+    project: &Path,
+    recording: &Recording<'_>,
+    join: &str,
+    log: &Path,
+) -> HalfAnswer {
+    let undecided = |why: String| {
+        note(
+            log,
+            &format!("the half join of the bisect gave no answer: {why}"),
+        );
+        HalfAnswer::Undecided
+    };
+    let (owner, repo) = match ci_check::owner_repo(project) {
+        Ok(found) => found,
+        Err(why) => return undecided(why),
+    };
+    let transport = match GhTransport::from_env() {
+        Ok(t) => t,
+        Err(why) => return undecided(why),
+    };
+    let record = RefCell::new(run_record::Writer::open(
+        project,
+        recording.home,
+        run_record::LAND_GATE,
+        recording.cards,
+        join,
+        SystemClock.now(),
+    ));
+    let waited = {
+        let tracked = run_record::Tracked {
+            inner: &transport,
+            writer: &record,
+            clock: &SystemClock,
+            workflow: (WORKFLOW_NAME, WORKFLOW_FILE),
+        };
+        wait(&tracked, &SystemClock, &owner, &repo, join, TIMEOUT_SECS)
+    };
+    let ended = match &waited {
+        Waited::Done { .. } => "completed",
+        Waited::Stopped(_) => "stopped",
+    };
+    record.borrow_mut().close(ended, SystemClock.now());
+    match waited {
+        Waited::Stopped(why) => undecided(why),
+        Waited::Done { run_id, verdict } => match verdict {
+            Verdict::Green => HalfAnswer::Green,
+            Verdict::Red => HalfAnswer::Red,
+            Verdict::Unusable(why) => undecided(format!("run {run_id}: {why}")),
+        },
+    }
+}
+
+/// Deletes the branches a bisect pushed, in push order, and returns the ones that stayed on the
+/// remote because they could not be deleted (SPEC-20261216-land-gate-github-bisect REQ-10, and
+/// the branch rule of REQ-8 in SPEC-20261212-land-gate-ci).
+pub(super) fn delete_bisect_branches(
+    project: &Path,
+    branches: &[String],
+    log: &Path,
+) -> Vec<String> {
+    let mut left = Vec::new();
+    for branch in branches {
+        match ci_check::delete_branch(project, branch) {
+            Ok(()) => note(log, &format!("deleted {branch} from origin")),
+            Err(why) => {
+                note(log, &format!("left {branch} on origin: {why}"));
+                left.push(branch.clone());
+            }
+        }
+    }
+    left
 }
 
 #[cfg(test)]

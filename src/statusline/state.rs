@@ -396,12 +396,25 @@ pub fn collect(input: Option<&Input>, ctx: &Context) -> Status {
     };
     // The flow and the card item of the session come from one opening of the ledger; the `cards`
     // option hides both in the render (SPEC-20261211-statusline-card-number REQ-6).
-    (status.flow, status.own_cards) = anchor
-        .as_deref()
-        .or(project_root.as_deref())
-        .map_or((None, None), |project| {
-            read_flow_and_own_cards(project, ctx, &who)
-        });
+    let project = anchor.as_deref().or(project_root.as_deref());
+    (status.flow, status.own_cards) = project.map_or((None, None), |project| {
+        read_flow_and_own_cards(project, ctx, &who)
+    });
+    // SPEC-20261217-session-registry-cleanup REQ-4: a render of the leader's own session
+    // extends the leader entry's lease (the same maintenance write the `card land-batch` gate
+    // makes, C-739), so a coordination window that sits quietly past its lease keeps landing.
+    // REQ-5: the extension is keyed to the session id, so a session that is gone renders
+    // nothing and its lease ends as it did before. Best effort: a registry that cannot be read
+    // or written never breaks the line.
+    if !who.session_id.is_empty() {
+        if let Some(project) = project {
+            let _ = crate::lane_registry::renew_leader_lease_without_git(
+                project,
+                who.session_id,
+                ctx.now,
+            );
+        }
+    }
     status.pr = input.pr.as_ref().and_then(|p| {
         Some(PrInfo {
             number: p.number.filter(|n| *n > 0)?,

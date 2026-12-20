@@ -225,9 +225,12 @@ fn a_current_missing_or_unreadable_record_adds_no_line() {
     apply(&root, &plan(&root, "en"));
     record(&root, BUILD);
     assert_eq!(lines_for(&root, "startup"), 0, "the running build");
-    for value in [NEWER_BUILD, "not-a-version", ""] {
+    record(&root, NEWER_BUILD);
+    assert_eq!(lines_for(&root, "startup"), 0, "a newer build");
+    // A record `headver::compare` cannot order reads as behind (REQ-9), so it adds the line.
+    for value in ["not-a-version", ""] {
         record(&root, value);
-        assert_eq!(lines_for(&root, "startup"), 0, "recorded `{value}`");
+        assert_eq!(lines_for(&root, "startup"), 1, "recorded `{value}`");
     }
 
     // Each case below holds an older record that must not be read.

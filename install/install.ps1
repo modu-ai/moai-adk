@@ -613,6 +613,33 @@ function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$
     return $shown
 }
 
+# Names the moai the PATH actually runs when it is not the binary this install linked
+# (SPEC-20261217-install-update-cleanup REQ-5): the link this script maintains and the command the shell finds can
+# differ (an earlier dev-build install kept first on PATH, say). Read only: nothing on
+# the PATH is moved or edited.
+function Warn-PathFirstMoai([string]$Cli, [string]$Link) {
+    $first = Get-Command moai -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $first) {
+        Write-Host ""
+        Print-Warning "Nothing on your PATH provides a moai command; this install linked $Link"
+        return
+    }
+    $resolved = $first.Source
+    for ($i = 0; $i -lt 20 -and $resolved; $i++) {
+        $item = Get-Item -LiteralPath $resolved -Force -ErrorAction SilentlyContinue
+        if (-not $item -or "$($item.LinkType)" -ne 'SymbolicLink') { break }
+        $t = $item.Target
+        if ($t -is [array]) { $t = $t[0] }
+        if (-not $t) { break }
+        if (-not [System.IO.Path]::IsPathRooted($t)) { $t = Join-Path (Split-Path -Parent $resolved) $t }
+        $resolved = $t
+    }
+    if ($resolved -and ($resolved -ne $Cli)) {
+        Write-Host ""
+        Print-Warning "The moai your PATH runs is $($first.Source) (it leads to $resolved), not the one this install linked ($Link -> $Cli); the old version keeps running until your PATH finds the link first"
+    }
+}
+
 function Main {
     param($Arguments)
 
@@ -901,6 +928,7 @@ function Main {
     Write-Host (& $cli --version | Out-String).Trim()
     $needPathHint = $false
     if ($goOnPath) { $needPathHint = [bool](Invoke-GoAside $goPath $cli $linkDir $Yes $linkCommands) }
+    else { Warn-PathFirstMoai $cli (Join-Path $linkDir "moai$Exe") }
     $sep = [System.IO.Path]::PathSeparator
     $linkDirOnPath = "$sep$env:PATH$sep".Contains("$sep$linkDir$sep")
     # An earlier command folder entry that was left as it is makes another moai the first one.

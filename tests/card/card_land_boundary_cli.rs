@@ -137,7 +137,8 @@ const LAND_KEYS: &str = "action audited_head branch by card_id cleanup cleanup.a
     cleanup.queue cleanup.queue.gone cleanup.queue.still_there cleanup.sweep \
     cleanup.sweep.error cleanup.sweep.trim_bytes cleanup.sweep.trim_files \
     cleanup.sweep.worktrees cleanup.trigger cleanup.worktrees \
-    cleanup_outbox cleanup_outbox.error cleanup_outbox.requests cleanup_outbox.requests[0].attempt \
+    cleanup_outbox cleanup_outbox.elapsed_ms cleanup_outbox.error cleanup_outbox.requests \
+    cleanup_outbox.requests[0].attempt \
     cleanup_outbox.requests[0].branches cleanup_outbox.requests[0].card_id \
     cleanup_outbox.requests[0].cleanup cleanup_outbox.requests[0].cleanup.applied \
     cleanup_outbox.requests[0].cleanup.error cleanup_outbox.requests[0].cleanup.integration_ref \
@@ -154,7 +155,8 @@ const LAND_KEYS: &str = "action audited_head branch by card_id cleanup cleanup.a
     cleanup_outbox.requests[0].status cleanup_outbox.requests[0].worktrees \
     cleanup_outbox.requests[0].worktrees[0].detail cleanup_outbox.requests[0].worktrees[0].path \
     cleanup_outbox.requests[0].worktrees[0].reasons \
-    cleanup_outbox.requests[0].worktrees[0].status closed closed_at events from from_tip head met \
+    cleanup_outbox.requests[0].worktrees[0].status cleanup_outbox.sweep_runs closed closed_at \
+    events from from_tip head met \
     met[0].evidence met[0].seq moved name open_criteria previous previous.generation \
     previous.holder previous.lease_until previous.status profile_disagrees project_id released \
     reservation_release reservation_release.error reservation_release.reason \

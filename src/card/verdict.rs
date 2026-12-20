@@ -8,7 +8,8 @@ use super::input::{self, CardRef};
 use super::land::check::git_text;
 use crate::lane_registry::Liveness;
 use crate::ledger::workflow::{
-    self, NewVerdict, VerdictReceipt, VerdictStep, VerdictWriterBlock, WorkflowError,
+    self, NewVerdict, VerdictMeasure, VerdictReceipt, VerdictStep, VerdictWriterBlock,
+    WorkflowError,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -30,6 +31,13 @@ pub struct VerdictRequest<'a> {
     pub steps: &'a [String],
     /// The criteria this PASS holds open (`--open N`, SPEC-20261126-land-open-criteria).
     pub open: &'a [i64],
+    /// The blocking defects the review found (`--defects-blocking`, card C-935); given together
+    /// with `defects_nonblocking` or not at all.
+    pub defects_blocking: Option<u32>,
+    /// The non-blocking defects the review found (`--defects-nonblocking`).
+    pub defects_nonblocking: Option<u32>,
+    /// Whether the findings were written down before the verdict (`--findings-first`).
+    pub findings_first: Option<bool>,
 }
 
 fn refused(why: impl std::fmt::Display) -> String {
@@ -146,7 +154,8 @@ fn with_auditor_state(
 }
 
 /// `card verdict C-n --head H --base B --verdict pass|fail --tier N --evidence TEXT
-/// [--receipt-head H --receipt-step NAME=EXIT …] [--open N …]`.
+/// [--receipt-head H --receipt-step NAME=EXIT …] [--open N …]
+/// [--defects-blocking N --defects-nonblocking N] [--findings-first true|false]`.
 pub fn verdict(
     project: &Path,
     home: &Path,
@@ -239,8 +248,24 @@ pub fn verdict(
     open.sort_unstable();
     open.dedup();
 
+    // The two counts of the defects come together: a count without the other is half a record.
+    let defects = match (req.defects_blocking, req.defects_nonblocking) {
+        (Some(blocking), Some(non_blocking)) => Some((blocking, non_blocking)),
+        (None, None) => None,
+        _ => {
+            return Err(refused(
+                "--defects-blocking and --defects-nonblocking come together: give both counts \
+                 (0 is a count), or neither; nothing was written",
+            ))
+        }
+    };
+    let measure = VerdictMeasure {
+        defects,
+        findings_first: req.findings_first,
+    };
+
     let (id, mut ledger) = open_for_write(project, home)?;
-    let recorded = workflow::record_verdict(
+    let recorded = workflow::record_verdict_with(
         &mut ledger,
         card,
         &NewVerdict {
@@ -253,6 +278,7 @@ pub fn verdict(
             reviewer,
             open: &open,
         },
+        &measure,
     )
     .map_err(|e| match e {
         WorkflowError::InvalidInput(why) => refused(with_auditor_state(
@@ -275,6 +301,12 @@ pub fn verdict(
     });
     if !open.is_empty() {
         answer["open"] = json!(open);
+    }
+    if let Some((blocking, non_blocking)) = measure.defects {
+        answer["defects"] = json!({"blocking": blocking, "non_blocking": non_blocking});
+    }
+    if let Some(first) = measure.findings_first {
+        answer["findings_first"] = json!(first);
     }
     Ok(answer)
 }

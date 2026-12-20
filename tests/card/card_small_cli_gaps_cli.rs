@@ -197,6 +197,27 @@ mod finish_note {
                 "{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"]}",
             )
             .unwrap();
+            // `card finish --by leader` is accepted only from the session of the registry's live
+            // leader entry (SPEC-20261217-session-registry-cleanup REQ-1); every close of this
+            // module runs as `S_A`.
+            let v: Value = serde_json::from_slice(
+                &home
+                    .command(&[
+                        "session-register",
+                        project.to_str().unwrap(),
+                        "--name",
+                        "leader-demo",
+                        "--mode",
+                        "leader",
+                    ])
+                    .env(SESSION_VAR, S_A)
+                    .stdin(Stdio::null())
+                    .output()
+                    .expect("run moai session-register")
+                    .stdout,
+            )
+            .unwrap();
+            assert_eq!(v["result"]["status"], json!("registered"), "{v}");
             World {
                 p: project.to_str().unwrap().to_string(),
                 home,

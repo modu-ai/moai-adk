@@ -25,6 +25,8 @@
 //! (SPEC-20261211-candidate-os-check): the Windows and macOS run of that module's workflow, its
 //! own branch name and result files, and no local fallback.
 
+pub mod rehearsal;
+
 use super::input;
 use super::ready_receipt::write_summary;
 use super::run_record;
@@ -463,17 +465,36 @@ pub(super) fn download_artifacts(
     run_id: u64,
     out: &Path,
 ) -> Result<()> {
+    download_artifacts_named(gh_bin, owner, repo, run_id, None, out)
+}
+
+/// [`download_artifacts`] for one artifact by its name: a rehearsal run holds the release
+/// archives too, and the p0 fast path needs the Linux job's summary only
+/// (SPEC-20261217-release-rehearsal REQ-16).
+pub(super) fn download_artifacts_named(
+    gh_bin: &str,
+    owner: &str,
+    repo: &str,
+    run_id: u64,
+    name: Option<&str>,
+    out: &Path,
+) -> Result<()> {
     fs::create_dir_all(out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
+    let mut args = vec![
+        "run".to_string(),
+        "download".to_string(),
+        run_id.to_string(),
+        "--repo".to_string(),
+        format!("{owner}/{repo}"),
+        "--dir".to_string(),
+        out.to_string_lossy().into_owned(),
+    ];
+    if let Some(name) = name {
+        args.push("--name".to_string());
+        args.push(name.to_string());
+    }
     let output = Command::new(gh_bin)
-        .args([
-            "run",
-            "download",
-            &run_id.to_string(),
-            "--repo",
-            &format!("{owner}/{repo}"),
-            "--dir",
-            &out.to_string_lossy(),
-        ])
+        .args(&args)
         .current_dir(out)
         .stdin(Stdio::null())
         .output()
@@ -667,6 +688,9 @@ pub struct CiCheckRequest<'a> {
     /// `--os`: the operating systems whose card check runs on a pushed `candidate/os-…` branch
     /// (SPEC-20261211-candidate-os-check); empty keeps the Linux card check.
     pub os: &'a [super::ci_check_os::OsKind],
+    /// `--rehearsal`: push HEAD to `candidate/release-dry-<head12>` and wait for the release
+    /// rehearsal run (SPEC-20261217-release-rehearsal); no local fallback.
+    pub rehearsal: bool,
 }
 
 /// The lane mode the registry records for this session: `Some("agent")` only when a live entry
@@ -900,6 +924,11 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
             ))
         })?;
     drop(ro);
+    // A rehearsal is evidence of its own commit like `--os`: it does not read the setting, has its
+    // own pushed name and workflow, and never falls back to a local check (REQ-13, REQ-14).
+    if req.rehearsal {
+        return rehearsal::run(project, home, &card, card_id, timeout_secs);
+    }
     // The setting decides the place of the card check (REQ-7, D-5). A `--os` run is evidence
     // only and writes no gate receipt, so it runs whatever the setting is (decision 242).
     let (actions, integration_branch) = card_check_setting(profile_bytes(project).as_deref());

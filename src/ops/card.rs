@@ -714,9 +714,10 @@ enum Action {
     /// Refused too (`conflict`, reason `commit_author`) when the identity wrote a commit of the
     /// card's READY range (a `Moai-Session` trailer in `base..head`); a range whose authors cannot
     /// be read refuses nothing and the answer carries a `warnings` line instead.
-    /// Refused too when the value is not a session identity, a lane name such as `agent-4`
-    /// included: a session id (hex digits and dashes, 8 to 64 characters), optionally followed
-    /// by `:` and 12 hex digits. Nothing is written then.
+    /// The value resolves through the clone's session registry, by a full session id (hex
+    /// digits and dashes, 8 to 64 characters, optionally followed by `:` and 12 hex digits) or
+    /// by a lane name such as `agent-4`; a value that resolves to neither refuses, and a short
+    /// id is never expanded. Nothing is written then.
     /// `card review` and `card submit` assign the first candidate of `card auditor-candidates` by
     /// themselves (event actor `auto`); this command is for the leader's own pick.
     ///
@@ -724,7 +725,8 @@ enum Action {
     Assign {
         /// The card, `C-12`.
         card: String,
-        /// The auditor's identity (a session id, optionally `:<12hex>`), one word.
+        /// The auditor's identity: a full session id (optionally `:<12hex>`) or a lane name
+        /// the registry resolves, one word.
         #[arg(long)]
         auditor: String,
         /// Who assigns: `leader`.
@@ -1209,6 +1211,72 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger only. Count per period how well the review filters: verdicts, defects found, criteria left open and defects exposed later
+    ///
+    /// Reads the ledger only and prints one JSON object with a row for each period (`--bucket day`
+    /// or `week`, a week from Monday, UTC; `--days` looks back 1 to 3650 days, default 28) and a
+    /// `total`. Each row has `verdicts` (pass and fail, the newest verdict of each card, head and
+    /// reviewer), `defects` (the blocking and non-blocking defects the verdicts recorded with
+    /// `card verdict --defects-blocking N --defects-nonblocking N`, and how many verdicts recorded
+    /// none), `findings_first` (the verdicts that said whether the findings were written first),
+    /// `landed_open_criteria` (`held_at_landing`: the criteria the verdicts held open at the
+    /// landings of the period, exact; `open_now`: the criteria still open today of the cards whose
+    /// newest landing is in the period, a snapshot) and `exposed` (the CI and release runs recorded
+    /// with `card exposed`, with their defects). A project without a ledger prints zeros (`ledger:
+    /// "absent"`, exit 0) and nothing is created.
+    ///
+    /// Examples:{n}  moai card audit-stats --project . --days 28 --bucket week
+    AuditStats {
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
+        /// How many days to look back, 1 to 3650 (default 28).
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..=3650))]
+        days: Option<i64>,
+        /// The length of a period: `day` or `week` (default `week`).
+        #[arg(long, value_parser = ["day", "week"])]
+        bucket: Option<String>,
+        /// The time to count back from, in Unix seconds (default: now by the ledger's clock).
+        #[arg(long, hide = true)]
+        now: Option<i64>,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Record that a CI or release run found defects in a card whose head the review passed
+    ///
+    /// Writes one `card.exposed` event of the card: the kind of run (`ci` or `release`), the run as
+    /// its host names it, how many defects it found (default 1) and the head it judged (default:
+    /// the newest passed head of the card). The card needs a PASS verdict, because a defect is
+    /// exposed after a pass. The same card, kind and run again writes nothing and answers the first
+    /// event. `card audit-stats` counts these events.
+    ///
+    /// Examples:{n}  moai card exposed C-12 --kind ci --run 50482371002 --defects 1
+    Exposed {
+        /// The card whose passed work the run found defects in (`C-12`).
+        card: String,
+        /// The kind of run: `ci` or `release`.
+        #[arg(long, value_parser = ["ci", "release"])]
+        kind: String,
+        /// The run as its host names it, on one line (for example a run number or a tag).
+        #[arg(long)]
+        run: String,
+        /// How many defects the run exposed (default 1).
+        #[arg(long, default_value_t = 1)]
+        defects: u32,
+        /// The head the run judged (40 lowercase hex); default the newest passed head.
+        #[arg(long)]
+        head: Option<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Reads the ledger only. Answer many cards, the live reservations and notes by number in one call
     ///
     /// Reads the ledger only. Pick at least one of `--card`, `--reservations` and `--note`; the
@@ -1497,12 +1565,25 @@ enum Action {
     /// merge commit. Run it again after the merge; `done` needs a merged link. As this session,
     /// holding the card at `--generation`; another session is refused before the host is asked.
     ///
-    /// Examples:{n}  moai card pr C-12 42 --generation 1
+    /// A merged pull request of any other code host is recorded without asking a host:
+    /// `--merged-url <url> --merge-commit <sha>` (the two come together, and not with a number).
+    /// The merge commit must be a commit of this repository that the profile's integration branch
+    /// contains (a squash merge counts; fetch and update the branch first when the merge happened
+    /// on the host), else nothing is written. The link is a merged link, so `done` accepts it. The
+    /// URL gives the host (`github.com`, `gitlab.com`, else `other`), the project and the number.
+    ///
+    /// Examples:{n}  moai card pr C-12 42 --generation 1{n}  moai card pr C-12 --generation 1 --merged-url https://dev.azure.com/org/proj/_git/repo/pullrequest/42 --merge-commit 3f2a9c1
     Pr {
         /// `C-12`.
         card: String,
-        /// The pull request's number.
-        number: u64,
+        /// The pull request's number (read from the host; not with `--merged-url`).
+        number: Option<u64>,
+        /// The merged pull request's `https` URL; recorded from the local repository, no host call.
+        #[arg(long)]
+        merged_url: Option<String>,
+        /// The merge commit of that pull request (4 to 40 hex characters); with `--merged-url`.
+        #[arg(long)]
+        merge_commit: Option<String>,
         /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
         /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
@@ -1591,6 +1672,14 @@ enum Action {
         /// run is `UNKNOWN`, not a local fallback.
         #[arg(long, value_parser = moai_cli::card::ci_check_os::os_arg)]
         os: Option<moai_cli::card::ci_check_os::OsSelection>,
+        /// Run the release rehearsal of HEAD (SPEC-20261217-release-rehearsal): pushes
+        /// `candidate/release-dry-<head12>`, waits for the `release-rehearsal.yml` run (the three-OS
+        /// check and the release build without numbering, tags or a `ci` check), writes
+        /// `target/rehearsal-<head12>/summary.txt` and deletes the branch. Refuses to push while a
+        /// run of `release.yml` or `release-rehearsal.yml` is queued or running; a missing answer
+        /// prints `rehearsal: UNKNOWN <reason>` and exits non-zero, with no local substitute.
+        #[arg(long, conflicts_with = "os")]
+        rehearsal: bool,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -1788,6 +1877,11 @@ enum Action {
         /// a `USER-DECISION` note of the card by number; leader only, a proven-landed card only).
         #[arg(long = "withdraw")]
         withdraw: Vec<String>,
+        /// Release the standing reviewer hold on a criterion, `N=NOTE` (repeat for each; NOTE is
+        /// the number of a `USER-DECISION` note of the card that names N; leader only, in the
+        /// call that closes the card, not with `--withdraw`).
+        #[arg(long = "release-hold")]
+        release_hold: Vec<String>,
         /// A report file under `<HOME>/.moai/reports` or the project folder (research and audit
         /// cards only; a relative path is read from the project folder).
         #[arg(long)]
@@ -1883,6 +1977,11 @@ enum Action {
         /// Judge the landing only: every refusal up to the first write, no check, nothing written.
         #[arg(long)]
         preflight: bool,
+        /// Take a green rehearsal run of the join as the gate answer of this one p0 head
+        /// (SPEC-20261217-release-rehearsal): it needs `work_flow.p0_fast_path: rehearsal` in the
+        /// profile and a p0 card; any other case asks the land gate as without the flag.
+        #[arg(long)]
+        p0_rehearsal: bool,
         /// The tree a human resolved for a conflicting merge (SPEC-20261210): give it when the
         /// landing's automatic join is refused as conflicting and the merge was resolved
         /// outside. The call builds the resolution join with commit-tree plumbing, wide-checks
@@ -1955,11 +2054,15 @@ enum Action {
     /// closing; the queue never closes it) and joins no group; a head that does not join the tip is
     /// listed in `needs_rejoin` with the join's reason, and no check runs for it. A single
     /// qualifying head has no partner and waits
-    /// (`waiting`). `--preflight` asks the batch for its own preflight of every group and writes
-    /// nothing: no ledger row, no worktree, no process that stays. Only the session of the live
-    /// `leader` entry of the lane registry may call it. The answer has `queued`, `groups` (the
-    /// answer of each batch), `landed`, `exceptions`, `landed_open`, `needs_rejoin`, `waiting`,
-    /// `not_run` and `stopped`.
+    /// (`waiting`). A head the tip has moved past (stale) is put on the tip first: a clean merge
+    /// gets its join as `card rejoin` builds it and is named in `rejoined`; a conflicting one is
+    /// named in `needs_resolution` with its paths and the `card rejoin --resolve-tree` call; a
+    /// pick whose join waits for its reviewer's PASS joins no group and is named in
+    /// `rejoin_waiting`. `--preflight` asks the batch for its own preflight of every group and
+    /// writes nothing: no ledger row, no worktree, no process that stays. Only the session of the
+    /// live `leader` entry of the lane registry may call it. The answer has `queued`, `groups`
+    /// (the answer of each batch), `landed`, `exceptions`, `landed_open`, `needs_rejoin`,
+    /// `rejoined`, `needs_resolution`, `rejoin_waiting`, `waiting`, `not_run` and `stopped`.
     ///
     /// Examples:{n}  moai card land-queue --by leader
     LandQueue {
@@ -1967,6 +2070,46 @@ enum Action {
         #[arg(long)]
         by: String,
         /// Judge every group only: the refusals of the landing, no check, nothing written.
+        #[arg(long)]
+        preflight: bool,
+        /// The project folder (its profile holds the project id and the integration branch).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Put a stale head on the integration tip as a join, for review
+    ///
+    /// `card rejoin <C-n> --head <40hex> --by leader` builds the join of a card's stale head and
+    /// the integration tip (the tip is the first parent, the head the second) and keeps it under
+    /// `refs/moai/rejoin/<card>/<join12>`. A clean merge needs no tree. A conflicting merge needs
+    /// `--resolve-tree <tree>`, the tree of your own resolution; without it the call names the
+    /// conflicting paths and writes nothing. It writes one `REJOIN` note (the join, the audited
+    /// head, the tip, the kind `clean` or `resolved`, the paths the review covers and the diff
+    /// command the reviewer runs) and assigns the reviewer by the rule of `card
+    /// auditor-candidates`: a resolved join always, a clean join when it shares a file with what
+    /// the tip gained. A head the tip holds or stands on is refused. The same call again reuses
+    /// the join. The integration branch never moves; the reviewer records `card verdict --head
+    /// <join>`, then the join lands as any head on the tip. `--preflight` answers what it would
+    /// build and assign and writes nothing. Only the session of the live `leader` entry of the
+    /// lane registry may call it. The answer has `join`, `kind`, `review`, `reviewer`, `reason`,
+    /// `paths`, `diff`, `ref`, `reused` and `note_id`.
+    ///
+    /// Examples:{n}  moai card rejoin C-12 --head <head> --by leader{n}  moai card rejoin C-12 --head <head> --by leader --resolve-tree <tree>
+    Rejoin {
+        /// The card whose head is stale (`C-12`).
+        card: String,
+        /// The stale head to put on the tip (40 lowercase hex).
+        #[arg(long)]
+        head: String,
+        /// Who joins: only `leader` is accepted, from the registered leader session.
+        #[arg(long)]
+        by: String,
+        /// The tree of your resolution of a conflicting merge (a tree object of the repository).
+        #[arg(long)]
+        resolve_tree: Option<String>,
+        /// Answer what would be built and assigned; write nothing.
         #[arg(long)]
         preflight: bool,
         /// The project folder (its profile holds the project id and the integration branch).
@@ -2055,6 +2198,10 @@ enum Action {
     /// `--open N` (PASS only, repeatable) holds criterion N open: the landing marks no criterion
     /// met and keeps the card open until the same reviewer records a PASS of that head without
     /// it.
+    /// `--defects-blocking N` and `--defects-nonblocking N` (both or neither) record how many
+    /// defects the review found, and `--findings-first true|false` whether the findings were
+    /// written down before the verdict; `card audit-stats` counts them. A call without them
+    /// writes what it always wrote, and a PASS with blocking defects is recorded as given.
     ///
     /// Examples:{n}  moai card verdict C-12 --head <head> --base <base> --verdict pass --tier 0 --evidence <text>
     Verdict {
@@ -2084,6 +2231,15 @@ enum Action {
         /// A criterion this PASS holds open; repeat for each.
         #[arg(long = "open", value_parser = clap::value_parser!(i64).range(1..))]
         open: Vec<i64>,
+        /// How many blocking defects the review found (give with `--defects-nonblocking`).
+        #[arg(long = "defects-blocking")]
+        defects_blocking: Option<u32>,
+        /// How many non-blocking defects the review found (give with `--defects-blocking`).
+        #[arg(long = "defects-nonblocking")]
+        defects_nonblocking: Option<u32>,
+        /// Whether the findings were written down before the verdict: `true` or `false`.
+        #[arg(long = "findings-first", value_parser = clap::value_parser!(bool))]
+        findings_first: Option<bool>,
         /// The audit worktree this verdict read: the call registers it for the card, the
         /// verdict's own cleanup run decides it, and the registration is then forgotten.
         #[arg(long)]
@@ -2932,6 +3088,41 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project_flag,
             home,
         } => moai_cli::card::triage::triage(&project_flag.unwrap_or(project), &resolve_home(home)?),
+        Action::AuditStats {
+            project,
+            project_flag,
+            days,
+            bucket,
+            now,
+            home,
+        } => moai_cli::card::audit_stats::audit_stats(
+            &project_flag.unwrap_or(project),
+            &resolve_home(home)?,
+            &moai_cli::card::audit_stats::parse_request(days, bucket.as_deref(), now)?,
+        ),
+        Action::Exposed {
+            card,
+            kind,
+            run,
+            defects,
+            head,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("exposed", env).ok();
+            moai_cli::card::audit_stats::record_exposed(
+                &project,
+                &resolve_home(home)?,
+                &card,
+                &moai_cli::card::audit_stats::ExposedRequest {
+                    session: session.as_deref(),
+                    kind: &kind,
+                    run: &run,
+                    defects,
+                    head: head.as_deref(),
+                },
+            )
+        }
         Action::Query {
             card,
             reservations,
@@ -3095,6 +3286,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Action::Pr {
             card,
             number,
+            merged_url,
+            merge_commit,
             generation,
             repo,
             from,
@@ -3103,6 +3296,43 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         } => {
             let home = resolve_home(home)?;
             let holder = d::session_holder("pr", env)?;
+            // The merged record: the local repository is the evidence and no host is asked
+            // (SPEC-20261218-card-pr-merged-record REQ-8).
+            if merged_url.is_some() || merge_commit.is_some() {
+                if number.is_some() {
+                    return Err(
+                        "card pr refused: --merged-url and --merge-commit are not given with a pull request number"
+                            .to_string(),
+                    );
+                }
+                let (Some(url), Some(commit)) = (&merged_url, &merge_commit) else {
+                    let missing = if merged_url.is_none() {
+                        "--merged-url"
+                    } else {
+                        "--merge-commit"
+                    };
+                    return Err(format!(
+                        "card pr refused: --merged-url and --merge-commit come together; {missing} is missing"
+                    ));
+                };
+                return w::pr_merged(
+                    &project,
+                    &home,
+                    &card,
+                    &w::MergedPrRequest {
+                        holder: &holder,
+                        generation,
+                        url,
+                        merge_commit: commit,
+                    },
+                );
+            }
+            let Some(number) = number else {
+                return Err(
+                    "card pr refused: give the pull request number, or --merged-url with --merge-commit"
+                        .to_string(),
+                );
+            };
             let transport = moai_cli::forge::transport::GhTransport::from_env()?;
             let clock = moai_cli::forge::policy::SystemClock;
             let connector = moai_cli::forge::connector::GithubConnector::new(
@@ -3144,6 +3374,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             timeout,
             base,
             os,
+            rehearsal,
             project,
             home,
         } => {
@@ -3164,6 +3395,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     base: base.as_deref(),
                     check_cmd: fallback_check.as_deref(),
                     os: os.as_ref().map(|s| s.0.as_slice()).unwrap_or(&[]),
+                    rehearsal,
                 },
             )
         }
@@ -3255,6 +3487,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             head,
             met,
             withdraw,
+            release_hold,
             evidence_report,
             evidence_note,
             generation,
@@ -3266,7 +3499,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             let session = d::session_holder("finish", env).ok();
             let withdraw_pairs = moai_cli::card::finish::parse_withdraw(&withdraw)
                 .map_err(|why| format!("card finish refused: {why}"))?;
-            moai_cli::card::finish::finish_with_withdrawals(
+            let release_pairs = moai_cli::card::finish::parse_release_hold(&release_hold)
+                .map_err(|why| format!("card finish refused: {why}"))?;
+            moai_cli::card::finish::finish_releasing(
                 &project,
                 &resolve_home(home)?,
                 &card,
@@ -3280,6 +3515,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     by: &by,
                 },
                 &withdraw_pairs,
+                &release_pairs,
             )
         }
         Action::Land {
@@ -3290,6 +3526,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             by,
             keep_open,
             preflight,
+            p0_rehearsal,
             resolve_tree,
             project,
             home,
@@ -3306,6 +3543,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 audited: None,
                 check_cmd: check_cmd.as_deref(),
                 internal_join: true,
+                p0_rehearsal,
             };
             let landed = match resolve_tree.as_deref() {
                 Some(tree) if preflight => moai_cli::card::land::land_preview_with_resolve_tree(
@@ -3400,6 +3638,34 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             }
             Ok(answer)
         }
+        Action::Rejoin {
+            card,
+            head,
+            by,
+            resolve_tree,
+            preflight,
+            project,
+            home,
+        } => {
+            if by != "leader" {
+                return Err(format!(
+                    "card rejoin refused: only the leader rejoins a card: give --by leader (got \
+                     {by}); nothing was changed"
+                ));
+            }
+            let session = d::session_holder("land", env).ok();
+            moai_cli::card::rejoin::rejoin(
+                &project,
+                &resolve_home(home)?,
+                &card,
+                &moai_cli::card::rejoin::RejoinRequest {
+                    session: session.as_deref(),
+                    head: &head,
+                    resolve_tree: resolve_tree.as_deref(),
+                    preflight,
+                },
+            )
+        }
         Action::LandSync {
             from,
             spec,
@@ -3463,6 +3729,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             receipt_head,
             receipt_step,
             open,
+            defects_blocking,
+            defects_nonblocking,
+            findings_first,
             worktree,
             project,
             home,
@@ -3483,6 +3752,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     receipt_head: receipt_head.as_deref(),
                     steps: &receipt_step,
                     open: &open,
+                    defects_blocking,
+                    defects_nonblocking,
+                    findings_first,
                 },
             )?;
             // The verdict recorded; the `?` above is REQ-4 (SPEC-20261205-verdict-worktree-cleanup):

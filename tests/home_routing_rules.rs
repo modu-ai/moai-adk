@@ -82,4 +82,57 @@ mod linked_unix {
             "the held flow names the waiting file and keeps the waiting wording: {flow:?}"
         );
     }
+
+    /// C-1064 REQ-1 (SPEC-20261217-install-update-cleanup): the plan carries a managed
+    /// language rule beside the routing and flow files, the apply writes it, and the next
+    /// plan reads it as unchanged — moai's own through the state record.
+    #[test]
+    fn the_plan_carries_a_language_rule_that_applies_and_then_stays() {
+        let (_t, home) = home();
+        let p = moai_cli::home_routing::plan(&home, &package()).unwrap();
+        let row = p
+            .hosts
+            .first()
+            .unwrap_or_else(|| panic!("no default row: {p:?}"));
+        let language = row
+            .language
+            .as_ref()
+            .unwrap_or_else(|| panic!("no language plan on the default row: {row:?}"));
+        assert_eq!(language.action, "create", "{language:?}");
+        assert!(p.language_source_sha256.is_some());
+        apply(&home, &package(), &p.plan_digest, PERM).unwrap();
+        let written = home.join(".claude/rules/moai-language.md");
+        assert!(written.is_file(), "the language rule was not written");
+        let p = moai_cli::home_routing::plan(&home, &package()).unwrap();
+        let language = p.hosts[0]
+            .language
+            .as_ref()
+            .unwrap_or_else(|| panic!("no language plan after the apply"));
+        assert_eq!(language.action, "unchanged", "{language:?}");
+    }
+
+    /// C-1064 REQ-2: a language rule that holds bytes moai did not write is a conflict and
+    /// the apply writes nothing for it — the bytes on disk stay the user's.
+    #[test]
+    fn an_edited_language_rule_is_a_conflict_the_apply_keeps() {
+        let (_t, home) = home();
+        let p = moai_cli::home_routing::plan(&home, &package()).unwrap();
+        apply(&home, &package(), &p.plan_digest, PERM).unwrap();
+        let written = home.join(".claude/rules/moai-language.md");
+        fs::write(&written, "theirs — the user's own wording").unwrap();
+
+        let p = moai_cli::home_routing::plan(&home, &package()).unwrap();
+        let language = p.hosts[0]
+            .language
+            .as_ref()
+            .unwrap_or_else(|| panic!("no language plan: {p:?}"));
+        assert_eq!(language.action, "conflict", "{language:?}");
+        // The apply leaves the user's bytes exactly as they are.
+        apply(&home, &package(), &p.plan_digest, PERM).unwrap();
+        let now = String::from_utf8(fs::read(&written).unwrap()).unwrap();
+        assert_eq!(
+            now, "theirs — the user's own wording",
+            "the apply overwrote a user-edited language rule"
+        );
+    }
 }

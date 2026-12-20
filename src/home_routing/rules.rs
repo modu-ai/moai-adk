@@ -1,4 +1,5 @@
-//! The whole-file targets of the routing layer: `rules/moai.md` and `rules/moai-flow.md` inside
+//! The whole-file targets of the routing layer: `rules/moai.md`, `rules/moai-flow.md` and
+//! `rules/moai-language.md` inside
 //! the default Claude config folder `~/.claude`, and the removal of the earlier `moai-routing`
 //! block from that folder's `CLAUDE.md` (SPEC-20261122-claude-md-home-routing,
 //! SPEC-20261122-claude-md-flow-rule). Any other folder is a consumer row that writes nothing.
@@ -66,6 +67,41 @@ pub(super) fn flow_source(package: &Path) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+/// The language rule source, checked like the flow source; `None` when the package has none
+/// (a package from before C-1064). The same line and byte bounds keep the rule short.
+pub(super) fn language_source(package: &Path) -> Result<Option<String>> {
+    let path = package.join(super::LANGUAGE_SOURCE);
+    let text = match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => fs::read_to_string(&path)
+            .map_err(|_| format!("{} is not readable UTF-8", super::LANGUAGE_SOURCE))?,
+        Ok(_) => return Err(format!("{} is not a regular file", super::LANGUAGE_SOURCE)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("{} is unreadable", super::LANGUAGE_SOURCE)),
+    };
+    if text.starts_with("---") {
+        return Err(format!(
+            "{} must not start with frontmatter (the rule carries no paths key)",
+            super::LANGUAGE_SOURCE
+        ));
+    }
+    if text.lines().count() > FLOW_LINES {
+        return Err(format!(
+            "{} must be at most {FLOW_LINES} lines",
+            super::LANGUAGE_SOURCE
+        ));
+    }
+    if text.len() > FLOW_BYTES {
+        return Err(format!("{} must be at most 5 KiB", super::LANGUAGE_SOURCE));
+    }
+    if text.is_empty() || !text.ends_with('\n') {
+        return Err(format!(
+            "{} must end with a newline",
+            super::LANGUAGE_SOURCE
+        ));
+    }
+    Ok(Some(text))
+}
+
 fn frontmatter_has_paths(text: &str) -> bool {
     let mut lines = text.lines();
     if lines.next().map(str::trim_end) != Some("---") {
@@ -91,6 +127,10 @@ pub(super) struct RulesState {
     schema_version: u32,
     routing_sha256: Option<String>,
     flow_sha256: Option<String>,
+    /// The language rule's last-written digest (C-1064); absent in state files an earlier
+    /// build wrote, and absent means not ours.
+    #[serde(default)]
+    language_sha256: Option<String>,
 }
 
 fn state_file(home: &Path, id: &str) -> PathBuf {
@@ -121,6 +161,7 @@ fn update_rules_state(home: &Path, id: &str, kind: &str, owned: Option<String>) 
     let mut state = read_rules_state(home, id)?;
     match kind {
         "routing" => state.routing_sha256 = owned,
+        "language" => state.language_sha256 = owned,
         _ => state.flow_sha256 = owned,
     }
     write_json(&state_file(home, id), &state)
@@ -313,6 +354,7 @@ pub(super) struct Folder {
     id: String,
     routing: Option<FilePlan>,
     flow: Option<FilePlan>,
+    language: Option<FilePlan>,
     old: Option<OldBlockPlan>,
 }
 
@@ -328,7 +370,7 @@ impl Folder {
         else {
             return Vec::new();
         };
-        [RULES_FILE, FLOW_FILE]
+        [RULES_FILE, FLOW_FILE, LANGUAGE_FILE]
             .into_iter()
             .filter(|rel| offer.files.iter().any(|c| c.path == *rel))
             .collect()
@@ -338,6 +380,7 @@ impl Folder {
         self.row.preflight == "ok"
             && (self.routing.iter().any(|p| is_write(&p.action))
                 || self.flow.iter().any(|p| is_write(&p.action))
+                || self.language.iter().any(|p| is_write(&p.action))
                 || self.old.iter().any(|p| p.action == "remove")
                 || self.row.legacy_flow.is_some())
     }
@@ -540,7 +583,7 @@ fn not_reaching(dir: &Path, default_rules: &Path) -> Option<String> {
 /// `not_linked` with the way to read the one copy otherwise. Nothing is written and no state is
 /// kept for it; making the link is the user's.
 pub(super) fn consumer_folder(dir: &Path, default: &Folder) -> Folder {
-    let row = |preflight: &str, reason: Option<String>, section, flow| HostPlan {
+    let row = |preflight: &str, reason: Option<String>, section, flow, language| HostPlan {
         host: "claude".into(),
         config_dir: dir.to_string_lossy().into_owned(),
         file: dir.join(RULES_FILE).to_string_lossy().into_owned(),
@@ -548,17 +591,22 @@ pub(super) fn consumer_folder(dir: &Path, default: &Folder) -> Folder {
         blocked_reason: reason,
         section,
         flow,
+        language,
         old_block: None,
         legacy_flow: None,
         backup_blocked: Vec::new(),
         conflict_replace: None,
     };
-    let folder = |row: HostPlan, routing: Option<FilePlan>, flow: Option<FilePlan>| Folder {
+    let folder = |row: HostPlan,
+                  routing: Option<FilePlan>,
+                  flow: Option<FilePlan>,
+                  language: Option<FilePlan>| Folder {
         row,
         dir: None,
         id: String::new(),
         routing,
         flow,
+        language,
         old: None,
     };
     let Some(default_dir) = default.dir.as_deref() else {
@@ -576,7 +624,9 @@ pub(super) fn consumer_folder(dir: &Path, default: &Folder) -> Folder {
                 )),
                 None,
                 None,
+                None,
             ),
+            None,
             None,
             None,
         );
@@ -617,19 +667,23 @@ pub(super) fn consumer_folder(dir: &Path, default: &Folder) -> Folder {
     };
     let routing = consume(RULES_FILE, &default.routing);
     let flow = consume(FLOW_FILE, &default.flow);
+    let language = consume(LANGUAGE_FILE, &default.language);
     folder(
-        row("ok", None, routing.clone(), flow.clone()),
+        row("ok", None, routing.clone(), flow.clone(), language.clone()),
         routing,
         flow,
+        language,
     )
 }
 
 /// The default folder's plan: `dir` is `~/.claude`, or the refusal of `CLAUDE_CONFIG_DIR`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_folder(
     home: &Path,
     dir: Result<PathBuf>,
     routing_text: &str,
     flow_text: Option<&str>,
+    language_text: Option<&str>,
     pick: bool,
 ) -> Folder {
     let blocked = |dir: &Path, reason: String| Folder {
@@ -641,6 +695,7 @@ pub(super) fn plan_folder(
             blocked_reason: Some(reason),
             section: None,
             flow: None,
+            language: None,
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
@@ -650,6 +705,7 @@ pub(super) fn plan_folder(
         id: String::new(),
         routing: None,
         flow: None,
+        language: None,
         old: None,
     };
     let dir = match dir {
@@ -667,12 +723,24 @@ pub(super) fn plan_folder(
         let (path, cur) = target(home, &dir, FLOW_FILE);
         whole_file_plan(&path, &cur, state.flow_sha256.as_deref(), t)
     });
+    let mut language = language_text.map(|t| {
+        let (path, cur) = target(home, &dir, LANGUAGE_FILE);
+        whole_file_plan(&path, &cur, state.language_sha256.as_deref(), t)
+    });
     // `update` asks the routing row alone whether anything is written, so a flow write behind a
     // routing conflict would make its "nothing to apply" untrue: the flow file waits. The detail
     // names the waiting file by its raw path so the JSON and the screen tell the same fact; the
     // screen folds the path when it prints (SPEC-20261205-update-conflict-visibility D-1).
+    // The language rule waits the same way (C-1064).
     if routing.action == "conflict" {
         if let Some(f) = flow.as_mut().filter(|f| is_write(&f.action)) {
+            f.action = "held".into();
+            f.detail = Some(format!(
+                "{RULES_FILE} is a conflict; {} waits until that is resolved",
+                f.path
+            ));
+        }
+        if let Some(f) = language.as_mut().filter(|f| is_write(&f.action)) {
             f.action = "held".into();
             f.detail = Some(format!(
                 "{RULES_FILE} is a conflict; {} waits until that is resolved",
@@ -703,6 +771,11 @@ pub(super) fn plan_folder(
     let offered: Vec<crate::update::ConflictFile> = conflict_file(RULES_FILE, &routing)
         .into_iter()
         .chain(flow.as_ref().and_then(|f| conflict_file(FLOW_FILE, f)))
+        .chain(
+            language
+                .as_ref()
+                .and_then(|f| conflict_file(LANGUAGE_FILE, f)),
+        )
         .collect();
     let (conflict_replace, conflict_blocked) =
         crate::update::layer_conflict_offer("routing", "claude", offered, &backups);
@@ -725,13 +798,20 @@ pub(super) fn plan_folder(
     let baseline = read_state(home, "claude").ok().and_then(|s| s.block_sha256);
     let old = old_block_plan(home, &dir, baseline.as_deref(), pick, in_place);
     // `update` asks the routing row alone whether anything is written: when only the flow file
-    // changes, the row carries that action so the layer still counts as a write.
+    // or the language rule changes, the row carries that action so the layer still counts as a
+    // write (the flow rule wins when both change; the language rule is named when it is the one).
     let mut section = routing.clone();
     if section.action == "unchanged" {
         if let Some(f) = flow.as_ref().filter(|f| is_write(&f.action)) {
             section.action = f.action.clone();
             section.detail = Some(format!(
                 "{RULES_FILE} is unchanged; the flow rule file {} is {}",
+                f.path, f.action
+            ));
+        } else if let Some(f) = language.as_ref().filter(|f| is_write(&f.action)) {
+            section.action = f.action.clone();
+            section.detail = Some(format!(
+                "{RULES_FILE} is unchanged; the language rule file {} is {}",
                 f.path, f.action
             ));
         }
@@ -745,6 +825,7 @@ pub(super) fn plan_folder(
             blocked_reason: None,
             section: Some(section),
             flow: flow.clone(),
+            language: language.clone(),
             old_block: old.clone(),
             legacy_flow: legacy.clone(),
             backup_blocked: backup_blocked.into_iter().chain(conflict_blocked).collect(),
@@ -754,6 +835,7 @@ pub(super) fn plan_folder(
         id,
         routing: Some(routing),
         flow,
+        language,
         old,
     }
 }
@@ -906,6 +988,7 @@ pub(super) fn apply_folder(
     f: &Folder,
     routing_text: &str,
     flow_text: Option<&str>,
+    language_text: Option<&str>,
     removed: &mut Vec<serde_json::Value>,
     replace: &[String],
 ) -> Result<Vec<String>> {
@@ -975,6 +1058,16 @@ pub(super) fn apply_folder(
         write_rules_file(&mut j, dir, &f.id, "moai_flow", FLOW_FILE, &p, text)?;
         written.push(p.path.clone());
     }
+    if let (Some(p), Some(text)) = (
+        f.language
+            .as_ref()
+            .map(|p| as_write(p, LANGUAGE_FILE))
+            .filter(|p| is_write(&p.action)),
+        language_text,
+    ) {
+        write_rules_file(&mut j, dir, &f.id, "language", LANGUAGE_FILE, &p, text)?;
+        written.push(p.path.clone());
+    }
     if let Some(p) = f.row.legacy_flow.as_ref().filter(|p| p.action == "remove") {
         removed.push(remove_legacy_flow(&mut j, dir, p)?);
         written.push(p.path.clone());
@@ -998,6 +1091,7 @@ pub(super) fn revert_entry(
         "routing" => RULES_FILE,
         // An entry of kind `flow` is the earlier layout's (`rules/moai/flow.md`).
         "moai_flow" => FLOW_FILE,
+        "language" => LANGUAGE_FILE,
         "flow" => LEGACY_FLOW_FILE,
         "old_block" => "CLAUDE.md",
         _ => return Err("routing receipt names an unknown entry kind".into()),

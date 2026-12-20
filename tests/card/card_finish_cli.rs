@@ -316,7 +316,7 @@ impl World {
         );
         let gh = dir.join("gh-stub");
         common::write_executable(&gh, &script);
-        World {
+        let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             _host: host,
@@ -328,7 +328,28 @@ impl World {
             head,
             tip,
             orphan,
-        }
+        };
+        w.register_leader();
+        w
+    }
+
+    /// Registers `S_L` as the project's live leader entry: `card finish --by leader` is
+    /// accepted only from the session of the registry's live leader entry
+    /// (SPEC-20261217-session-registry-cleanup REQ-1), and every close of these tests is the
+    /// leader's. The lease runs four hours from the real clock, longer than a test run.
+    fn register_leader(&self) {
+        let v = result(&self.run(
+            Some(S_L),
+            &[
+                "session-register",
+                &self.p,
+                "--name",
+                "leader-demo",
+                "--mode",
+                "leader",
+            ],
+        ));
+        assert_eq!(v["status"], json!("registered"), "{v}");
     }
 
     /// Sets the profile `finish` and `next` run with.
@@ -1187,12 +1208,21 @@ fn ac3_a_live_lease_of_another_session_refuses_and_an_ended_one_passes() {
         "the rule is named: {message}"
     );
 
-    // A call with no session of its own on a code card: the verdict step of the landing names it
-    // first (a landing with no session cannot be told from its reviewer, tier 1), before the
-    // lease is read; the lease rule for a caller without a session is the unit test
+    // A call with no session of its own is refused by the leader gate first
+    // (SPEC-20261217-session-registry-cleanup REQ-1): the close is the registered leader
+    // session's, so a call without a session id never reaches the verdict step or the lease.
+    // The lease rule for a caller without a session is the unit test
     // `ac3_a_caller_without_a_session_id_passes_only_when_the_lease_has_ended`.
     let no_session = w.finish(None, &held, &args);
-    let message = w.refuse(&no_session, "invalid_input", &["lander_review"], &before);
+    let message = w.refuse(
+        &no_session,
+        "invalid_input",
+        &[
+            "lander_review",
+            "only the registered leader session closes a card",
+        ],
+        &before,
+    );
     assert!(message.contains("no session"), "{message}");
 
     // The lease ends: the same call by the same other session passes and gives the
@@ -2016,8 +2046,10 @@ fn landed_card_scenario(release: bool) {
     assert_eq!(listing["next_is"], json!("ready"), "{listing}");
 
     let events_before = w.count("SELECT count(*) FROM event WHERE kind NOT LIKE 'cleanup.%'");
+    // The close is the registered leader entry's own session
+    // (SPEC-20261217-session-registry-cleanup REQ-1).
     let got = result(&w.finish(
-        Some(S_B),
+        Some(S_L),
         &a,
         &[
             "--head", &w.head, "--met", "1=r", "--met", "2=r", "--by", "leader",
@@ -2026,7 +2058,7 @@ fn landed_card_scenario(release: bool) {
     assert_eq!(got["name"], json!(a), "{got}");
     assert_eq!(got["state"], json!("done"), "{got}");
     assert_eq!(got["from"], json!(if release { "ready" } else { "review" }));
-    assert_eq!(got["session"], json!(S_B), "{got}");
+    assert_eq!(got["session"], json!(S_L), "{got}");
     if release {
         assert_eq!(got["previous"], Value::Null, "{got}");
         assert_eq!(got["released"], json!(false), "{got}");
@@ -2968,7 +3000,9 @@ fn ac25_the_review_exception_is_for_a_proven_landing_and_the_leader_or_the_holde
     let got = result(&w.finish(Some(S_A), &by_holder, &args));
     assert_eq!(got["closed"], json!(true), "{got}");
     let leader_args = ["--head", &w.head, "--met", "1=r1", "--by", "leader"];
-    let got = result(&w.finish(Some(S_B), &by_leader, &leader_args));
+    // The leader word closes a card the calling session does not hold; the call is the live
+    // leader entry's own session (SPEC-20261217-session-registry-cleanup REQ-1).
+    let got = result(&w.finish(Some(S_L), &by_leader, &leader_args));
     assert_eq!(got["closed"], json!(true), "{got}");
     for card in [3, 4] {
         assert_eq!(

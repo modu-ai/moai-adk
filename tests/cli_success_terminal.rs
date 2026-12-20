@@ -156,7 +156,7 @@ fn target_dir() -> String {
         .to_string()
 }
 
-const DOCTOR_GOLDEN: &str = r#"{"protocol_version":1,"operation":"doctor","ok":true,"result":{"writes":false,"checks":[{"id":"config_folder","state":"ok","summary":"the Claude config folder resolves","evidence":{"variable":"CLAUDE_CONFIG_DIR","default":".claude"},"next":""},{"id":"claude_version","state":"unknown","summary":"claude was not found on PATH, so no minimum version was judged","evidence":{"reason":"not_found","rows":[]},"next":"install Claude Code or put it on PATH"},{"id":"login","state":"unknown","summary":"no login source is visible from names and files (on macOS the login may be in the Keychain)","evidence":{"variables":{"ANTHROPIC_API_KEY":"unset","ANTHROPIC_AUTH_TOKEN":"unset","CLAUDE_CODE_OAUTH_TOKEN":"unset","ANTHROPIC_PROFILE":"unset","CLAUDE_CODE_USE_BEDROCK":"unset","CLAUDE_CODE_USE_VERTEX":"unset","CLAUDE_CODE_USE_FOUNDRY":"unset"},"credentials_file":"absent","would_pick":"none_visible","expiry":"unknown"},"next":"run `claude auth status --text` yourself, or `moai doctor --auth-status`, to see the login and its expiry"},{"id":"api_key","state":"ok","summary":"no API key variable or apiKeyHelper entry is present","evidence":{"present":[],"unreadable_settings":[]},"next":""},{"id":"managed_locks","state":"ok","summary":"no managed lock is in effect in the files that were read","evidence":{"keys":{"allowManagedHooksOnly":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]},"strictPluginOnlyCustomization":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]},"allowManagedModsOnly":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]},"disableAllHooks":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]}},"not_read":["policyHelper (never run)","server-managed settings","--settings of a session"]},"next":"a managed lock is set by the organization: ask whoever deploys managed-settings.json before changing it"},{"id":"cross_session_inbound","state":"warn","summary":"crossSessionInbound is unset: a lane started with -l or -a runs with bypassed permissions and holds messages then","evidence":{"value":"unset","source":null,"unreadable":[],"not_read":["policyHelper (never run)","server-managed settings","--settings of a session"]},"next":"set crossSessionInbound to \"accept\" in the user settings (or the managed file) for lanes that must receive messages"},{"id":"host_capabilities","state":"ok","summary":"the host reads as cli; 0 of 8 features are unverified for it in the docs that were read","evidence":{"host":"cli","cells":{"remote_control":{"value":"yes","docs":"remote-control.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"cross_session_same_machine":{"value":"yes","docs":"cross-session-messaging.md","line":"Availability","read_at":"2026-11-27"},"cross_session_other_machine":{"value":"yes","docs":"cross-session-messaging.md","line":"needs Remote Control (Availability)","read_at":"2026-11-27"},"mods":{"value":"yes","docs":"plugins/mods/overview.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"plugins":{"value":"yes","docs":"plugins/mods/overview.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"output_styles":{"value":"yes","docs":"output-styles.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"rate_limit_status_line":{"value":"yes","docs":"statusline.md","line":"Rate limit usage (Pro, Max, Ultra)","read_at":"2026-11-27"},"artifacts":{"value":"yes","docs":"artifacts.md","line":"Availability","read_at":"2026-11-27"}}},"next":"`moai doctor --table` prints the whole table"}],"pointers":[{"command":"claude doctor","covers":"installation and settings diagnostics, without starting a session","docs":"verified"},{"command":"/status","covers":"the session's account, model and settings sources","docs":"verified"},{"command":"/context","covers":"what fills the context window","docs":"unverified"},{"command":"/doctor prompt-audit","covers":"the prompt files in use","docs":"unverified"},{"command":"/skill-doctor","covers":"skill loading problems","docs":"unverified"},{"command":"/usage","covers":"plan usage and limits","docs":"unverified"}]}}"#;
+const DOCTOR_GOLDEN: &str = r#"{"protocol_version":1,"operation":"doctor","ok":true,"result":{"writes":false,"checks":[{"id":"config_folder","state":"ok","summary":"the Claude config folder resolves","evidence":{"variable":"CLAUDE_CONFIG_DIR","default":".claude"},"next":""},{"id":"config_dir_link","state":"not_applicable","summary":"CLAUDE_CONFIG_DIR is unset or is the ~/.claude folder","evidence":{"relocated":false},"next":""},{"id":"claude_version","state":"unknown","summary":"claude was not found on PATH, so no minimum version was judged","evidence":{"reason":"not_found","rows":[]},"next":"install Claude Code or put it on PATH"},{"id":"login","state":"unknown","summary":"no login source is visible from names and files (on macOS the login may be in the Keychain)","evidence":{"variables":{"ANTHROPIC_API_KEY":"unset","ANTHROPIC_AUTH_TOKEN":"unset","CLAUDE_CODE_OAUTH_TOKEN":"unset","ANTHROPIC_PROFILE":"unset","CLAUDE_CODE_USE_BEDROCK":"unset","CLAUDE_CODE_USE_VERTEX":"unset","CLAUDE_CODE_USE_FOUNDRY":"unset"},"credentials_file":"absent","would_pick":"none_visible","expiry":"unknown"},"next":"run `claude auth status --text` yourself, or `moai doctor --auth-status`, to see the login and its expiry"},{"id":"api_key","state":"ok","summary":"no API key variable or apiKeyHelper entry is present","evidence":{"present":[],"unreadable_settings":[]},"next":""},{"id":"managed_locks","state":"ok","summary":"no managed lock is in effect in the files that were read","evidence":{"keys":{"allowManagedHooksOnly":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]},"strictPluginOnlyCustomization":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]},"allowManagedModsOnly":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]},"disableAllHooks":{"state":"unset","source":null,"surfaces":[],"ignored_in":[],"unreadable":[],"discarded":[]}},"not_read":["policyHelper (never run)","server-managed settings","--settings of a session"]},"next":"a managed lock is set by the organization: ask whoever deploys managed-settings.json before changing it"},{"id":"cross_session_inbound","state":"warn","summary":"crossSessionInbound is unset: a lane started with -l or -a runs with bypassed permissions and holds messages then","evidence":{"value":"unset","source":null,"unreadable":[],"not_read":["policyHelper (never run)","server-managed settings","--settings of a session"]},"next":"set crossSessionInbound to \"accept\" in the user settings (or the managed file) for lanes that must receive messages"},{"id":"host_capabilities","state":"ok","summary":"the host reads as cli; 0 of 8 features are unverified for it in the docs that were read","evidence":{"host":"cli","cells":{"remote_control":{"value":"yes","docs":"remote-control.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"cross_session_same_machine":{"value":"yes","docs":"cross-session-messaging.md","line":"Availability","read_at":"2026-11-27"},"cross_session_other_machine":{"value":"yes","docs":"cross-session-messaging.md","line":"needs Remote Control (Availability)","read_at":"2026-11-27"},"mods":{"value":"yes","docs":"plugins/mods/overview.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"plugins":{"value":"yes","docs":"plugins/mods/overview.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"output_styles":{"value":"yes","docs":"output-styles.md","line":"the SPEC evidence table kept this row; the page section was not kept","read_at":"2026-11-27"},"rate_limit_status_line":{"value":"yes","docs":"statusline.md","line":"Rate limit usage (Pro, Max, Ultra)","read_at":"2026-11-27"},"artifacts":{"value":"yes","docs":"artifacts.md","line":"Availability","read_at":"2026-11-27"}}},"next":"`moai doctor --table` prints the whole table"}],"pointers":[{"command":"claude doctor","covers":"installation and settings diagnostics, without starting a session","docs":"verified"},{"command":"/status","covers":"the session's account, model and settings sources","docs":"verified"},{"command":"/context","covers":"what fills the context window","docs":"unverified"},{"command":"/doctor prompt-audit","covers":"the prompt files in use","docs":"unverified"},{"command":"/skill-doctor","covers":"skill loading problems","docs":"unverified"},{"command":"/usage","covers":"plan usage and limits","docs":"unverified"}]}}"#;
 
 const KEY_LIST_GLM_GOLDEN: &str = r#"{"protocol_version":1,"operation":"key.list","ok":true,"result":{"provider":"glm","keys":[],"unread_records":[],"value_shown":false}}"#;
 
@@ -168,7 +168,7 @@ const CARD_NEXT_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":
 
 const CARD_STATS_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":true,"result":{"action":"stats","project_id":"demo","ledger":"ready","writes":false,"now":1796880308,"open":1,"closed":0,"waiting_to_land":{"count":0,"oldest_age_secs":null,"cards":[]},"landed_open_criteria":{"count":0,"cards":[]},"ended_reservations":[],"ended_auditors":[],"decisions":[],"proposals":[],"needs_a_hand":{"count":0,"first":null},"unread":[]}}"#;
 
-const CARD_SHOW_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":true,"result":{"name":"C-1","card_id":1,"title":"t","body":"","kind":"task","state":"draft","priority":"p2","write_scope":[],"rev":2,"created_by":"user","created_at":1796880307,"updated_at":1796880307,"closed_at":null,"source":null,"source_url":null,"action":"show","project_id":"demo","criteria":[{"seq":1,"text":"fixture","verify":"","status":"open","evidence_ref":null,"withdrawn_reason":null,"updated_at":1796880307}],"notes":[],"links":[],"spec":null,"spec_link":null,"reservation":null,"hold":null,"prerequisites":[],"writes":false,"roles":{"authors":[],"auditor":null,"lander":null}}}"#;
+const CARD_SHOW_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":true,"result":{"name":"C-1","card_id":1,"title":"t","body":"","kind":"task","state":"draft","priority":"p2","write_scope":[],"rev":2,"created_by":"user","created_at":1796880307,"updated_at":1796880307,"closed_at":null,"source":null,"source_url":null,"action":"show","project_id":"demo","criteria":[{"seq":1,"text":"fixture","verify":"","status":"open","evidence_ref":null,"withdrawn_reason":null,"updated_at":1796880307}],"notes":[],"links":[],"spec":null,"spec_link":null,"reservation":null,"hold":null,"prerequisites":[],"writes":false,"roles":{"authors":[],"auditor":null,"lander":null,"author_host":null,"auditor_host":null}}}"#;
 
 const SESSION_NAMES_GOLDEN: &str = r#"{"protocol_version":1,"operation":"session.register","ok":true,"result":{"action":"session.names","project":"demo","leader":"leader-demo","agent_prefix":"agent-","earlier":{"leader":"demo-leader","agent_prefix":"demo-agent-"},"writes":false}}"#;
 
@@ -2089,6 +2089,12 @@ static WALK: &[Row] = &[
         exit_zero: false,
     },
     Row {
+        word: "throwaway-repo",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "worktree-install-plan",
         tail: &[],
         want: Want::Human,
@@ -2401,6 +2407,18 @@ static WALK: &[Row] = &[
         exit_zero: true,
     },
     Row {
+        word: "card audit-stats",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: true,
+    },
+    Row {
+        word: "card exposed",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "card query",
         tail: &[],
         want: Want::Human,
@@ -2516,6 +2534,12 @@ static WALK: &[Row] = &[
     },
     Row {
         word: "card land-queue",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "card rejoin",
         tail: &[],
         want: Want::Human,
         exit_zero: false,

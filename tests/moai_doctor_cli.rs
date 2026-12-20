@@ -302,6 +302,140 @@ fn config_folder_default_is_ok() {
     assert_eq!(state(&result, "config_folder"), "ok", "{result}");
 }
 
+// ---- config_dir_link_ (C-1145: Claude Code 2.1.347 stops loading ~/.claude instructions) ------
+
+const IMPORT_LINE: &str = "@~/.claude/CLAUDE.md";
+
+/// A relocated config folder `<home>/relocated` for the variable, and its path text.
+fn relocated(w: &World) -> (PathBuf, String) {
+    let dir = w.home.path().join("relocated");
+    fs::create_dir_all(&dir).unwrap();
+    let text = dir.to_str().unwrap().to_string();
+    (dir, text)
+}
+
+/// Links `<dir>/rules` to the default `~/.claude/rules` of the temporary HOME.
+fn link_rules(w: &World, dir: &Path) {
+    let target = w.home.path().join(".claude").join("rules");
+    fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("rules")).unwrap();
+}
+
+#[test]
+fn config_dir_link_warns_when_the_variable_points_elsewhere_and_nothing_is_linked() {
+    let w = World::new();
+    w.claude("2.1.347 (Claude Code)", "{}", 0);
+    let (_dir, text) = relocated(&w);
+    let result = w.result(&[], &[("CLAUDE_CONFIG_DIR", &text)]);
+    let c = check(&result, "config_dir_link");
+    assert_eq!(c["state"], "warn", "{c}");
+    let shown = c.to_string();
+    assert!(shown.contains("2.1.347"), "{shown}");
+    assert!(shown.contains(IMPORT_LINE), "{shown}");
+    assert!(shown.contains("rules"), "{shown}");
+    assert!(
+        !shown.contains(&text),
+        "the folder value is never printed: {shown}"
+    );
+}
+
+#[test]
+fn config_dir_link_warns_for_the_one_half_that_is_missing() {
+    let w = World::new();
+    w.claude("2.1.347 (Claude Code)", "{}", 0);
+    let (dir, text) = relocated(&w);
+    fs::write(dir.join("CLAUDE.md"), format!("# mine\n{IMPORT_LINE}\n")).unwrap();
+    let result = w.result(&[], &[("CLAUDE_CONFIG_DIR", &text)]);
+    let c = check(&result, "config_dir_link");
+    assert_eq!(c["state"], "warn", "import alone is not enough: {c}");
+    assert_eq!(c["evidence"]["import"], true, "{c}");
+    assert_eq!(c["evidence"]["rules"], false, "{c}");
+
+    let w = World::new();
+    w.claude("2.1.347 (Claude Code)", "{}", 0);
+    let (dir, text) = relocated(&w);
+    link_rules(&w, &dir);
+    let result = w.result(&[], &[("CLAUDE_CONFIG_DIR", &text)]);
+    let c = check(&result, "config_dir_link");
+    assert_eq!(c["state"], "warn", "rules alone is not enough: {c}");
+    assert_eq!(c["evidence"]["import"], false, "{c}");
+    assert_eq!(c["evidence"]["rules"], true, "{c}");
+}
+
+#[test]
+fn config_dir_link_is_ok_when_import_and_rules_link_are_both_there() {
+    let w = World::new();
+    w.claude("2.1.347 (Claude Code)", "{}", 0);
+    let (dir, text) = relocated(&w);
+    fs::write(dir.join("CLAUDE.md"), format!("# mine\n{IMPORT_LINE}\n")).unwrap();
+    link_rules(&w, &dir);
+    let result = w.result(&[], &[("CLAUDE_CONFIG_DIR", &text)]);
+    assert_eq!(state(&result, "config_dir_link"), "ok", "{result}");
+}
+
+#[test]
+fn config_dir_link_is_not_applicable_without_the_variable_or_at_the_default_folder() {
+    let w = World::new();
+    w.claude("2.1.347 (Claude Code)", "{}", 0);
+    let result = w.result(&[], &[]);
+    assert_eq!(
+        state(&result, "config_dir_link"),
+        "not_applicable",
+        "{result}"
+    );
+
+    let w = World::new();
+    w.claude("2.1.347 (Claude Code)", "{}", 0);
+    let same = w.home.path().join(".claude");
+    fs::create_dir_all(&same).unwrap();
+    let text = same.to_str().unwrap().to_string();
+    let result = w.result(&[], &[("CLAUDE_CONFIG_DIR", &text)]);
+    assert_eq!(
+        state(&result, "config_dir_link"),
+        "not_applicable",
+        "{result}"
+    );
+}
+
+#[test]
+fn config_dir_link_reads_only_and_writes_nothing_under_the_home() {
+    let w = World::new();
+    w.claude("2.1.347 (Claude Code)", "{}", 0);
+    let (_dir, text) = relocated(&w);
+    let before = tree_snapshot(w.home.path());
+    let result = w.result(&[], &[("CLAUDE_CONFIG_DIR", &text)]);
+    assert_eq!(state(&result, "config_dir_link"), "warn", "{result}");
+    assert_eq!(
+        tree_snapshot(w.home.path()),
+        before,
+        "doctor wrote under the HOME"
+    );
+}
+
+/// Every path below `root` with its kind and size, sorted, for a before/after comparison.
+fn tree_snapshot(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let path = e.path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let rel = path.strip_prefix(root).unwrap().display().to_string();
+            out.push(format!(
+                "{rel} {} {}",
+                meta.file_type().is_symlink(),
+                meta.len()
+            ));
+            if meta.is_dir() {
+                walk(&path, root, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
 // ---- versions_ (REQ-4, REQ-5; AC-3) ---------------------------------------------------------
 
 #[test]

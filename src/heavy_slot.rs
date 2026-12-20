@@ -159,6 +159,21 @@
 //! `allowed_now` (the slot count, or the number of runs holding a slot while the load is over the
 //! limit, when nobody new starts) and `allowed_reason`.
 //!
+//! The process rule (SPEC-20261217-check-tool-rules REQ-5..REQ-7): while the calling user's live
+//! process count reaches `limit * max_proc_pct / 100` of the user's process limit
+//! (`kern.maxprocperuid`, macOS), a new slot refuses like the disk and memory rules — a refusal,
+//! not a wait (exit 75), judged before queueing and again after a wait. The key `max_proc_pct`
+//! (0 to 100, 0 is off) is the file's alone; without it the rule is off, and an OS that gives no
+//! readings (Linux today) keeps it off. A refusal names the measured count and the limit, and no
+//! command starts.
+//!
+//! Card C-790: every entry of `waiting` also has `reason_kind` and `wait_reason`, one line each,
+//! for what that run waits for: `ready`, `cpu`, `load` (the 1-minute average only; the 5- and
+//! 15-minute ones are never read), `project_cap`, `queue`, `own_max` or `slots_held`; both are
+//! `null` when the limits file cannot be used. The entry's `reason` stays the waiter's place in
+//! the queue. The one default slot count is `DEFAULT_MAX`, used only when the folder has no
+//! `limits.json`; a flag never raises it.
+//!
 //! Card C-841 (the follow-up of C-803): a caller whose environment lost [`SLOT_FD_ENV`] but that a
 //! slot's holder started, anywhere below its command, still reuses that slot without queueing
 //! (`kind` `inherited`, no descriptor handed on): [`is_ancestor`] climbs the parents of the caller
@@ -245,6 +260,11 @@ pub struct Limits {
     /// take a slot waits (card C-854; the wait is the CPU rule's, capped by [`CPU_WAIT_CAP`]). 0
     /// switches the rule off.
     pub max_load_pct: u64,
+    /// The share of the user's process limit (`kern.maxprocperuid`) at or above which a new slot
+    /// refuses (SPEC-20261217-check-tool-rules REQ-5..REQ-7). 0 switches the rule off, and so
+    /// does an OS that gives no readings; the rule is the file's alone, like
+    /// [`Limits::min_cpu_free_pct`].
+    pub max_proc_pct: u64,
     /// The machine-wide slot count: `max` of `limits.json`, or the default. It is the width of
     /// the slot folder, apart from the `max` a caller names (the range that caller may use).
     /// From 2 up, the top slot is kept for the landing ([`offered_range`]); 0 keeps nothing
@@ -260,6 +280,7 @@ pub const DEFAULT_LIMITS: Limits = Limits {
     min_mem_free_pct: 10,
     min_cpu_free_pct: 0,
     max_load_pct: 0,
+    max_proc_pct: 0,
     machine_max: DEFAULT_MAX,
 };
 
@@ -285,6 +306,9 @@ pub const AUTO_MAX_SLOTS: usize = 8;
 pub const AUTO_LOAD_PCT: u64 = 150;
 /// The largest `max_load_pct` a limits file may name (ten times the CPUs); 0 is off.
 pub const MAX_LOAD_PCT_LIMIT: u64 = 1000;
+/// The largest `max_proc_pct` a limits file may name, in percent of the user's process limit;
+/// 0 is off.
+pub const MAX_PROC_PCT_LIMIT: u64 = 100;
 
 /// The slot count `"max": "auto"` gives a machine of `cores` logical CPUs and `mem_gb` GB of
 /// memory: `min(cores / 4, mem_gb / 8)` kept between 1 and [`AUTO_MAX_SLOTS`]. A machine that
@@ -681,7 +705,10 @@ fn waiting_stamp(front: bool, ns: u128) -> u128 {
 /// `0010` to `0030` and the arrival in microseconds, and a waiter without a rank keeps the
 /// nanosecond stamp, which starts `01`. Names sort as plain text, so a smaller class is served
 /// first and a class keeps the arrival order inside it. The digits 01 to 09 stay free for a
-/// later explicit mark, and the units digit of a class is where a size rank can go later.
+/// later explicit mark. The units digit of a class is the size band (0 to 9, [`size_band`]) of a
+/// ranked waiter: p0 takes `10` to `19`, p1 `20` to `29` and p2 `30` to `39`, so inside a class a
+/// smaller band is served first and the largest band of a class still sorts ahead of the next
+/// class (SPEC-20261219-queue-size-order). The landing and an unranked waiter carry no band.
 #[cfg(unix)]
 const CLASS_LANDING: u8 = 0;
 /// The class of a card with priority p0.
@@ -693,6 +720,85 @@ const CLASS_P1: u8 = 20;
 /// The class of a card with priority p2.
 #[cfg(unix)]
 const CLASS_P2: u8 = 30;
+/// The largest class value a ranked name carries: p2 in its largest size band.
+#[cfg(unix)]
+const RANKED_CLASS_MAX: u8 = CLASS_P2 + 9;
+
+/// The size band of a waiter whose test-target count is not known (SPEC-20261219-queue-size-order
+/// REQ-2): the last band of its class.
+#[cfg(unix)]
+const BAND_UNKNOWN: u8 = 9;
+
+/// The lower edges of size bands 1 to 8, in planned test targets: band `i` starts at
+/// `BAND_EDGES[i - 1]`, band 0 is everything below the first edge, and band 8 is everything from
+/// the last edge up. Band 9 is kept for [`BAND_UNKNOWN`], so no measured count reaches it. The
+/// edges are the 1/9 quantiles of the `targets=` word of 400 `check-affected-*/summary.txt` files
+/// under the worktrees, read on 2026-12-19 (min 0, 10th percentile 17, median 154, 90th
+/// percentile 321, 95th percentile 409, max 706), rounded to tens: the quantiles were 18, 33, 79,
+/// 121, 173, 209, 248 and 294. With these edges the 400 runs fall into bands 0 to 8 as 61, 38,
+/// 37, 39, 36, 56, 47, 41 and 45, so each band holds a similar share of the runs and the
+/// smallest runs are served first. The edges are a constant, not a `limits.json` key, because an
+/// older build refuses an unknown key.
+#[cfg(unix)]
+const BAND_EDGES: [usize; 8] = [20, 40, 80, 120, 170, 210, 250, 300];
+
+/// The size band a planned test-target count gives: the number of [`BAND_EDGES`] it reaches
+/// (0 to 8), or [`BAND_UNKNOWN`] when there is no count (SPEC-20261219-queue-size-order REQ-1,
+/// REQ-2).
+#[cfg(unix)]
+fn size_band(targets: Option<usize>) -> u8 {
+    match targets {
+        None => BAND_UNKNOWN,
+        Some(n) => BAND_EDGES.iter().filter(|edge| n >= **edge).count() as u8,
+    }
+}
+
+thread_local! {
+    /// The planned test-target count of the next slot request of this thread, set by
+    /// [`announce_targets`] and read once by [`request_targets`].
+    static ANNOUNCED_TARGETS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tells the heavy-slot queue how many test targets the next slot request of this thread plans
+/// (SPEC-20261219-queue-size-order REQ-1): `check affected` calls it right before it asks for
+/// the slot. The count serves that one request; a later request that announces none queues in
+/// the largest size band.
+pub fn announce_targets(targets: usize) {
+    ANNOUNCED_TARGETS.with(|c| c.set(Some(targets)));
+}
+
+/// The count announced for this thread's request, taken: a second call finds none.
+#[cfg(unix)]
+fn take_targets() -> Option<usize> {
+    ANNOUNCED_TARGETS.with(std::cell::Cell::take)
+}
+
+/// The test-target count of this slot request: the one the caller announced, else the one an
+/// injected machine of a debug build gives (`targets`); `None` when neither is there. The
+/// announced count is taken either way, so it never reaches a later request.
+#[cfg(unix)]
+fn request_targets() -> Option<usize> {
+    take_targets().or_else(|| injected_machine().and_then(|m| m.targets))
+}
+
+/// The class value a waiter of class `class` (p0 to p2) and size band `band` (0 to 9) queues
+/// with: the class plus the band, which is the units digit of the class digits of its name. Any
+/// other class (the landing) keeps its value and takes no band; a band above 9 is band 9.
+#[cfg(unix)]
+fn class_with_band(class: u8, band: u8) -> u8 {
+    match class {
+        CLASS_P0 | CLASS_P1 | CLASS_P2 => class + band.min(BAND_UNKNOWN),
+        other => other,
+    }
+}
+
+/// The size band a waiting file name carries: the units digit of its class digits. `None` for the
+/// landing, an unranked name and any name [`waiter_class`] does not read.
+#[cfg(unix)]
+fn waiter_band(name: &str) -> Option<u8> {
+    waiter_class(name).filter(|c| *c != CLASS_LANDING)?;
+    name.get(3..4)?.parse().ok()
+}
 
 /// One more than the largest arrival, in microseconds, that fits the sixteen digits after the
 /// class (10^16). A later arrival, which no clock gives for thousands of years, keeps the
@@ -741,13 +847,15 @@ fn class_label(class: u8) -> Option<&'static str> {
 /// the epoch), and the name `<arrival>-<pid>-<end>`. The landing (`front`) keeps its microsecond
 /// stamp, whatever its class; a card priority (`class` p0 to p2) puts its class and the arrival
 /// in microseconds in front of the rest, so it sorts ahead of every unranked name and keeps the
-/// arrival order inside its class; anything else keeps today's nanosecond name.
+/// arrival order inside its class; anything else keeps today's nanosecond name. A `class` that
+/// carries a size band ([`class_with_band`]: 10 to 39) sorts by the band inside its class; a bare
+/// class value is band 0.
 #[cfg(unix)]
 fn waiting_name(front: bool, class: Option<u8>, ns: u128, pid: u32, end: usize) -> String {
     let us = ns / 1_000;
     let stamp = match class {
         _ if front => waiting_stamp(true, ns),
-        Some(c @ (CLASS_P0 | CLASS_P1 | CLASS_P2)) if us < ARRIVAL_US_LIMIT => {
+        Some(c @ CLASS_P0..=RANKED_CLASS_MAX) if us < ARRIVAL_US_LIMIT => {
             u128::from(c) * ARRIVAL_US_LIMIT + us
         }
         _ => waiting_stamp(false, ns),
@@ -757,27 +865,37 @@ fn waiting_name(front: bool, class: Option<u8>, ns: u128, pid: u32, end: usize) 
 
 /// The class a waiting file name carries: the landing (`0000`), p0, p1 or p2; `None` for an
 /// unranked name (nanosecond stamp) and for any name that is not 20 digits first or whose class
-/// digits are none of these.
+/// digits are none of these. The size band in the units digit of a ranked class (10 to 19 is p0,
+/// 20 to 29 is p1, 30 to 39 is p2) is not part of the class; [`waiter_band`] reads it.
 #[cfg(unix)]
 fn waiter_class(name: &str) -> Option<u8> {
     let first = name.split('-').next()?;
     if first.len() != 20 || !first.bytes().all(|b| b.is_ascii_digit()) || !first.starts_with("00") {
         return None;
     }
-    first[2..4]
-        .parse::<u8>()
-        .ok()
-        .filter(|c| matches!(*c, CLASS_LANDING | CLASS_P0 | CLASS_P1 | CLASS_P2))
+    match first[2..4].parse::<u8>().ok()? {
+        CLASS_LANDING => Some(CLASS_LANDING),
+        c @ CLASS_P0..=RANKED_CLASS_MAX => Some(c - c % 10),
+        _ => None,
+    }
 }
 
 /// The name of a waiting file `name` once its waiter takes the p0 place: the p0 class, the
 /// waiter's own first arrival `arrival_us` (microseconds) and its own pid and end. `None` when
-/// the name is not `<20 digits>-<pid>-<end>`, when the waiter is the landing or already p0, and
-/// when the arrival does not fit sixteen digits. The waiter passes the newer p0 waiters and every
-/// unranked one and stays behind an older p0 waiter.
+/// the name is not `<20 digits>-<pid>-<end>`, when the waiter is the landing or already in the p0
+/// place with size band 0, and when the arrival does not fit sixteen digits. The waiter passes the
+/// newer p0 waiters of band 0 and every unranked one and stays behind an older p0 waiter of band
+/// 0. The new name has size band 0 whatever band the old one had, so a big check that waited the
+/// age cap, a p0 one included, is not held back by smaller ones
+/// (SPEC-20261219-queue-size-order REQ-6).
 #[cfg(unix)]
 fn aged_name(name: &str, arrival_us: u128) -> Option<String> {
-    if arrival_us >= ARRIVAL_US_LIMIT || matches!(waiter_class(name), Some(c) if c <= CLASS_P0) {
+    let in_place = match waiter_class(name) {
+        Some(CLASS_LANDING) => true,
+        Some(CLASS_P0) => waiter_band(name) == Some(0),
+        _ => false,
+    };
+    if arrival_us >= ARRIVAL_US_LIMIT || in_place {
         return None;
     }
     let (first, rest) = name.split_once('-')?;
@@ -797,6 +915,16 @@ fn aged_name(name: &str, arrival_us: u128) -> Option<String> {
 #[cfg(unix)]
 fn should_age(class: Option<u8>, waited_secs: u64, cap: u64) -> bool {
     waited_secs >= cap && !matches!(class, Some(c) if c <= CLASS_P0)
+}
+
+/// [`should_age`] for the waiting file `name`: also true for a p0 waiter in a size band above 0,
+/// which takes band 0 of the p0 place once it has waited the cap.
+#[cfg(unix)]
+fn should_age_name(name: &str, waited_secs: u64, cap: u64) -> bool {
+    should_age(waiter_class(name), waited_secs, cap)
+        || (waited_secs >= cap
+            && waiter_class(name) == Some(CLASS_P0)
+            && waiter_band(name).is_some_and(|b| b > 0))
 }
 
 /// The card a ranked caller queues for: its name (`C-<number>`) and the class its priority gives.
@@ -1076,6 +1204,12 @@ pub const LONG_WAIT_SECS: u64 = 600;
 /// for a look, never proof (the holder may be a long check that is working).
 pub const STALLED_AFTER_SECS: u64 = 1800;
 
+/// The `phase` of a slot record whose holder runs a check command under the slot
+/// (SPEC-20261218-batch-slot-idle-release REQ-4). A holder with no check to run gives the slot
+/// back, so no other phase is written.
+#[cfg(unix)]
+pub const PHASE_CHECKING: &str = "checking";
+
 /// The longest a run from the `--short` folder lasts, in seconds (user pick 2026-12-05, card C-841,
 /// C-803 criterion 7): 15 minutes. A short run is the kind that does not queue behind the long
 /// checks, so it must stay short.
@@ -1183,6 +1317,9 @@ pub struct LimitsFile {
     pub min_cpu_free_pct: Option<u64>,
     /// 0 to [`MAX_LOAD_PCT_LIMIT`]; 0 switches the load rule off (card C-854).
     pub max_load_pct: Option<u64>,
+    /// 0 to [`MAX_PROC_PCT_LIMIT`]; 0 switches the process rule off
+    /// (SPEC-20261217-check-tool-rules REQ-7).
+    pub max_proc_pct: Option<u64>,
     /// `"max": "auto"` was written: the slot count comes from the machine ([`auto_slots`]).
     /// Never read from the file under this name: [`read_limits_in`] sets it.
     #[serde(skip)]
@@ -1282,6 +1419,14 @@ fn read_limits_in(folder: &Path) -> Result<Option<LimitsFile>> {
             ));
         }
     }
+    if let Some(v) = value.get("max_proc_pct").filter(|v| !v.is_null()) {
+        if v.as_u64().is_none_or(|p| p > MAX_PROC_PCT_LIMIT) {
+            return Err(format!(
+                "{}: max_proc_pct must be a whole number from 0 to {MAX_PROC_PCT_LIMIT} (0 switches the rule off), not {v}",
+                path.display()
+            ));
+        }
+    }
     // Read from the value before serde sees it, so the refusal names the key: a negative
     // number, a text or a fraction would otherwise only say "expected u64".
     // `null` means the key is not set, as for every other key.
@@ -1328,6 +1473,10 @@ pub fn effective(
         .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
     // The load rule, likewise the file's alone: its own value, else on for an `auto` machine.
     let max_load_pct = file.map_or(DEFAULT_LIMITS.max_load_pct, LimitsFile::load_pct);
+    // The process rule, likewise the file's alone: no caller flag turns it on or off.
+    let max_proc_pct = file
+        .and_then(|f| f.max_proc_pct)
+        .unwrap_or(DEFAULT_LIMITS.max_proc_pct);
     let source = if file.is_some() {
         LIMITS_FILE
     } else {
@@ -1383,6 +1532,7 @@ pub fn effective(
             min_mem_free_pct,
             min_cpu_free_pct,
             max_load_pct,
+            max_proc_pct,
             // The machine's own count, whatever range the caller narrowed itself to.
             machine_max: base_max,
         },
@@ -1420,12 +1570,19 @@ pub struct Memory {
     pub free_pct: Option<u64>,
 }
 
-/// What the limits are judged on: free bytes, swap percent, and the memory readings of a
-/// machine that has them (`None` on Linux, which is judged on swap).
+/// What the limits are judged on: free bytes, swap percent, the memory readings of a machine
+/// that has them (`None` on Linux, which is judged on swap) and the calling user's process
+/// count and limit (SPEC-20261217-check-tool-rules REQ-5; `None` where the system gives none).
 struct Machine {
     free: Option<u64>,
     swap: Option<u64>,
     memory: Option<Memory>,
+    /// The calling user's live process count (`procs`), or `None` where the system gives none.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    procs: Option<u64>,
+    /// The calling user's process limit (`proc_limit`), or `None` likewise.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    proc_limit: Option<u64>,
     /// The injected CPU free percentage (`cpu_free_pct`); never set from the real machine, whose
     /// CPU is read by [`CpuGauge`] over two readings.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -1460,6 +1617,10 @@ struct Machine {
     /// of [`AGE_CAP_SECS`].
     #[cfg_attr(not(unix), allow(dead_code))]
     age_cap_secs: Option<u64>,
+    /// The injected planned test-target count (`targets`), read when the caller announced none
+    /// ([`request_targets`]); a debug-build seam for the size band of the queue name.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    targets: Option<usize>,
 }
 
 /// The machine a debug build is told to have: `MOAI_TEST_MACHINE`, or `None` when it is unset
@@ -1490,6 +1651,8 @@ fn parse_machine(text: &str) -> Machine {
         free: None,
         swap: None,
         memory: None,
+        procs: None,
+        proc_limit: None,
         cpu_free_pct: None,
         cpu_cores: None,
         mem_gb: None,
@@ -1500,6 +1663,7 @@ fn parse_machine(text: &str) -> Machine {
         priority: None,
         rank_from_ledger: false,
         age_cap_secs: None,
+        targets: None,
     };
     for part in text.trim().split(',') {
         match part.split_once('=') {
@@ -1513,6 +1677,8 @@ fn parse_machine(text: &str) -> Machine {
             }
             Some(("cpu_free_pct", v)) => m.cpu_free_pct = v.parse().ok(),
             Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
+            Some(("procs", v)) => m.procs = v.parse().ok(),
+            Some(("proc_limit", v)) => m.proc_limit = v.parse().ok(),
             Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
             Some(("load1", v)) => m.load1 = v.parse().ok(),
             Some(("long_wait_secs", v)) => m.long_wait_secs = v.parse().ok(),
@@ -1521,6 +1687,7 @@ fn parse_machine(text: &str) -> Machine {
             Some(("priority", v)) => m.priority = Some(v.to_string()),
             Some(("rank_from", v)) => m.rank_from_ledger = v == "ledger",
             Some(("age_cap_secs", v)) => m.age_cap_secs = v.parse().ok(),
+            Some(("targets", v)) => m.targets = v.parse().ok(),
             _ => {}
         }
     }
@@ -1533,10 +1700,13 @@ fn measured(folder: &Path) -> Machine {
     if let Some(m) = injected_machine() {
         return m;
     }
+    let procs = sys::procs();
     Machine {
         free: sys::free_bytes(folder),
         swap: sys::swap_pct(),
         memory: sys::memory(),
+        procs: procs.map(|(p, _)| p),
+        proc_limit: procs.map(|(_, l)| l),
         cpu_free_pct: None,
         cpu_cores: None,
         mem_gb: None,
@@ -1547,6 +1717,60 @@ fn measured(folder: &Path) -> Machine {
         priority: None,
         rank_from_ledger: false,
         age_cap_secs: None,
+        targets: None,
+    }
+}
+
+/// SPEC-20261217-check-tool-rules: the injected `procs` and `proc_limit` keys reach the machine
+/// the refusal rule reads.
+#[cfg(any(debug_assertions, test))]
+#[test]
+fn injected_process_keys_reach_the_machine() {
+    let m = parse_machine("free_gb=100,procs=391,proc_limit=400");
+    assert_eq!(m.procs, Some(391));
+    assert_eq!(m.proc_limit, Some(400));
+    let m = parse_machine("free_gb=100");
+    assert_eq!(m.procs, None);
+    assert_eq!(m.proc_limit, None);
+}
+
+/// SPEC-20261217-check-tool-rules REQ-5, REQ-6: the readings behind [`sys::procs`] are the
+/// calling user's live process count and the user's process limit. On macOS the count is
+/// cross-checked against the process table `ps` lists for the same user, which pins the entry
+/// size the answer's length is divided by; on an OS without the readings the answer is `None`,
+/// which keeps the rule off there (REQ-6).
+#[test]
+fn the_process_readings_match_the_process_table() {
+    #[cfg(target_os = "macos")]
+    {
+        let (procs, limit) = sys::procs().expect("macOS gives the process readings");
+        assert!(procs > 0, "no processes counted for this user: {procs}");
+        assert!(
+            limit >= procs,
+            "the limit {limit} is under the count {procs}"
+        );
+        let out = std::process::Command::new("ps")
+            .args(["-U", &unsafe { libc::getuid() }.to_string(), "-o", "pid="])
+            .output()
+            .expect("ps runs");
+        assert!(out.status.success(), "ps failed");
+        let listed = String::from_utf8_lossy(&out.stdout).lines().count();
+        // The two reads are milliseconds apart, so the sets differ by a process or two at
+        // most; a wrong entry size would bend the count by more than the window.
+        let close = (procs as i64 - listed as i64).abs() <= 3
+            && (procs as f64 / listed.max(1) as f64 - 1.0).abs() < 0.01;
+        assert!(
+            close,
+            "the count {procs} does not match the process table's {listed} for this user"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            sys::procs(),
+            None,
+            "an OS without readings answers None, keeping the rule off (REQ-6)"
+        );
     }
 }
 
@@ -1709,11 +1933,18 @@ impl CpuGauge {
 /// Why a heavy run must not start now, or `None`. A value the system does not give is not a
 /// reason to refuse (it is shown as `unknown` elsewhere). A machine with memory readings
 /// (macOS) is judged on them and its swap is only shown; one without them (Linux) on swap.
+/// The user's process headroom (`max_proc_pct`, SPEC-20261217-check-tool-rules REQ-5..REQ-7)
+/// joins the same refusal frame when the file names the key and the system gives the readings.
 pub fn over_limits(folder: &Path, limits: Limits) -> Option<String> {
     // The CPU readings are not part of these limits: low CPU is a wait ([`sys::hold`]), not a
     // refusal.
     let Machine {
-        free, swap, memory, ..
+        free,
+        swap,
+        memory,
+        procs,
+        proc_limit,
+        ..
     } = measured(folder);
     let mut why = Vec::new();
     if let Some(b) = free {
@@ -1752,6 +1983,20 @@ pub fn over_limits(folder: &Path, limits: Limits) -> Option<String> {
                 if p > limits.max_swap_pct {
                     why.push(format!("swap use {p}% is above {}%", limits.max_swap_pct));
                 }
+            }
+        }
+    }
+    // The user's process headroom: a slot that would start at or over the `max_proc_pct` share
+    // of the user's process limit refuses with the measured count and the limit named. The key
+    // absent (REQ-7) and the readings missing (REQ-6) both keep the rule off.
+    if limits.max_proc_pct > 0 {
+        if let (Some(p), Some(l)) = (procs, proc_limit) {
+            let bar = l.saturating_mul(limits.max_proc_pct) / 100;
+            if p >= bar {
+                why.push(format!(
+                    "user processes {p} of the limit {l} reach the max_proc_pct {}% line of {bar}",
+                    limits.max_proc_pct
+                ));
             }
         }
     }
@@ -2342,6 +2587,11 @@ mod sys {
     pub fn total_memory_gb() -> Option<u64> {
         None
     }
+    /// An OS whose readings the rule does not read today keeps it off (REQ-6); a Windows count
+    /// and limit can be added behind this door when a card asks for them.
+    pub fn procs() -> Option<(u64, u64)> {
+        None
+    }
 }
 
 // The host readings `resource_defaults` shares with the slot code: opened for it, the module
@@ -2788,6 +3038,86 @@ mod sys {
         } else {
             total.saturating_sub(free).saturating_mul(100) / total
         })
+    }
+
+    /// The calling user's live process count and the user's process limit, no child process
+    /// (SPEC-20261217-check-tool-rules REQ-5, REQ-6): the limit `kern.maxprocperuid` by
+    /// `sysctlbyname` (the pattern [`sys::memory`] uses) and the count through `sysctl` with the
+    /// `KERN_PROC_RUID` filter — the kernel accounts the per-user limit on the real uid, and the
+    /// answer is a whole number of fixed-size entries, so the length alone counts them and no
+    /// struct layout is read. `None` on an OS without the readings, whose rule then stays off.
+    #[cfg(target_os = "macos")]
+    pub fn procs() -> Option<(u64, u64)> {
+        /// One `kern.proc` entry (`struct kinfo_proc`, darwin 64-bit) in bytes; the guard test
+        /// `the_process_readings_match_the_process_table` pins it against the process table.
+        const KINFO_PROC_SIZE: libc::size_t = 648;
+        fn int_by_name(name: &std::ffi::CStr) -> Option<libc::c_int> {
+            let mut v: libc::c_int = 0;
+            let mut len = std::mem::size_of::<libc::c_int>();
+            // SAFETY: sysctlbyname writes at most `len` bytes into the int it is given.
+            let rc = unsafe {
+                libc::sysctlbyname(
+                    name.as_ptr(),
+                    (&mut v as *mut libc::c_int).cast(),
+                    &mut len,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            (rc == 0 && len == std::mem::size_of::<libc::c_int>()).then_some(v)
+        }
+        let limit = u64::try_from(int_by_name(c"kern.maxprocperuid")?).ok()?;
+        // The user's entries of the kernel process list: sized by the first call, read into a
+        // buffer, counted by length. The list can grow between the calls, so a second, wider
+        // read is tried once.
+        let uid = unsafe { libc::getuid() };
+        // The name argument of `sysctl` is `*mut c_int` on this OS, so the mib goes through a
+        // mutable binding; the kernel only reads it.
+        let mut mib = [
+            libc::CTL_KERN,
+            libc::KERN_PROC,
+            libc::KERN_PROC_RUID,
+            uid as libc::c_int,
+        ];
+        let mut len: libc::size_t = 0;
+        // SAFETY: the first call only asks for the size the list needs.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as u32,
+                std::ptr::null_mut(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 || len == 0 || !len.is_multiple_of(KINFO_PROC_SIZE) {
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        // SAFETY: sysctl writes at most `len` bytes into the buffer it is given.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as u32,
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc == 0 && len.is_multiple_of(KINFO_PROC_SIZE) {
+            Some((u64::try_from(len / KINFO_PROC_SIZE).ok()?, limit))
+        } else {
+            None
+        }
+    }
+
+    /// An OS whose readings the rule does not read today keeps it off (REQ-6); a Linux count
+    /// and limit can be added behind this door when a card asks for them.
+    #[cfg(not(target_os = "macos"))]
+    pub fn procs() -> Option<(u64, u64)> {
+        None
     }
 
     fn busy(name: &str, why: &str, cwd: &Path) -> u8 {
@@ -3767,7 +4097,7 @@ mod sys {
             let Some(file) = self.file.as_mut() else {
                 return;
             };
-            let record = slot_record(
+            let mut record = slot_record(
                 name,
                 command,
                 self.slot,
@@ -3775,6 +4105,11 @@ mod sys {
                 self.kind,
                 self.project.as_deref(),
             );
+            // SPEC-20261218-batch-slot-idle-release REQ-4: what the holder does with the slot. A
+            // holder takes a slot to run a check command, so the record says `checking`; a holder
+            // that has no check to run gives the slot back instead of keeping it. Added here, not
+            // in `slot_record`, whose key set earlier readers pin.
+            record["phase"] = json!(super::PHASE_CHECKING);
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
             let _ = writeln!(file, "{record}");
@@ -4143,6 +4478,11 @@ mod sys {
         progress: &mut dyn Write,
         front: bool,
     ) -> std::result::Result<Held, u8> {
+        // The planned test-target count of this request, taken first so that it serves this
+        // request only, whatever path the call takes. It only picks the size band of the
+        // waiting name: the slot count, the limits and the CPU and project rules never read it
+        // (SPEC-20261219-queue-size-order REQ-8).
+        let targets = super::request_targets();
         if max < 1 {
             eprintln!("heavy-slot: acquire needs --max >= 1 and a command after --");
             return Err(USAGE);
@@ -4213,7 +4553,8 @@ mod sys {
         let arrival_ns = now_ns();
         let mut me = super::waiting_name(
             front,
-            rank.as_ref().map(|r| r.class),
+            rank.as_ref()
+                .map(|r| super::class_with_band(r.class, super::size_band(targets))),
             arrival_ns,
             std::process::id(),
             offered.end,
@@ -4411,7 +4752,7 @@ mod sys {
             // three times at most; it is never an error.
             if !front
                 && age_tries < AGE_TRIES
-                && super::should_age(super::waiter_class(&me), began.elapsed().as_secs(), cap_age)
+                && super::should_age_name(&me, began.elapsed().as_secs(), cap_age)
             {
                 match super::aged_name(&me, arrival_ns / 1_000) {
                     Some(new) => {
@@ -4778,6 +5119,14 @@ mod sys {
             .filter(|p| !p.is_empty())
             .map(str::to_string);
         rec["project"] = json!(project);
+        // SPEC-20261218-batch-slot-idle-release REQ-4, REQ-5: the phase the holder recorded, a
+        // text, or null for a record without one (an earlier build), which is read as before.
+        let phase = rec
+            .get("phase")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string);
+        rec["phase"] = json!(phase);
         let alive = alive_of(&rec);
         rec["alive"] = json!(alive);
         if alive == Some(false) {
@@ -4848,11 +5197,15 @@ mod sys {
     /// aged}` each, `wait_secs` from the arrival stamp of the waiting file and `max` the end of
     /// the slot range its caller may take (`null` for a name without one). `priority` is the class
     /// of the name (`landing`, `p0` to `p2`; `null` for an unranked waiter), `card` the card its
-    /// note names (`null` without one), `reason` the place of the waiter in a sentence and
-    /// `aged` whether it took the p0 place after the age cap. A waiting file nobody holds locked
+    /// note names (`null` without one), `size_band` the size band (0 to 9) in the units digit of
+    /// the class of a ranked name (`null` for the landing and an unranked waiter), `reason` the
+    /// place of the waiter in a sentence and `aged` whether it took the p0 place after the age
+    /// cap. With `ctx` each entry also has `reason_kind` and `wait_reason`, what the run waits for
+    /// ([`wait_reasons`], card C-790); both are `null` without `ctx` or when the folder cannot be
+    /// read for them. A waiting file nobody holds locked
     /// is a dead waiter and is not listed; the folder is read through its descriptor, a link in
     /// its place lists none. Reads only (card C-841, C-803 criterion 6).
-    pub(super) fn waiting_entries(folder: &Path) -> Vec<Value> {
+    pub(super) fn waiting_entries(folder: &Path, ctx: Option<&ReasonCtx>) -> Vec<Value> {
         let Ok(waiting) = WaitDir::open(&folder.join("waiting"), false) else {
             return Vec::new();
         };
@@ -4861,6 +5214,10 @@ mod sys {
             .map_or(0, |d| d.as_nanos());
         let mut names = waiting.names();
         names.sort();
+        names.retain(|n| {
+            super::waiter_pid(n).is_some() && matches!(is_held_in(&waiting, n), Ok(true))
+        });
+        let reasons = ctx.and_then(|c| wait_reasons(folder, &waiting, &names, c));
         names
             .into_iter()
             .filter_map(|n| {
@@ -4870,17 +5227,147 @@ mod sys {
                 }
                 let note = rank_note_in(&waiting, &n);
                 let (priority, reason, aged) = super::waiter_view(&n, note.as_ref());
+                // What the run waits for (card C-790), next to its place in the queue (`reason`).
+                let (wait_kind, wait_reason) = reasons
+                    .as_ref()
+                    .and_then(|r| r.get(n.as_str()))
+                    .map_or((Value::Null, Value::Null), |(k, l)| (json!(k), json!(l)));
                 Some(json!({
                     "pid": pid,
                     "wait_secs": super::waiter_wait_secs(&n, now_ns),
                     "max": waiter_max(&n),
                     "priority": priority,
+                    "size_band": super::waiter_band(&n),
                     "card": note.and_then(|r| r.card),
                     "reason": reason,
                     "aged": aged,
+                    "reason_kind": wait_kind,
+                    "wait_reason": wait_reason,
                 }))
             })
             .collect()
+    }
+
+    /// What `heavy-slot-status` needs to tell a waiter what it waits for (card C-790): the
+    /// machine's slot count, the project cap, the 1-minute load reading with its limit and
+    /// percentage, and the CPU reading with its floor. The load rule reads the 1-minute average
+    /// only; the 5- and 15-minute ones are never looked at.
+    pub(super) struct ReasonCtx {
+        pub(super) machine_max: usize,
+        pub(super) cap: usize,
+        pub(super) cores: u64,
+        /// `(load now, limit, percent)` while the load is over its limit.
+        pub(super) load_over: Option<(f64, f64, u64)>,
+        /// `(free percent, floor percent)` while the CPU is below its floor.
+        pub(super) cpu_low: Option<(u64, u64)>,
+    }
+
+    /// For every live waiter in `names` (oldest first) the reason it is still queued, as `(kind,
+    /// one line)`: `ready` (a slot is its to take at the next look), `cpu` or `load` (the machine
+    /// holds it back although a slot is its to take), `project_cap` (its project already holds
+    /// the cap), `queue` (the free slots go to earlier waiters first), `own_max` (every slot of
+    /// its own `--max` is held while the machine has others) or `slots_held` (every slot it may
+    /// use is held). It reads the slots, the waiting notes and the slot records the way the
+    /// waiting run decides ([`share_out`] over the same free slots, notes and project counts),
+    /// and writes nothing; `None` when the folder cannot be read, which leaves the reasons null.
+    fn wait_reasons(
+        folder: &Path,
+        waiting: &WaitDir,
+        names: &[String],
+        ctx: &ReasonCtx,
+    ) -> Option<HashMap<String, (&'static str, String)>> {
+        if ctx.machine_max == 0 || names.is_empty() {
+            return None;
+        }
+        let widest = names
+            .iter()
+            .filter_map(|n| waiter_max(n))
+            .max()
+            .unwrap_or(0)
+            .max(ctx.machine_max);
+        let free = free_slots(folder, widest).ok()?;
+        let counts = held_project_counts(folder, widest, &free);
+        let notes: HashMap<String, super::QueueNote> = names
+            .iter()
+            .map(|n| {
+                let mut bytes = Vec::new();
+                if let Ok(mut f) = open_plain_in(waiting, n, false, false) {
+                    let _ = f.read_to_end(&mut bytes);
+                }
+                (n.clone(), super::parse_queue_note(&bytes))
+            })
+            .collect();
+        let machine = ctx.machine_max;
+        let mut out = HashMap::new();
+        for (ahead, name) in names.iter().enumerate() {
+            let landing = notes.get(name).is_some_and(|n| n.landing);
+            let lane_end = if !landing && machine >= 2 {
+                machine - 1
+            } else {
+                machine
+            };
+            let end = waiter_max(name).unwrap_or(lane_end);
+            let share = share_out(free.clone(), names, &notes, name, &counts, ctx.cap);
+            let usable: Vec<usize> = share.left.iter().copied().filter(|i| *i < end).collect();
+            let answer = if !usable.is_empty() {
+                if share.blocked {
+                    (
+                        "project_cap",
+                        format!(
+                            "its project already holds {} slot(s), the most one project may hold (half of the machine's {machine})",
+                            ctx.cap
+                        ),
+                    )
+                } else if let Some((f, floor)) = ctx.cpu_low {
+                    (
+                        "cpu",
+                        format!(
+                            "cpu free {f}% is below {floor}% ({} cores); a slot is free for it",
+                            ctx.cores
+                        ),
+                    )
+                } else if let Some((l, limit, pct)) = ctx.load_over {
+                    (
+                        "load",
+                        format!(
+                            "the 1-minute load {l:.2} is above {limit:.2} ({pct}% of {} cores); a slot is free for it and no new run starts until the load falls",
+                            ctx.cores
+                        ),
+                    )
+                } else {
+                    (
+                        "ready",
+                        "a slot is free for it and it starts at its next look".to_string(),
+                    )
+                }
+            } else if free.iter().any(|i| *i < end) {
+                (
+                    "queue",
+                    format!("{ahead} earlier waiter(s) take the free slot(s) first, oldest first"),
+                )
+            } else if end < lane_end && free.iter().any(|i| *i >= end && *i < lane_end) {
+                (
+                    "own_max",
+                    format!(
+                        "its own --max {end} is full: all {end} slot(s) it may use are held while the machine has {machine}"
+                    ),
+                )
+            } else if lane_end < machine && free.contains(&lane_end) {
+                (
+                    "slots_held",
+                    format!(
+                        "all {lane_end} slot(s) a lane may use are held; the top slot is kept for the landing"
+                    ),
+                )
+            } else {
+                (
+                    "slots_held",
+                    format!("all {machine} slot(s) of the machine are held"),
+                )
+            };
+            out.insert(name.clone(), answer);
+        }
+        Some(out)
     }
 
     /// The slots held now (their records, each with `alive`) and slot paths that are not plain
@@ -4920,9 +5407,6 @@ mod sys {
         // is a link or a file, or missing, counts zero and nothing behind a link is read.
         let stale_waiting = WaitDir::open(&folder.join("waiting"), false)
             .map_or(0, |w| stale_waiters(&w, "").len());
-        // The callers in the queue now and how long each has waited (card C-841, C-803
-        // criterion 6); a waiting folder that is not a real folder lists none.
-        let waiting_now = waiting_entries(folder);
         // The cap a command under a slot gets, from the slot count of `limits.json` (or the
         // default); `null` when that file cannot be used, since acquire refuses then too.
         // The same slot count is the machine's total (`machine_max`), the slot kept for the landing
@@ -4996,6 +5480,31 @@ mod sys {
                     Value::Null,
                 ),
             };
+        // The callers in the queue now, how long each has waited and what each waits for (card
+        // C-841, C-803 criterion 6, card C-790); a waiting folder that is not a real folder lists
+        // none, and a limits file that cannot be used leaves the reasons `null`.
+        let reason_ctx = limits_read.as_ref().ok().map(|file| {
+            let slots = file.as_ref().map_or(super::DEFAULT_MAX, |f| f.slots());
+            let pct = file
+                .as_ref()
+                .map_or(DEFAULT_LIMITS.max_load_pct, |f| f.load_pct());
+            let floor = file
+                .as_ref()
+                .and_then(|f| f.min_cpu_free_pct)
+                .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
+            let limit = load_limit(cores, pct);
+            ReasonCtx {
+                machine_max: slots,
+                cap: super::project_cap(slots),
+                cores,
+                load_over: match (load1, limit) {
+                    (Some(l), Some(m)) if load_is_over(load1, limit) => Some((l, m, pct)),
+                    _ => None,
+                },
+                cpu_low: cpu_free.filter(|f| *f < floor).map(|f| (f, floor)),
+            }
+        });
+        let waiting_now = waiting_entries(folder, reason_ctx.as_ref());
         let (build_jobs_cap, min_cpu_free_pct, machine_max, reserved_slot, project_cap) =
             match limits_read {
                 Ok(file) => {
@@ -8424,7 +8933,7 @@ mod priority_tests {
         put(&ranked(CLASS_P0, T, 46, 2), "", false);
         put("junk", "", true);
 
-        let list = waiting_entries(d.path());
+        let list = waiting_entries(d.path(), None);
         let pids: Vec<i64> = list.iter().map(|e| e["pid"].as_i64().unwrap()).collect();
         assert_eq!(pids, vec![45, 42, 43, 41, 44], "{list:?}");
         let at = |pid: i64| list.iter().find(|e| e["pid"] == pid).unwrap().clone();
@@ -8474,5 +8983,310 @@ mod priority_tests {
             "{e}"
         );
         assert!(reason(&e).contains("arrival order"), "{e}");
+    }
+}
+
+/// SPEC-20261219-queue-size-order: the size band inside a class of the waiting name.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::sys::{waiter_max, waiting_entries};
+    use super::{
+        aged_name, announce_targets, class_with_band, parse_machine, queue_note_ranked,
+        request_targets, size_band, take_targets, waiter_band, waiter_class, waiter_pid,
+        waiter_wait_secs, waiting_name, CardRank, BAND_EDGES, BAND_UNKNOWN, CLASS_LANDING,
+        CLASS_P0, CLASS_P1, CLASS_P2,
+    };
+
+    /// A fixed arrival in nanoseconds and one millisecond.
+    const T: u128 = 1_795_747_522_123_456_789;
+    const MS: u128 = 1_000_000;
+
+    /// The name of a ranked waiter of `class` in size band `band`.
+    fn banded(class: u8, band: u8, at: u128, pid: u32) -> String {
+        waiting_name(false, Some(class_with_band(class, band)), at, pid, 2)
+    }
+
+    /// SPEC-20261219-queue-size-order AC-2 (REQ-3, REQ-4, REQ-5, REQ-7): sorted as text, the
+    /// names keep landing < p0 < p1 < p2 < unranked whatever the bands, a smaller band goes first
+    /// inside a class whatever the arrival, and one band keeps the arrival order.
+    #[test]
+    fn size_u1_names_sort_by_class_then_band_then_arrival() {
+        // The largest band of a class stays below the smallest band of the next class.
+        const {
+            assert!(CLASS_P0 + 9 < CLASS_P1 && CLASS_P1 + 9 < CLASS_P2 && CLASS_P2 + 9 < 40);
+            assert!(CLASS_LANDING + 9 < CLASS_P0);
+        }
+        let landing = waiting_name(true, Some(class_with_band(CLASS_P0, 0)), T + 9 * MS, 1, 3);
+        let unranked = waiting_name(false, None, T, 2, 2);
+        // The arrival order is the reverse of the expected queue order: the later the arrival,
+        // the earlier the name must sort, so only the class and the band can decide.
+        let mut arrival = T + 20 * MS;
+        let mut want = vec![landing.clone()];
+        let mut mixed = vec![unranked.clone()];
+        for (class, bands) in [
+            (CLASS_P0, [0u8, 4, 9]),
+            (CLASS_P1, [0, 4, 9]),
+            (CLASS_P2, [0, 4, 9]),
+        ] {
+            for band in bands {
+                arrival -= MS;
+                let name = banded(
+                    class,
+                    band,
+                    arrival,
+                    10 + u32::from(class) + u32::from(band),
+                );
+                want.push(name.clone());
+                mixed.push(name);
+            }
+        }
+        want.push(unranked);
+        mixed.push(landing);
+        mixed.sort();
+        assert_eq!(mixed, want);
+        // One band keeps the arrival order, and a smaller band passes an earlier arrival.
+        let first = banded(CLASS_P1, 3, T, 31);
+        let second = banded(CLASS_P1, 3, T + MS, 32);
+        let smaller_later = banded(CLASS_P1, 2, T + 5 * MS, 33);
+        let mut v = vec![second.clone(), smaller_later.clone(), first.clone()];
+        v.sort();
+        assert_eq!(v, vec![smaller_later, first, second]);
+        // The class readers see the class under every band, and the band reader the band.
+        for (class, label) in [(CLASS_P0, "p0"), (CLASS_P1, "p1"), (CLASS_P2, "p2")] {
+            for band in 0..=9u8 {
+                let name = banded(class, band, T, 7);
+                assert_eq!(
+                    waiter_class(&name),
+                    Some(class),
+                    "{label} band {band}: {name}"
+                );
+                assert_eq!(
+                    waiter_band(&name),
+                    Some(band),
+                    "{label} band {band}: {name}"
+                );
+            }
+        }
+        // The landing and an unranked name have no band; a class value outside p0 to p2 plus a
+        // band is no class, so it keeps the unranked name.
+        assert_eq!(waiter_band(&waiting_name(true, None, T, 8, 3)), None);
+        assert_eq!(waiter_band(&waiting_name(false, None, T, 9, 2)), None);
+        for odd in [5u8, 40, 49] {
+            let name = waiting_name(false, Some(odd), T, 6, 2);
+            assert!(name.starts_with("01"), "{odd}: {name}");
+        }
+        // An aged waiter takes the p0 place with band 0 and its own first arrival, whatever its
+        // class and band was; only a p0 waiter in band 0 is already there and never ages.
+        let at_us = T / 1_000;
+        let want_aged = format!(
+            "{:020}-34-2",
+            u128::from(CLASS_P0) * super::ARRIVAL_US_LIMIT + at_us
+        );
+        for (class, band) in [(CLASS_P1, 0u8), (CLASS_P1, 9), (CLASS_P2, 5), (CLASS_P0, 7)] {
+            let name = banded(class, band, T + 3 * MS, 34);
+            assert_eq!(
+                aged_name(&name, at_us),
+                Some(want_aged.clone()),
+                "{class} {band}"
+            );
+        }
+        assert_eq!(aged_name(&banded(CLASS_P0, 0, T, 34), at_us), None);
+        assert_eq!(aged_name(&waiting_name(true, None, T, 35, 3), at_us), None);
+    }
+
+    /// SPEC-20261219-queue-size-order AC-3 (REQ-1, REQ-2): the announced count gives the band of
+    /// that one request; a missing count gives the largest band; the band edges are exact.
+    #[test]
+    fn size_u2_an_announced_count_gives_the_band_and_a_missing_one_the_largest() {
+        // No count: the largest band, and no measured count reaches it.
+        assert_eq!(size_band(None), BAND_UNKNOWN);
+        assert_eq!(BAND_UNKNOWN, 9);
+        assert!(size_band(Some(usize::MAX)) < BAND_UNKNOWN);
+        assert_eq!(size_band(Some(0)), 0);
+        // Every edge: the last count below it stays, the count at it moves up one band.
+        let mut last = 0;
+        for (i, edge) in BAND_EDGES.iter().enumerate() {
+            let below = size_band(Some(edge - 1));
+            let at = size_band(Some(*edge));
+            assert_eq!((below, at), (i as u8, i as u8 + 1), "edge {edge}");
+            assert!(*edge > last, "the edges rise: {edge} after {last}");
+            last = *edge;
+        }
+        // One request: the count is read once; a later request without one finds none.
+        assert_eq!(take_targets(), None);
+        announce_targets(150);
+        assert_eq!(request_targets(), Some(150));
+        assert_eq!(request_targets(), None);
+        announce_targets(3);
+        announce_targets(40);
+        assert_eq!(take_targets(), Some(40), "the latest announcement stands");
+        assert_eq!(take_targets(), None);
+        // `check affected` announces the count of its plan right before it asks for the slot, and
+        // the `targets=` word of its summary line is the same number (`sel.rust.len()`).
+        let source = include_str!("check_affected.rs");
+        let announce = source
+            .find("crate::heavy_slot::announce_targets(targets);")
+            .expect("hold_slot announces the count");
+        let ask = source[announce..]
+            .find("crate::heavy_slot::hold_ordered(")
+            .expect("the slot is asked after the announcement");
+        assert!(ask < 400, "the announcement is the line before the request");
+        assert!(source.contains("hold_slot(opts, &out, dir, sel.rust.len())"));
+        assert!(source.contains("targets: sel.rust.len(),"));
+        // A debug build injects the count through the machine; a bad value is no count.
+        assert_eq!(parse_machine("free_gb=1,targets=118").targets, Some(118));
+        assert_eq!(parse_machine("free_gb=1,targets=x").targets, None);
+        assert_eq!(parse_machine("free_gb=1").targets, None);
+    }
+
+    /// SPEC-20261219-queue-size-order AC-6 (REQ-9, REQ-10): `status` shows the band read from the
+    /// name beside the priority, and a name with a band keeps the three digit-only parts that the
+    /// slot rules and the wait reader take.
+    #[test]
+    fn size_u3_status_shows_the_band_and_the_name_keeps_its_shape() {
+        use serde_json::Value;
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let waiting = d.path().join("waiting");
+        std::fs::create_dir(&waiting).unwrap();
+        let mut open = Vec::new();
+        let mut put = |name: &str, note: &str| {
+            let mut f = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(waiting.join(name))
+                .unwrap();
+            f.write_all(note.as_bytes()).unwrap();
+            f.try_lock().unwrap();
+            open.push(f);
+        };
+        let rank = |class: u8| CardRank {
+            card: "C-12".to_string(),
+            class,
+        };
+        let p1_band6 = banded(CLASS_P1, 6, T, 51);
+        put(
+            &p1_band6,
+            &queue_note_ranked(None, false, Some(&rank(CLASS_P1))),
+        );
+        let p0_unknown = banded(CLASS_P0, 9, T + MS, 52);
+        put(
+            &p0_unknown,
+            &queue_note_ranked(None, false, Some(&rank(CLASS_P0))),
+        );
+        let unranked = waiting_name(false, None, T, 53, 2);
+        put(&unranked, "");
+        let landing = waiting_name(true, None, T, 54, 3);
+        put(&landing, "");
+        let list = waiting_entries(d.path(), None);
+        let at = |pid: i64| list.iter().find(|e| e["pid"] == pid).unwrap().clone();
+        let e = at(51);
+        assert_eq!(
+            (&e["priority"], &e["size_band"]),
+            (&Value::from("p1"), &Value::from(6)),
+            "{e}"
+        );
+        let e = at(52);
+        assert_eq!(
+            (&e["priority"], &e["size_band"]),
+            (&Value::from("p0"), &Value::from(9)),
+            "{e}"
+        );
+        for pid in [53, 54] {
+            let e = at(pid);
+            assert!(e["size_band"].is_null(), "no band for pid {pid}: {e}");
+        }
+        // The shape: 20 digits, the pid and the end, and the readers of the slot rules take it.
+        for name in [&p1_band6, &p0_unknown] {
+            let parts: Vec<&str> = name.split('-').collect();
+            assert_eq!(parts.len(), 3, "{name}");
+            assert!(
+                parts[0].len() == 20 && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+            );
+            assert_eq!(waiter_max(name), Some(2), "{name}");
+        }
+        assert_eq!(waiter_pid(&p1_band6), Some(51));
+        // The wait is read from the arrival digits under every band.
+        let now = T + 90_000_000_000;
+        for band in 0..=9u8 {
+            let name = banded(CLASS_P2, band, T, 55);
+            assert_eq!(waiter_wait_secs(&name, now), Some(90), "band {band}");
+        }
+    }
+}
+
+/// SPEC-20261218-batch-slot-idle-release REQ-4, REQ-5, REQ-6: the record states the phase of
+/// its holder, a record without one reads as before, and a slot whose holder let it go is no
+/// held run although the holder's process lives on.
+#[cfg(all(test, unix))]
+mod phase_tests {
+    use super::sys::held_entry_with;
+    use super::{hold_ordered, status, Limits, DEFAULT_LIMITS, PHASE_CHECKING};
+    use serde_json::Value;
+    use std::path::Path;
+
+    const NO_FLOOR: Limits = Limits {
+        min_free_gb: 0,
+        ..DEFAULT_LIMITS
+    };
+
+    #[test]
+    fn a_record_states_its_phase_and_an_old_record_without_one_reads_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("slots");
+        let mut sink = std::io::sink();
+        let held = hold_ordered(
+            &folder,
+            2,
+            "lane",
+            &["true".into()],
+            NO_FLOOR,
+            &mut sink,
+            false,
+        )
+        .unwrap();
+        let answer = status(&folder).unwrap();
+        let entry = &answer["held"][0];
+        assert_eq!(
+            entry["phase"],
+            serde_json::json!(PHASE_CHECKING),
+            "{answer}"
+        );
+        assert_eq!(entry["name"], serde_json::json!("lane"), "{answer}");
+        drop(held);
+        // An earlier build's record has no phase: the key reads null and nothing else changes.
+        let old = held_entry_with(
+            Some(br#"{"name":"x","pid":1,"started_unix":1,"kind":"queued"}"#.to_vec()),
+            Path::new("slot-0"),
+            |_| None,
+        );
+        assert_eq!(old["phase"], Value::Null, "{old}");
+        assert_eq!(old["kind"], serde_json::json!("queued"), "{old}");
+    }
+
+    #[test]
+    fn status_never_counts_an_ended_check_as_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("slots");
+        let mut sink = std::io::sink();
+        let held = hold_ordered(
+            &folder,
+            2,
+            "batch",
+            &["true".into()],
+            NO_FLOOR,
+            &mut sink,
+            true,
+        )
+        .unwrap();
+        assert_eq!(status(&folder).unwrap()["heavy_runs"], serde_json::json!(1));
+        // The holder's process (this test) lives on, but its check is over and it gave the slot
+        // back: the record file still names this live process, and no run is held.
+        drop(held);
+        let after = status(&folder).unwrap();
+        assert_eq!(after["heavy_runs"], serde_json::json!(0), "{after}");
+        assert!(after["held"].as_array().unwrap().is_empty(), "{after}");
     }
 }

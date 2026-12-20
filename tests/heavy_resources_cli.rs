@@ -3074,8 +3074,18 @@ fn res_ac10_check_fast_writes_the_settings_line_after_the_taken_line() {
     assert!(!settings.contains(" exited "), "{log}");
 }
 
-#[test]
-fn res_ac10_audit_prep_writes_the_settings_line_after_the_taken_line() {
+/// One `audit-prep` run in a throwaway repository with a fake `cargo`, the machine text being
+/// `machine`. The folders stay alive with the struct so the caller can read the slot log.
+struct AuditPrepRun {
+    out: Output,
+    root: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+    _slots: tempfile::TempDir,
+    _tools: tempfile::TempDir,
+    _home: tempfile::TempDir,
+}
+
+fn audit_prep_run(machine: &str) -> AuditPrepRun {
     // The audit-prep fixture of the floor tests: a one-commit repository and a fake `cargo`.
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap().join("repo");
@@ -3106,7 +3116,7 @@ fn res_ac10_audit_prep_writes_the_settings_line_after_the_taken_line() {
         .env("PATH", &path)
         .env("CARGO", tools.path().join("cargo"))
         .env("FAKE_CALLS", tools.path().join("calls.log"))
-        .env("MOAI_TEST_MACHINE", ROOMY)
+        .env("MOAI_TEST_MACHINE", machine)
         .args(["audit-prep", "C-1", "--head", &head, "--project"])
         .arg(&root)
         .arg("--slot-dir")
@@ -3115,11 +3125,27 @@ fn res_ac10_audit_prep_writes_the_settings_line_after_the_taken_line() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    AuditPrepRun {
+        out,
+        root,
+        _dir: dir,
+        _slots: slots,
+        _tools: tools,
+        _home: home,
+    }
+}
+
+// SPEC-20261128-resource-defaults AC-10: the settings line follows the taken line. The disk
+// share is injected (`free_pct=50`), so the host's own free disk never decides the result.
+#[test]
+fn res_ac10_audit_prep_writes_the_settings_line_after_the_taken_line() {
+    let run = audit_prep_run(&format!("{ROOMY},free_pct=50"));
+    let (out, root) = (&run.out, &run.root);
     assert!(
         out.status.success(),
         "{} / {}",
         String::from_utf8_lossy(&out.stdout),
-        said(&out)
+        said(out)
     );
     let log =
         read_text(&root.join(".claude/worktrees/audit-1/target/audit-prep-C-1.heavy-slot.log"));
@@ -3134,6 +3160,46 @@ fn res_ac10_audit_prep_writes_the_settings_line_after_the_taken_line() {
         "{log}"
     );
     assert!(!settings.contains(" exited "), "{log}");
+}
+
+// C-1148: the injected free share passes the 10 percent floor of a slot add when it is over it.
+#[test]
+fn res_floor_an_injected_free_share_over_the_floor_lets_audit_prep_add_the_slot() {
+    let run = audit_prep_run(&format!("{ROOMY},free_pct=50"));
+    assert!(
+        run.out.status.success(),
+        "{} / {}",
+        String::from_utf8_lossy(&run.out.stdout),
+        said(&run.out)
+    );
+    assert!(
+        run.root.join(".claude/worktrees/audit-1").is_dir(),
+        "the slot was not added: {}",
+        said(&run.out)
+    );
+}
+
+// C-1148: the injected free share under the 10 percent floor refuses the slot add, and the
+// refusal names the injected value, not the host's.
+#[test]
+fn res_floor_an_injected_free_share_under_the_floor_refuses_audit_prep() {
+    let run = audit_prep_run(&format!("{ROOMY},free_pct=9"));
+    assert!(
+        !run.out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.out.stdout)
+    );
+    assert!(
+        said(&run.out).contains(
+            "free disk under the floor: limit 10 percent, free 9 percent; nothing was added"
+        ),
+        "{}",
+        said(&run.out)
+    );
+    assert!(
+        !run.root.join(".claude/worktrees/audit-1").exists(),
+        "a refused add left the slot folder"
+    );
 }
 
 #[test]

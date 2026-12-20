@@ -84,10 +84,14 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         .flatten()
         .filter(|c| c["action"] == "remove")
         .filter_map(|c| {
+            // One shell word: a path with a space, a quote or `$` must reach the apply whole.
             Some(format!(
-                "--line {}:{} ",
-                c["path"].as_str()?,
-                c["line_digest"].as_str()?
+                "--line {} ",
+                moai_cli::leader_pulse::shell_word(&format!(
+                    "{}:{}",
+                    c["path"].as_str()?,
+                    c["line_digest"].as_str()?
+                ))
             ))
         })
         .collect();
@@ -99,7 +103,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         cursor_part,
         lines,
         answer["plan_digest"].as_str().unwrap_or_default(),
-        args.project.display(),
+        moai_cli::leader_pulse::shell_word(&args.project.display().to_string()),
     ));
     Ok(answer)
 }

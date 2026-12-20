@@ -21,7 +21,10 @@
       "--effort",
       "medium"
     ],
-    "env_keys": [],
+    "env_keys": [
+      "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+      "BASH_MAX_TIMEOUT_MS"
+    ],
     "notes": [],
     "host_loaded": false,
     "executed": false

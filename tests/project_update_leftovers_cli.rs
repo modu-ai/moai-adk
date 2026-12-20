@@ -1311,6 +1311,38 @@ fn leftover_apply_never_opens_a_secret_shaped_name() {
     }
 }
 
+/// AC-8 (REQ-10): the plan fact of a folder does not show a secret-shaped entry name, says how
+/// many it hides, and a folder without such a name reads exactly as before.
+#[test]
+fn leftover_plan_fact_hides_secret_shaped_names_and_counts_them() {
+    let fx = settled();
+    fx.write(&format!("{BACKUPS}note.txt"), "an earlier backup\n");
+    fx.write(&format!("{BACKUPS}.env"), "TOKEN=1\n");
+    fx.write(&format!("{BACKUPS}id_rsa"), "key material");
+    let plan = fx.update_plan();
+    let fact = entry(&plan, BACKUPS)["fact"].as_str().unwrap().to_string();
+    assert!(
+        fact.contains("note.txt"),
+        "an ordinary name is shown: {fact}"
+    );
+    for hidden in [".env", "id_rsa"] {
+        assert!(!fact.contains(hidden), "{hidden} is shown: {fact}");
+    }
+    assert!(
+        fact.contains("3 entries") && fact.contains("2 secret-shaped names"),
+        "the fact counts the hidden names: {fact}"
+    );
+
+    let plain = settled();
+    plain.write(&format!("{BACKUPS}note.txt"), "an earlier backup\n");
+    let plan = plain.update_plan();
+    let fact = entry(&plan, BACKUPS)["fact"].as_str().unwrap().to_string();
+    assert!(
+        fact.contains("still holds 1 entries (note.txt)") && !fact.contains("secret-shaped"),
+        "a folder with no secret-shaped name reads as before: {fact}"
+    );
+}
+
 /// AC-11 (REQ-22): the printed undo order has no `leftovers` row before an apply, starts with it
 /// after one (the row runs as printed) and drops it again once the receipt is reverted.
 #[test]

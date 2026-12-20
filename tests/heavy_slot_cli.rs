@@ -1371,6 +1371,122 @@ fn a_machine_over_the_limits_starts_nothing() {
     }
 }
 
+/// SPEC-20261217-check-tool-rules REQ-5..REQ-7: while the user's live process count reaches
+/// `limit * max_proc_pct / 100` of the user's process limit a slot refuses like the disk rule,
+/// naming the measured count and the limit; under the line, without the key, and without the
+/// readings the run starts.
+#[test]
+fn a_machine_at_the_process_limit_starts_nothing_with_the_key() {
+    let m = tempfile::tempdir().unwrap();
+    let ran = m.path().join("ran");
+    let touch = format!("touch '{}'", ran.display());
+    for (machine, file, starts, says) in [
+        (
+            "free_gb=1000,swap_pct=0,procs=390,proc_limit=400",
+            Some(r#"{"max_proc_pct":90}"#),
+            false,
+            "user processes 390 of the limit 400",
+        ),
+        (
+            // 90% of 400 is 360: exactly at the line refuses (REQ-5 says "reaches").
+            "free_gb=1000,swap_pct=0,procs=360,proc_limit=400",
+            Some(r#"{"max_proc_pct":90}"#),
+            false,
+            "reach the max_proc_pct 90% line of 360",
+        ),
+        (
+            // One under the line starts.
+            "free_gb=1000,swap_pct=0,procs=359,proc_limit=400",
+            Some(r#"{"max_proc_pct":90}"#),
+            true,
+            "",
+        ),
+        (
+            // The key absent keeps the rule off (REQ-7).
+            "free_gb=1000,swap_pct=0,procs=399,proc_limit=400",
+            None,
+            true,
+            "",
+        ),
+        (
+            // A machine that gives no readings keeps the rule off (REQ-6).
+            "free_gb=1000,swap_pct=0",
+            Some(r#"{"max_proc_pct":90}"#),
+            true,
+            "",
+        ),
+    ] {
+        let _ = fs::remove_file(&ran);
+        let d = tempfile::tempdir().unwrap();
+        let slots = d.path().join("slots");
+        if let Some(body) = file {
+            fs::create_dir_all(&slots).unwrap();
+            fs::write(slots.join("limits.json"), body).unwrap();
+        }
+        let mut c = Command::new(EXE);
+        c.env("MOAI_TEST_MACHINE", machine)
+            .args([
+                "heavy-slot-acquire",
+                "--max",
+                "1",
+                "--name",
+                "lane-l",
+                "--dir",
+            ])
+            .arg(&slots)
+            .args(["--", "sh", "-c", &touch]);
+        let out = run(c);
+        if starts {
+            assert_eq!(out.status.code(), Some(0), "{machine}: {}", text(&out));
+            assert!(ran.exists(), "{machine}");
+        } else {
+            assert_eq!(out.status.code(), Some(75), "{machine}: {}", text(&out));
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains(says), "{machine}: {err}");
+            assert!(err.contains("lane-l not started"), "{machine}: {err}");
+            assert!(!ran.exists(), "{machine}: ran anyway");
+            // The folder may hold the limits file itself; the refusal must have taken no
+            // slot and created no waiting folder.
+            assert!(
+                !slots.join("slot-1").exists() && !slots.join("waiting").exists(),
+                "{machine}: slot folder used"
+            );
+        }
+    }
+}
+
+/// SPEC-20261217-check-tool-rules REQ-7: a `max_proc_pct` that is not a whole number from 0 to
+/// 100 is refused before anything runs, like the other keys, and the refusal names the key.
+#[test]
+fn a_bad_max_proc_pct_refuses_the_settings() {
+    for body in [
+        r#"{"max_proc_pct":101}"#,
+        r#"{"max_proc_pct":-5}"#,
+        r#"{"max_proc_pct":"high"}"#,
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let slots = d.path().join("slots");
+        fs::create_dir_all(&slots).unwrap();
+        fs::write(slots.join("limits.json"), body).unwrap();
+        let mut c = Command::new(EXE);
+        c.env("MOAI_TEST_MACHINE", "free_gb=1000")
+            .args([
+                "heavy-slot-acquire",
+                "--max",
+                "1",
+                "--name",
+                "lane-l",
+                "--dir",
+            ])
+            .arg(&slots)
+            .args(["--", "true"]);
+        let out = run(c);
+        assert_eq!(out.status.code(), Some(125), "{body}: {}", text(&out));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("max_proc_pct"), "{body}: {err}");
+    }
+}
+
 /// SPEC-20261121-moai-name slice 3: the machine seam is `MOAI_TEST_MACHINE`; the earlier name
 /// (the same words with `CLI_` in front of `TEST_`) is read nowhere. A starved machine given
 /// under the new name refuses the run and the refusal shows the number; the same value given
@@ -4167,8 +4283,10 @@ fn prio_c1_a_later_p0_waiter_runs_before_an_earlier_p2_and_an_unranked_one() {
     });
     let pid = |tag: &str| callers.iter().find(|(t, _)| *t == tag).unwrap().1.id();
     // The names carry the class, and sorted as text they put p0 first and the unranked last.
-    assert!(waiting_name_of(d.path(), pid("p0")).starts_with("0010"));
-    assert!(waiting_name_of(d.path(), pid("p2")).starts_with("0030"));
+    // A caller that tells no target count queues in the last size band of its class
+    // (SPEC-20261219-queue-size-order), so the class is the first three digits.
+    assert!(waiting_name_of(d.path(), pid("p0")).starts_with("001"));
+    assert!(waiting_name_of(d.path(), pid("p2")).starts_with("003"));
     assert!(waiting_name_of(d.path(), pid("none")).starts_with("01"));
     let by_name: Vec<u32> = waiting_names(d.path())
         .iter()
@@ -4221,7 +4339,7 @@ fn prio_c1b_the_classes_run_p0_then_p1_then_p2_and_a_class_keeps_its_arrival_ord
         by_name,
         [pid("p0-first"), pid("p0-second"), pid("p1"), pid("p2")]
     );
-    for (tag, class) in [("p0-first", "0010"), ("p0-second", "0010"), ("p1", "0020")] {
+    for (tag, class) in [("p0-first", "001"), ("p0-second", "001"), ("p1", "002")] {
         let name = waiting_name_of(d.path(), pid(tag));
         assert!(name.starts_with(class), "{tag}: {name}");
     }
@@ -4338,7 +4456,7 @@ fn prio_c5_a_p0_waiter_is_held_back_while_the_load_is_over_the_limit() {
     );
     let names = waiting_names(d.path());
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("0010"), "{names:?}");
+    assert!(names[0].starts_with("001"), "{names:?}");
     fs::write(&machine, p0("2.0")).unwrap();
     wait_for("the p0 command started once the load fell", || {
         started.exists()
@@ -4496,7 +4614,7 @@ fn prio_c8_status_shows_priority_card_and_reason_of_each_waiter() {
 /// C-945 criterion 2 (C10): with `MOAI_TEST_MACHINE` set the ledger is never read, so a caller
 /// that runs in a checkout of this repository and names no `card` and `priority` queues unranked
 /// (a name that starts `01`), whatever card the real ledger holds for that checkout. Only the two
-/// keys together, with a priority from p0 to p2, rank it (a name that starts `0010`).
+/// keys together, with a priority from p0 to p2, rank it (a name that starts `001`).
 #[test]
 fn prio_c10_a_machine_without_the_rank_keys_queues_unranked_inside_a_checkout() {
     let d = tempfile::tempdir().unwrap();
@@ -4509,7 +4627,7 @@ fn prio_c10_a_machine_without_the_rank_keys_queues_unranked_inside_a_checkout() 
         ("card-only", format!("{ROOMY},card=C-12"), "01"),
         ("priority-only", format!("{ROOMY},priority=p0"), "01"),
         ("p3", ranked_machine("C-12", "p3"), "01"),
-        ("card-and-p0", ranked_machine("C-12", "p0"), "0010"),
+        ("card-and-p0", ranked_machine("C-12", "p0"), "001"),
     ];
     let mut callers = Vec::new();
     for (i, (tag, machine, _)) in plan.iter().enumerate() {
@@ -4666,7 +4784,8 @@ fn prio_c7_a_waiter_past_the_age_cap_takes_the_p0_place_and_keeps_its_arrival() 
         ("aged", format!("{ROOMY},age_cap_secs=2")),
         (
             "p0",
-            format!("{},age_cap_secs=2", ranked_machine("C-12", "p0")),
+            // A small plan puts it in p0 band 0, the one place that never ages.
+            format!("{},age_cap_secs=2", sized_ranked_machine("C-12", "p0", 10)),
         ),
         ("late", ROOMY.to_string()),
     ];
@@ -4702,7 +4821,7 @@ fn prio_c7_a_waiter_past_the_age_cap_takes_the_p0_place_and_keeps_its_arrival() 
     });
     assert_one_file_per_waiter(d.path(), &[aged, p0, late]);
     assert!(waiting_name_of(d.path(), aged).starts_with("0010"));
-    assert!(waiting_name_of(d.path(), p0).starts_with("0010"));
+    assert!(waiting_name_of(d.path(), p0).starts_with("001"));
     assert!(
         waiting_name_of(d.path(), late).starts_with("01"),
         "the waiter that has not reached its cap stays unranked: {:?}",
@@ -4791,7 +4910,7 @@ fn prio_c7_a_waiter_past_the_age_cap_takes_the_p0_place_and_keeps_its_arrival() 
     );
     assert_one_file_per_waiter(d.path(), &[unranked, p0]);
     assert!(waiting_name_of(d.path(), unranked).starts_with("01"));
-    assert!(waiting_name_of(d.path(), p0).starts_with("0010"));
+    assert!(waiting_name_of(d.path(), p0).starts_with("001"));
     let s = status(d.path());
     for w in s["waiting"].as_array().unwrap() {
         assert_eq!(w["aged"], false, "{s}");
@@ -4989,7 +5108,7 @@ fn prio_c9_a_caller_finds_its_card_in_the_real_ledger_and_a_failed_lookup_queues
     }
     for ((tag, c), (_, _, ranked)) in callers.iter().zip(plan.iter()) {
         let name = waiting_name_of(d.path(), c.id());
-        let prefix = if *ranked { "0010" } else { "01" };
+        let prefix = if *ranked { "001" } else { "01" };
         assert!(
             name.starts_with(prefix),
             "{tag}: {name} should start {prefix}"
@@ -5048,4 +5167,244 @@ fn prio_c9_a_caller_finds_its_card_in_the_real_ledger_and_a_failed_lookup_queues
         .filter(|p| !p.starts_with("work/") && p.contains("noledger"))
         .collect();
     assert!(made.is_empty(), "the lookup created {made:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// SPEC-20261219-queue-size-order: inside a class, a waiter with fewer planned test targets is
+// served first. A debug build takes the count from the `targets` key of `MOAI_TEST_MACHINE`
+// (the seam of the `card` and `priority` keys); a caller with no count queues in band 9.
+// ---------------------------------------------------------------------------------------------
+
+/// The machine string of a caller queued for `card` with `priority` and a plan of `targets`.
+fn sized_ranked_machine(card: &str, priority: &str, targets: u32) -> String {
+    format!("{},targets={targets}", ranked_machine(card, priority))
+}
+
+/// AC-1 (REQ-3, REQ-4, REQ-5, REQ-9): on one held slot a p1 waiter with many targets arrives
+/// first, a p1 waiter with no count second, a p1 waiter with few targets third, another with few
+/// targets fourth and a p2 waiter with the fewest targets last. A p0 waiter with many targets
+/// arrives after them all. They run p0, then p1 by band (few targets, few targets in arrival
+/// order, many targets, no count), then p2: the class decides before the band, the band before the
+/// arrival, and the arrival inside a band. Bands, from the edges of the source: 10 and 15 targets
+/// are band 0, 400 is band 8, no count is band 9.
+#[test]
+fn size_s1_a_smaller_check_runs_before_a_bigger_one_of_the_same_class() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let callers = queue_in_order(
+        d.path(),
+        m.path(),
+        &order,
+        &[
+            ("p1-big", sized_ranked_machine("C-21", "p1", 400)),
+            ("p1-unknown", ranked_machine("C-22", "p1")),
+            ("p1-small-a", sized_ranked_machine("C-23", "p1", 10)),
+            ("p1-small-b", sized_ranked_machine("C-24", "p1", 15)),
+            ("p2-tiny", sized_ranked_machine("C-30", "p2", 1)),
+            ("p0-big", sized_ranked_machine("C-10", "p0", 400)),
+        ],
+    );
+    wait_for("all six are listed as waiting", || {
+        status_waiting_pids(d.path()).len() == 6
+    });
+    let pid = |tag: &str| callers.iter().find(|(t, _)| *t == tag).unwrap().1.id();
+    for (tag, prefix) in [
+        ("p0-big", "0018"),
+        ("p1-small-a", "0020"),
+        ("p1-small-b", "0020"),
+        ("p1-big", "0028"),
+        ("p1-unknown", "0029"),
+        ("p2-tiny", "0030"),
+    ] {
+        let name = waiting_name_of(d.path(), pid(tag));
+        assert!(
+            name.starts_with(prefix),
+            "{tag}: {name} should start {prefix}"
+        );
+    }
+    let want = [
+        "p0-big",
+        "p1-small-a",
+        "p1-small-b",
+        "p1-big",
+        "p1-unknown",
+        "p2-tiny",
+    ];
+    let by_name: Vec<u32> = waiting_names(d.path())
+        .iter()
+        .map(|n| name_pid(n))
+        .collect();
+    assert_eq!(by_name, want.map(pid));
+    // `status` lists the same order and shows the band beside the priority; the waiter with no
+    // count shows band 9.
+    let s = status(d.path());
+    let listed = s["waiting"].as_array().unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|w| w["pid"].as_u64().unwrap() as u32)
+            .collect::<Vec<_>>(),
+        want.map(pid),
+        "{s}"
+    );
+    let band_of = |tag: &str| {
+        listed
+            .iter()
+            .find(|w| w["pid"].as_u64() == Some(u64::from(pid(tag))))
+            .map(|w| (w["priority"].clone(), w["size_band"].clone()))
+            .unwrap()
+    };
+    assert_eq!(band_of("p1-big"), (Value::from("p1"), Value::from(8)));
+    assert_eq!(band_of("p1-unknown"), (Value::from("p1"), Value::from(9)));
+    assert_eq!(band_of("p1-small-a"), (Value::from("p1"), Value::from(0)));
+    assert!(!order.exists(), "a waiter ran while the slot was held");
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+    assert_eq!(lines_of(&order), want);
+}
+
+/// AC-4 (REQ-6): a p1 waiter with many targets (band 8) that has queued for the age cap takes the
+/// p0 place with band 0 and its own first arrival: its waiting file keeps the sixteen arrival
+/// digits, `status` lists it in band 0, and it runs before a p0 waiter with few targets that
+/// arrived after it, though that waiter was ahead of it until the cap passed.
+#[test]
+fn size_s3_a_big_waiter_past_the_age_cap_takes_the_p0_place_in_band_0_with_its_arrival() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let plan: [(&str, String); 2] = [
+        (
+            "big",
+            format!("{},age_cap_secs=3", sized_ranked_machine("C-21", "p1", 400)),
+        ),
+        ("p0-small", sized_ranked_machine("C-10", "p0", 10)),
+    ];
+    let mut callers: Vec<(&str, Spawned)> = Vec::new();
+    for (i, (tag, machine)) in plan.iter().enumerate() {
+        let script = format!("echo '{tag}' >> '{}'", order.display());
+        callers.push((
+            *tag,
+            queued(d.path(), "1", tag, machine, m.path(), m.path(), &script),
+        ));
+        wait_for("the caller is registered", || {
+            waiting_names(d.path()).len() == i + 1
+        });
+    }
+    let (big, small) = (callers[0].1.id(), callers[1].1.id());
+    // The arrival digits of the big waiter, as they stand right after it queued.
+    let arrival = |n: &str| n.split('-').next().unwrap()[4..].to_string();
+    let first = arrival(&waiting_name_of(d.path(), big));
+    wait_for("the big waiter took the p0 place", || {
+        waiting_names(d.path())
+            .iter()
+            .any(|n| name_pid(n) == big && n.starts_with("0010"))
+    });
+    let moved = waiting_name_of(d.path(), big);
+    assert_eq!(arrival(&moved), first, "the first arrival is kept: {moved}");
+    assert_one_file_per_waiter(d.path(), &[big, small]);
+    // Band 0 of p0 against the p0 waiter that arrived later: the arrival decides.
+    let small_name = waiting_name_of(d.path(), small);
+    assert!(small_name.starts_with("0010"), "{small_name}");
+    let by_name: Vec<u32> = waiting_names(d.path())
+        .iter()
+        .map(|n| name_pid(n))
+        .collect();
+    assert_eq!(by_name, [big, small]);
+    let s = status(d.path());
+    let w = s["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["pid"].as_u64() == Some(u64::from(big)))
+        .unwrap();
+    assert_eq!(
+        (&w["priority"], &w["size_band"]),
+        (&Value::from("p0"), &Value::from(0)),
+        "{s}"
+    );
+    assert_eq!(w["aged"], true, "{s}");
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+    assert_eq!(lines_of(&order), ["big", "p0-small"]);
+}
+
+/// AC-4 (REQ-6): a p0 waiter with many targets (band 8) is not exempt from the age cap. It queues
+/// behind a p0 waiter with few targets (band 0) that arrived after it; once it has waited the cap
+/// it takes band 0 of the p0 place with its own first arrival, prints the age-cap line once, and
+/// runs first. A p0 waiter already in band 0 never ages (`prio_c7`).
+#[test]
+fn size_s4_a_p0_waiter_in_band_8_past_the_age_cap_takes_band_0_with_its_arrival() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let plan: [(&str, String); 2] = [
+        (
+            "p0-big",
+            format!("{},age_cap_secs=3", sized_ranked_machine("C-11", "p0", 400)),
+        ),
+        ("p0-small", sized_ranked_machine("C-10", "p0", 10)),
+    ];
+    let mut callers: Vec<(&str, Spawned)> = Vec::new();
+    let mut live: Vec<std::sync::mpsc::Receiver<String>> = Vec::new();
+    for (i, (tag, machine)) in plan.iter().enumerate() {
+        let script = format!("echo '{tag}' >> '{}'", order.display());
+        let mut c = queued(d.path(), "1", tag, machine, m.path(), m.path(), &script);
+        live.push(c.stdout_lines());
+        callers.push((*tag, c));
+        wait_for("the caller is registered", || {
+            waiting_names(d.path()).len() == i + 1
+        });
+    }
+    let (big, small) = (callers[0].1.id(), callers[1].1.id());
+    let arrival = |n: &str| n.split('-').next().unwrap()[4..].to_string();
+    let first = arrival(&waiting_name_of(d.path(), big));
+    let mut seen: Vec<String> = Vec::new();
+    wait_for("the big p0 waiter printed its age-cap line", || {
+        drain_lines(&live[0], &mut seen);
+        seen.iter().any(|l| l.contains("past the 3s age cap"))
+    });
+    let moved = waiting_name_of(d.path(), big);
+    assert!(moved.starts_with("0010"), "band 0 of p0: {moved}");
+    assert_eq!(arrival(&moved), first, "the first arrival is kept: {moved}");
+    assert_one_file_per_waiter(d.path(), &[big, small]);
+    assert!(waiting_name_of(d.path(), small).starts_with("0010"));
+    let by_name: Vec<u32> = waiting_names(d.path())
+        .iter()
+        .map(|n| name_pid(n))
+        .collect();
+    assert_eq!(by_name, [big, small]);
+    let s = status(d.path());
+    let w = s["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["pid"].as_u64() == Some(u64::from(big)))
+        .unwrap();
+    assert_eq!(
+        (&w["priority"], &w["size_band"]),
+        (&Value::from("p0"), &Value::from(0)),
+        "{s}"
+    );
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    let mut outs = Vec::new();
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+        outs.push(out);
+    }
+    assert_eq!(lines_with(&outs[0], "past the 3s age cap"), 1);
+    assert_eq!(lines_of(&order), ["p0-big", "p0-small"]);
 }

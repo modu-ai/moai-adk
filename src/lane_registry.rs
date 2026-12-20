@@ -119,10 +119,15 @@ fn registry_paths(project: &Path) -> Result<(PathBuf, PathBuf), String> {
 /// folder pointing at an empty registry reads as "no session".
 pub fn registry_dir_unlinked(project: &Path) -> Result<PathBuf, String> {
     let (common, dir) = registry_paths(project)?;
+    unlinked_below(&common, dir)
+}
+
+/// The link walk of [`registry_dir_unlinked`] for a registry folder already found below `common`.
+fn unlinked_below(common: &Path, dir: PathBuf) -> Result<PathBuf, String> {
     let below = dir
-        .strip_prefix(&common)
+        .strip_prefix(common)
         .map_err(|_| format!("session registry {} is not below its clone", dir.display()))?;
-    let mut at = common.clone();
+    let mut at = common.to_path_buf();
     for part in below.components() {
         at.push(part);
         refuse_symlink(&at)?;
@@ -400,7 +405,12 @@ pub fn entry_file(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
 /// that name one lane are both listed.
 pub fn session_entries(project: &Path) -> Result<Vec<SessionEntry>, String> {
     let dir = registry_dir_unlinked(project)?;
-    match fs::symlink_metadata(&dir) {
+    session_entries_in(&dir)
+}
+
+/// [`session_entries`] for a registry folder already found and link-checked.
+fn session_entries_in(dir: &Path) -> Result<Vec<SessionEntry>, String> {
+    match fs::symlink_metadata(dir) {
         Ok(m) if m.is_dir() => {}
         Ok(_) => {
             return Err(format!(
@@ -416,7 +426,7 @@ pub fn session_entries(project: &Path) -> Result<Vec<SessionEntry>, String> {
             ))
         }
     }
-    let read = fs::read_dir(&dir)
+    let read = fs::read_dir(dir)
         .map_err(|e| format!("session registry {} cannot be read: {e}", dir.display()))?;
     let mut files = Vec::new();
     for item in read {
@@ -765,7 +775,11 @@ fn check_name(name: &str) -> Result<(), String> {
 
 /// The registry folder and the held exclusive lock.
 fn open_locked(project: &Path) -> Result<(PathBuf, fs::File), String> {
-    let dir = registry_dir(project)?;
+    open_locked_in(registry_dir(project)?)
+}
+
+/// [`open_locked`] for a registry folder already found.
+fn open_locked_in(dir: PathBuf) -> Result<(PathBuf, fs::File), String> {
     refuse_symlink(&dir)?;
     fs::create_dir_all(&dir)
         .map_err(|e| format!("session registry {} write failed: {e}", dir.display()))?;
@@ -1020,14 +1034,7 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
         if answer["status"] == "lane" {
             let state = entry_session_of(&dir, name).map_or(
                 crate::host_wake::HostSession::Unknown,
-                |(session, recorded)| {
-                    let folder = recorded
-                        .or_else(caller_config_dir)
-                        .map(std::path::PathBuf::from);
-                    folder.map_or(crate::host_wake::HostSession::Unknown, |folder| {
-                        crate::host_wake::host_session_state(&folder, &session)
-                    })
-                },
+                |(session, recorded)| host_state_of(&session, recorded),
             );
             answer["host_session"] = json!(state.word());
             if state == crate::host_wake::HostSession::Absent {
@@ -1071,11 +1078,16 @@ fn entry_session_of(dir: &Path, name: &str) -> Option<(String, Option<String>)> 
         .filter(|item| item.entry.session.is_some())
         .max_by_key(|item| item.entry.lease_until)?;
     let session = best.entry.session.clone()?;
-    let recorded = fs::read_to_string(&best.file)
+    let recorded = recorded_config_dir(&best.file);
+    Some((session, recorded))
+}
+
+/// The `config_dir` the entry file records (SPEC-20261209-lane-name-resume REQ-7), if any.
+fn recorded_config_dir(file: &Path) -> Option<String> {
+    fs::read_to_string(file)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|v| v["config_dir"].as_str().map(str::to_string));
-    Some((session, recorded))
+        .and_then(|v| v["config_dir"].as_str().map(str::to_string))
 }
 
 /// The caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute), when this
@@ -1085,6 +1097,19 @@ fn caller_config_dir() -> Option<String> {
     crate::host_home::resolve(crate::host_home::Host::Claude, &home)
         .ok()
         .map(|dir| dir.display().to_string())
+}
+
+/// What the host session folder says about `session`: the folder the entry recorded
+/// (`recorded`), else the caller's own. `--lane-check` prints it as `host_session`, and
+/// `--continue` reads it as the proof that a lane's window is gone
+/// (SPEC-20261218-continue-keeps-mode REQ-4, REQ-5).
+fn host_state_of(session: &str, recorded: Option<String>) -> crate::host_wake::HostSession {
+    recorded
+        .or_else(caller_config_dir)
+        .map(std::path::PathBuf::from)
+        .map_or(crate::host_wake::HostSession::Unknown, |folder| {
+            crate::host_wake::host_session_state(&folder, session)
+        })
 }
 
 /// The `config_dir` recorded in the entry of `name` (SPEC-20261209-lane-name-resume REQ-7),
@@ -1290,15 +1315,87 @@ pub fn renew_leader_lease(
     session: &str,
     now: i64,
 ) -> Result<Option<String>, String> {
+    renew_leader_lease_in(registry_dir_unlinked(project)?, session, now)
+}
+
+/// [`renew_leader_lease`] for a reader that runs once per status line render
+/// (SPEC-20261217-session-registry-cleanup REQ-4, REQ-5): the registry folder comes from the
+/// files git keeps ([`common_dir_without_git`]), so the render starts no `git` of its own. A
+/// folder that is not plainly the top of one clone, or any problem finding the registry,
+/// renews nothing and says so with `Ok(None)`: the status line never waits on it.
+pub fn renew_leader_lease_without_git(
+    project: &Path,
+    session: &str,
+    now: i64,
+) -> Result<Option<String>, String> {
+    let Some(common) = common_dir_without_git(project) else {
+        return Ok(None);
+    };
+    let dir = crate::clone_root::path(&common).join("sessions");
+    renew_leader_lease_in(unlinked_below(&common, dir)?, session, now)
+}
+
+/// The git common dir of the clone whose work tree top is `top`, read from the files git itself
+/// keeps (`.git` as a folder, or as a `gitdir:` file, and the `commondir` file of a linked
+/// work tree) with no process started. `None` for anything that is not plainly one clone's work
+/// tree top (a link, no `.git`, a `.git` folder with no `HEAD`, an unreadable or odd file): the
+/// caller then does nothing or asks git.
+fn common_dir_without_git(top: &Path) -> Option<PathBuf> {
+    if !fs::symlink_metadata(top).ok()?.is_dir() {
+        return None;
+    }
+    let dot_git = top.join(".git");
+    let meta = fs::symlink_metadata(&dot_git).ok()?;
+    let git_dir = if meta.is_dir() {
+        dot_git
+    } else if meta.is_file() && meta.len() <= 4096 {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let named = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        if named.is_empty() {
+            return None;
+        }
+        let named = Path::new(named);
+        if named.is_absolute() {
+            named.to_path_buf()
+        } else {
+            top.join(named)
+        }
+    } else {
+        return None;
+    };
+    if !git_dir.join("HEAD").is_file() {
+        return None;
+    }
+    let common = match fs::read_to_string(git_dir.join("commondir")) {
+        Ok(text) => {
+            let named = text.trim();
+            if named.is_empty() {
+                return None;
+            }
+            let named = Path::new(named);
+            if named.is_absolute() {
+                named.to_path_buf()
+            } else {
+                git_dir.join(named)
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => git_dir,
+        Err(_) => return None,
+    };
+    crate::install::canonical_plain(&common).ok()
+}
+
+/// The renewal in the registry folder `dir`, already found and link-checked.
+fn renew_leader_lease_in(dir: PathBuf, session: &str, now: i64) -> Result<Option<String>, String> {
     let owns = |e: &SessionEntry| {
         e.session.as_deref() == Some(session) && e.mode.as_deref() == Some("leader")
     };
-    if !session_entries(project)?.iter().any(owns) {
+    if !session_entries_in(&dir)?.iter().any(owns) {
         return Ok(None);
     }
-    let (dir, lock) = open_locked(project)?;
+    let (dir, lock) = open_locked_in(dir)?;
     let _held = lock;
-    let entries = session_entries(project)?;
+    let entries = session_entries_in(&dir)?;
     let Some(own) = entries.iter().find(|e| owns(e)) else {
         return Ok(None);
     };
@@ -1642,12 +1739,23 @@ fn keep_card_evidence<'a>(
 /// missing proof (SPEC-20261123-lane-continues-card REQ-2). `own` is the running session's host
 /// id and `worktree` the canonical worktree of the running folder; `reserved` says a held card
 /// of the entry's lane is in that worktree, which then counts as the entry's own
-/// (SPEC-20261206-lane-restart-takeover REQ-3).
+/// (SPEC-20261206-lane-restart-takeover REQ-3). `now` judges the entry's lease
+/// (SPEC-20261217-session-registry-cleanup REQ-9, D-4): an ended entry of mode `agent` — the
+/// name and the project match, the session is gone — resumes from any worktree of this clone,
+/// while a `leader` entry keeps today's condition even when ended, its name carrying the
+/// `--by leader` authority no other worktree's session may take over (REQ-11).
+///
+/// SPEC-20261218-continue-keeps-mode: a `leader` entry whose lease has not ended is never
+/// continued (REQ-1), and `host_absent` — the host session folder lists no running process of
+/// the entry's session — lets a live `agent` entry resume from any worktree too (REQ-4); the
+/// caller passes it only when the host answered `absent`, never for `unknown` (REQ-5).
 fn continue_proof(
     current: &SessionEntry,
     own: Option<&str>,
     worktree: Option<&str>,
     reserved: bool,
+    host_absent: bool,
+    now: i64,
 ) -> Result<(), String> {
     let refuse = |why: String| Err(format!("session-register --continue refused: {why}"));
     let Some(own) = own else {
@@ -1662,8 +1770,19 @@ fn continue_proof(
     let Some(held) = current.session.as_deref() else {
         return refuse(format!("the entry of `{name}` names no host session id"));
     };
+    if current.mode.as_deref() == Some("leader") && current.lease_until > now {
+        return refuse(format!(
+            "the entry of `{name}` is a live leader entry until {}; a leader entry is continued only after its lease has ended",
+            crate::forge::policy::format_utc(current.lease_until)
+        ));
+    }
+    let is_agent = current.mode.as_deref() == Some("agent");
+    let ended_agent = is_agent && current.lease_until <= now;
+    let gone_agent = is_agent && host_absent;
     match current.worktree.as_deref() {
         _ if reserved => {}
+        _ if ended_agent => {}
+        _ if gone_agent => {}
         None => return refuse(format!("the entry of `{name}` records no worktree")),
         Some(w) if w != worktree => {
             return refuse(format!("the entry of `{name}` records another worktree"))
@@ -1773,12 +1892,30 @@ pub fn register_with(
         // The proofs are read under the registry lock; a lease that has ended does not matter
         // here, the entry names the session that held the name last.
         (Some(cur), None) if continue_session => {
+            // REQ-4, REQ-5: a live `agent` entry whose host session has no running process
+            // resumes from any worktree; `listed` and `unknown` leave the worktree proof alone.
+            let host_absent = cur.mode.as_deref() == Some("agent")
+                && cur.lease_until > now
+                && cur.session.as_deref().zip(held).is_some_and(|(session, h)| {
+                    host_state_of(session, recorded_config_dir(&h.file))
+                        == crate::host_wake::HostSession::Absent
+                });
             continue_proof(
                 cur,
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
+                host_absent,
+                now,
             )?;
+            // REQ-3: a continuation keeps the mode of the entry it takes over; another `--mode`
+            // is no way to change it.
+            if mode.is_some_and(|m| cur.mode.as_deref() != Some(m)) {
+                return Err(format!(
+                    "session-register --continue refused: the entry of `{name}` is of mode `{}`, and a continuation keeps it; drop --mode or give the entry's own",
+                    cur.mode.as_deref().unwrap_or("none")
+                ));
+            }
             "other_session"
         }
         (Some(cur), _) if cur.lease_until <= now => "expired",
@@ -1791,7 +1928,15 @@ pub fn register_with(
         }
     };
     // REQ-3, REQ-4: one live leader entry at a time, renewed from its own host session. A live
-    // leader entry answers to these rules whatever `--mode` the caller gives.
+    // leader entry answers to these rules whatever `--mode` the caller gives. A continuation
+    // that takes a leader entry over writes a leader-mode entry too (REQ-10 keeps the mode,
+    // SPEC-20261217-session-registry-cleanup), so it counts as a leader write here: refused
+    // while a live leader entry of another name exists, the same conflict a leader registration
+    // refuses (the security review of this SPEC, 2026-12-17).
+    let leader_takeover = previous == "other_session"
+        && current
+            .as_ref()
+            .is_some_and(|cur| cur.mode.as_deref() == Some("leader"));
     crate::leader_round::registration::check_leader_rules(
         project,
         name,
@@ -1799,7 +1944,7 @@ pub fn register_with(
         previous,
         own.as_deref(),
         now,
-        leader,
+        leader || leader_takeover,
     )?;
     let live_leader =
         crate::leader_round::registration::holds_live_leader(current.as_ref(), previous);
@@ -1831,8 +1976,16 @@ pub fn register_with(
             entry["config_dir"] = json!(folder.display().to_string());
         }
     }
-    // A renewal of a live leader entry keeps the mode when the caller gives none.
-    if let Some(m) = mode.or(live_leader.then_some("leader")) {
+    // A renewal of a live leader entry keeps the mode when the caller gives none; a
+    // continuation keeps the entry's mode too (SPEC-20261217-session-registry-cleanup REQ-10):
+    // the resumed session works the lane it took over, not a nameless one.
+    let carried_mode = mode
+        .or(live_leader.then_some("leader"))
+        .or_else(|| match previous {
+            "other_session" => current.as_ref().and_then(|cur| cur.mode.as_deref()),
+            _ => None,
+        });
+    if let Some(m) = &carried_mode {
         entry["mode"] = json!(m);
     }
     // BOARD 03 (가), SPEC-20261120-launcher-liveness REQ-1: the host session id rides along
@@ -1855,6 +2008,8 @@ pub fn register_with(
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
+                false,
+                now,
             )
             .is_ok()
         });
@@ -2014,7 +2169,7 @@ pub fn register_with(
         "lease_until": crate::forge::policy::format_utc(lease_until),
         "entry": file.to_string_lossy(),
     });
-    if let Some(m) = mode.or(live_leader.then_some("leader")) {
+    if let Some(m) = &carried_mode {
         out["mode"] = json!(m);
     }
     if let Some(why) = unmarked {
