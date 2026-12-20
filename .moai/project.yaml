@@ -39,7 +39,8 @@
     "flow": "next-flow",
     "integration_branch": "NeXT",
     "full_set_every": 12,
-    "card_check": "actions"
+    "card_check": "actions",
+    "deny_python": "No Python: 사용자 지시 2026-11-25, 도구와 테스트는 Rust와 셸만 써요"
   },
   "remote_copy": true,
   "decisions": [
