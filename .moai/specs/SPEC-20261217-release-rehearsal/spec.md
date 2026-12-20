@@ -225,3 +225,18 @@ C-1139(CI 속도 1차)와 이 SPEC은 `release.yml`과 `land-gate.yml`을 같이
   - run A(결함 4개: C-1135의 zig 입력 이름·`cargo zigbuild --version`, C-1138의 glibc 비교·`docker pull` 삭제, C-1137의 `key_vault` 타이밍) `50596927746`, head `b01881e03f`: `failure`. `build / build / linux-x86_64`가 `cargo-zigbuild (pinned)` 단계에서 실패하고 뒤의 glibc·컨테이너·아카이브 잡은 건너뛰었어요(C-1135 재현). 3개 OS의 check 잡에서 `key_vault::tests::turn_lock_wait_*` 2건과 `release_glibc_baseline::*` 고정 테스트 2건이 실패했어요(C-1137·C-1138의 워크플로 고정 테스트 재현).
   - run B(C-1137·C-1138만, zig 수정 유지) `50599206538`, head `146bf1a46d`: `failure`. `build / glibc ceiling / linux-x86_64`(`glibc version ceiling` 단계)와 `build / baseline container / linux-x86_64`(`baseline container run` 단계)가 실패해서, A에서 zig 결함이 가렸던 이진 읽기 잡의 결함 두 개(C-1138)가 드러났어요. check 잡에서는 `key_vault` 타이밍 테스트 2건과 `release_glibc_baseline::the_ceiling_and_container_checks_are_failure_conditions`가 실패했어요(C-1137).
   - 결론: 4.2651.1에서 릴리스 때 처음 드러났던 세 결함이 모두 릴리스 없이 리허설에서 빨갛게 드러났어요(AC-9 reproduced). 실제 커밋·태그·릴리스는 만들지 않았어요.
+
+AC별 결과 (개정 2, 후속 카드 C-1153까지):
+
+- AC-1: met — `github_workflow_rules`, 위 "확인한 것"과 NeXT `ca9ef7b79e` 랜딩의 카드 검사
+- AC-2: met — `release_rehearsal_workflow`, 같은 근거
+- AC-3: met — `release_rehearsal_aggregate`, `needs`에서 잡 하나를 뺀 뮤턴트는 exit 101
+- AC-4: met — `card_rehearsal_cli`, 스탠드인 실행 소스
+- AC-5: met — `card_rehearsal_ready_gap`
+- AC-6: met — `card_land_p0_fast_path`; "옮겨진 팁"과 "헤드 둘"은 위에 적은 대로 따로 테스트하지 않았어요
+- AC-7: met — `card_land_p0_fast_path_rules`; 약화된 테스트 거절은 `not_run`(가벼운 픽스처 없음)
+- AC-8: met — `release_rehearsal_docs`, 그리고 `next-flow.md` 8185바이트(상한 8192, 커밋 `e5567fd104`)
+- AC-9: met — run 50596927746(결함 4개)과 run 50599206538(C-1137·C-1138만), 위 "AC-9 결함 재현"
+- AC-10: not_run — `-on-<tip12>` 조인의 리허설과 land-gate `summary.txt` 단계 이름 비교는 이 후속에서 돌리지 않았어요(팁 리허설은 평이름 브랜치)
+- AC-11: met — `card_rehearsal_busy`, 그리고 이 후속의 두 run 모두 푸시 전에 대기·실행 run 0건을 읽었어요
+- AC-12: met — `release_rehearsal_workflow`(Windows `rest`), 팁 리허설 run 50506496057에서 Windows p1of2·p2of2·rest 잡이 모두 success
