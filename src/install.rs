@@ -1244,6 +1244,11 @@ fn text_or_null(path: &Path) -> Value {
     }
 }
 
+/// The `home_state_root` answer of [`inspect`]: the layout root under the canonical home as text.
+fn home_state_root_value(canonical_home: &Path) -> Value {
+    text_or_null(&crate::home_root::path(canonical_home))
+}
+
 /// Read-only installation inventory (REQ-04A-02): PATH resolution of `moai` and
 /// `moai-cli`, the receipts under `~/.moai/installations/`, and existence of the Go
 /// generation's paths. Creates and modifies nothing; the Go paths are only probed with
@@ -1296,7 +1301,7 @@ pub fn inspect(home: &Path, path_env: &str, places: &CandidatePlaces) -> Result<
     let candidates = moai_candidates(&canonical_home, path_env, places);
     Ok(json!({
         "install_id_derivation": INSTALL_ID_DERIVATION,
-        "home_state_root": text_or_null(&crate::home_root::path(&canonical_home)),
+        "home_state_root": home_state_root_value(&canonical_home),
         "path_resolution": {
             "moai": path_resolution(moai),
             "moai_cli": path_resolution(moai_cli),
@@ -1715,5 +1720,47 @@ mod plain_path_tests {
         use std::os::unix::ffi::OsStrExt;
         let raw = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/w/\xff\xfe.txt"));
         assert_eq!(plain_path(raw), raw.to_path_buf());
+    }
+}
+
+#[cfg(test)]
+mod home_state_root_text_tests {
+    use super::home_state_root_value;
+    use std::path::Path;
+
+    fn text_of(home: &str) -> String {
+        home_state_root_value(Path::new(home))
+            .as_str()
+            .expect("the state root is text")
+            .to_string()
+    }
+
+    /// SPEC-20261221-install-ps51-menu-verbatim REQ-4: the answer names the state folder
+    /// without the Windows verbatim prefix, for a drive form, a UNC form and a Unix path.
+    #[test]
+    fn home_state_root_text_has_no_verbatim_prefix() {
+        let drive = text_of(r"\\?\C:\Users\me");
+        assert!(
+            !drive.starts_with(r"\\?\"),
+            "drive form kept the prefix: {drive}"
+        );
+        assert!(
+            drive.starts_with(r"C:\Users\me"),
+            "drive form changed: {drive}"
+        );
+
+        let unc = text_of(r"\\?\UNC\srv\share\me");
+        assert!(!unc.starts_with(r"\\?\"), "UNC form kept the prefix: {unc}");
+        assert!(
+            unc.starts_with(r"\\srv\share\me"),
+            "UNC form changed: {unc}"
+        );
+
+        let plain = text_of("/home/me");
+        assert!(plain.starts_with("/home/me"), "plain path changed: {plain}");
+        assert!(
+            !plain.contains(r"\\?\"),
+            "plain path gained a prefix: {plain}"
+        );
     }
 }
