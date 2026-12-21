@@ -5133,6 +5133,47 @@ fn run_measured(
         .out
         .clone()
         .unwrap_or_else(|| target.join(format!("check-affected-{}", short(&facts.head))));
+    // SPEC-20261221-docs-only-receipt-reuse REQ-2, REQ-3, REQ-12: a card check of a range that
+    // changes only documents of the list, whose selection holds no test, scan or lint target,
+    // stands on the card-set receipt of the range's base: it runs no step and writes the earlier
+    // line with this head's id and the `docs_receipt_of=` word. Any doubt runs the card check.
+    if chosen.card.is_some() && delta.is_none() && !opts.full && facts.stack == Stack::Rust {
+        let s = &chosen.selection;
+        let nothing_to_run = s.rust.is_empty()
+            && s.units.is_empty()
+            && s.lib_tests.is_empty()
+            && s.whole.is_empty()
+            && matches!(s.scans, Scans::None);
+        if nothing_to_run {
+            if let Some(line) = docs_receipt_line(dir, &facts, &target) {
+                let _ = std::fs::create_dir_all(&out);
+                let mut answer = serde_json::json!({
+                    "action": "affected",
+                    "mode": "run",
+                    "selection": chosen.pick.word(),
+                    "range_note": range_note(&facts, opts.integration_ref.as_deref()),
+                    "base_given": base_given,
+                    "summary": line,
+                    "result": Verdict::Pass.word(),
+                    "stopped_at": serde_json::Value::Null,
+                    "skipped": [],
+                    "runner": serde_json::Value::Null,
+                    "refresh": {"touched": refresh.touched, "skipped": refresh.skipped},
+                    "steps": [],
+                    "test_tmpdir": tmp::not_run(),
+                    "out": out.to_string_lossy(),
+                    "writes": true,
+                });
+                card_fields(&chosen, &mut answer);
+                answer["flaky"] = serde_json::json!([]);
+                answer["rerun_of"] = serde_json::Value::Null;
+                answer["reused_of"] = serde_json::Value::Null;
+                answer["docs_receipt_of"] =
+                    serde_json::json!(crate::card::docs_receipt::word_value(&line));
+                return Ok(answer);
+            }
+        }
+    }
     // SPEC-20261125-check-affected-rerun: what an earlier failed run of this project lets this run
     // skip. A moved head selects the targets of the diff between the two heads instead. A caller's
     // pre-computed selection is not replaced: the run executes exactly those targets.
@@ -5801,7 +5842,7 @@ pub struct SummaryParts<'a> {
 /// two readers of a line (the READY gate in `card::ready_receipt` and the receipt count of
 /// `flow_measure`) read every other `<word>=<integer>` as a step's exit code. A word the run writes
 /// with a number goes here when it is added to the line.
-pub(crate) const NOT_STEP_WORDS: [&str; 9] = [
+pub(crate) const NOT_STEP_WORDS: [&str; 10] = [
     "base",
     "head",
     "base_from",
@@ -5811,7 +5852,43 @@ pub(crate) const NOT_STEP_WORDS: [&str; 9] = [
     "slot_wait",
     "reuse_wait",
     "card_rule",
+    "docs_receipt_of",
 ];
+
+/// The receipt line of a docs-only range (SPEC-20261221-docs-only-receipt-reuse REQ-2): the card-set
+/// PASS line of the range's base, read from the `check-affected-<base12>` folder beside this run's,
+/// with this head's id and the `docs_receipt_of=` word. `None` when the base is no earlier head
+/// with such a receipt, the range changes anything but a document of the list, or the line would
+/// not pass the readers' own recomputation: the caller then runs the card check as before.
+fn docs_receipt_line(dir: &Path, facts: &Facts, target: &Path) -> Option<String> {
+    let earlier = git(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{}^{{commit}}", facts.base),
+        ],
+    )
+    .ok()?
+    .trim()
+    .to_string();
+    crate::card::docs_receipt::docs_range(dir, &earlier, &facts.head).ok()?;
+    let file = target
+        .join(format!("check-affected-{}", short(&earlier)))
+        .join("summary.txt");
+    let meta = std::fs::symlink_metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > 4096 {
+        return None;
+    }
+    let text = String::from_utf8(std::fs::read(&file).ok()?).ok()?;
+    let line = crate::card::docs_receipt::line_for(&text, &earlier, &facts.head);
+    // The same two checks every reader makes, so no line is written that a reader would refuse.
+    crate::card::ready_receipt::passed_run_base(&line, &facts.head, true).ok()?;
+    let own = target.join(format!("check-affected-{}", short(&facts.head)));
+    crate::card::docs_receipt::verify_line(dir, &own, &line, &facts.head).ok()?;
+    Some(line)
+}
 
 /// The one summary line of a finished run: the receipt that `card note` and `card land-batch`
 /// read. A `--lane` or `--card` run says so right after `scans=`; the bare line has no such word

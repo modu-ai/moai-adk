@@ -127,14 +127,15 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Result
 
 - AC-1: met · `check_affected::tests::a_wide_path_defers_to_the_landing_and_keeps_the_card_set`(여섯 종류가 카드 세트를 유지하고 `card_deferred=<이유>`를 적어요)와 `only_a_missing_table_keeps_the_card_pick_the_full_set`가 8d513598e8의 카드 체크에서 통과했어요(요약 줄 `targets=126 selection=card … result=PASS`, 카드 노트 13499). 넓은 경로를 전체 세트로 못 박았던 테스트도 함께 고쳤어요: `check_affected_card_select`, `check_affected_card_areas`, `check_affected_registry_add`, `check_affected_selection`, `check_affected_binary_tests`, `check_fast::tests::the_plan_of_a_wide_change_holds_every_ledger_target`, 그리고 과거 실패 재생은 지연된 범위를 넓은 세트로 판정해요.
-- AC-2: not_run · C-862(배치 랜딩의 넓은 체크를 못 박는 테스트 `card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head`가 아직 없어요)
-- AC-3: not_run · C-862
-- AC-4: not_run · C-862
-- AC-5: not_run · C-862
-- AC-6: not_run · C-862
-- AC-7: not_run · C-862
-- AC-8: not_run · C-862
-- AC-9: not_run · C-862
-- AC-10: not_run · C-862
+- AC-2: met · `card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head`(세 head 중 하나가 `Cargo.toml`을 바꿔도 넓은 체크는 한 번, 마지막 합친 커밋의 범위에서만 돌고 브랜치는 그 합친 커밋으로만 움직여요)가 C-1160에서 통과했어요
+- AC-3: met · `card_land_queue_cli::qualifying_heads_land_as_one_batch_through_card_land` 통과(C-1160, NeXT 862a5ac574 위의 작업 트리)
+- AC-4: met · `card_land_queue_cli::a_head_that_does_not_qualify_is_an_exception_and_preflight_writes_nothing` 통과(C-1160)
+- AC-5: met · `card_land_queue_cli::only_the_leader_runs_it` 통과(C-1160)
+- AC-6: met · `gate::tests::a_lane_cannot_state_a_tier_below_the_floor_of_its_paths` 통과(C-1160)
+- AC-7: met · `gate::tests::the_floor_holds_only_the_named_classes`와 `protected_paths_one_list` 통과(C-1160)
+- AC-8: met · `card_land_cli::a_tier_below_two_lands_on_its_receipt_and_tier_two_needs_a_pass` 통과(C-1160)
+- AC-9: met · `card_land_queue_cli::a_weakened_test_or_an_unreadable_scan_holds_a_low_tier_head` 통과(C-1160)
+- AC-10: met · `next_flow_skill_scan` 88개 통과(C-1160)
+- 묶음 크기 정정(SPEC-20261221-docs-only-receipt-reuse REQ-15, D-7 기본안: 본문은 그대로, Result에만 적어요): 본문의 "2~4장"은 코드와 달라요. `queue::group_sizes`는 `batch::MAX_HEADS`(8)를 넘지 않는 가장 적은 수의 묶음으로 나누고 한 장짜리 묶음은 만들지 않아서, 한 묶음은 2~8장이에요(C-1160이 `src/card/land/queue.rs`와 `src/card/land/batch.rs`를 읽고 확인했어요).
 - AC-11: not_run · C-862(72시간 측정은 전체 변경이 랜딩된 뒤에 해요)
 - 2026-12-08: 사용자가 개정 1을 승인했어요(노트 13483, 결정 로그 63). 랜딩 큐, tier 계산, receipt 규칙은 카드 C-862로 옮겼고 이 카드는 첫 부분인 REQ-1, REQ-2로 닫혀요.

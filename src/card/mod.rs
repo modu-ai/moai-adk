@@ -39,6 +39,7 @@ pub mod ci_check_os;
 pub mod cleanup;
 pub mod command;
 pub mod dispatch;
+pub mod docs_receipt;
 pub mod drift;
 pub mod early_reclaim;
 pub mod ended_holders;

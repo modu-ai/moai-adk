@@ -4642,3 +4642,35 @@ fn land_same_solo_residue_stops_as_check_environment() {
     // The join, then one probe per head: nothing runs past the stop.
     assert_eq!(w.ranges().len(), 4, "{:?}", w.ranges());
 }
+
+/// SPEC-20261207-lean-checks-auto-landing AC-2 (REQ-3): the batch runs the wide check once, on the
+/// last join, before any head lands, and a batch that holds a head with a wide path (a hub file
+/// every target reads) is no exception: still one run, on a join that holds every head.
+#[test]
+fn the_wide_check_runs_once_on_the_last_join_for_a_wide_head() {
+    let w = World::new();
+    let c1 = w.review_card("apps/1/");
+    let c2 = w.review_card("apps/2/");
+    let c3 = w.review_card("apps/3/");
+    let h1 = w.lane("notes/1.md", "ok\n");
+    let h2 = w.lane("Cargo.toml", "[package]\nname = \"wide\"\n");
+    let h3 = w.lane("notes/3.md", "ok\n");
+    w.pass(&c1, &h1);
+    w.pass(&c2, &h2);
+    w.pass(&c3, &h3);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&c1, &h1), (&c2, &h2), (&c3, &h3)], &check));
+    assert_eq!(
+        names(&r["landed"]),
+        vec![c1.clone(), c2.clone(), c3.clone()],
+        "{r}"
+    );
+    assert!(r["stopped"].is_null(), "{r}");
+    let ranges = w.ranges();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+    let last = ranges[0].split("..").nth(1).unwrap().to_string();
+    for head in [&h1, &h2, &h3] {
+        assert!(w.is_ancestor(head, &last), "{head} not in {last}");
+    }
+    assert_eq!(w.integ(), last, "the branch moved only to the checked join");
+}
