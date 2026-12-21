@@ -214,3 +214,29 @@ C-1139(CI 속도 1차)와 이 SPEC은 `release.yml`과 `land-gate.yml`을 같이
 - 건드리지 않은 것: `land-gate.yml`(C-1139 소유, 이 브랜치 기준에는 Windows `rest`가 아직 없어서 고정 테스트도 릴리스·리허설 두 파일만 봐요).
 - 랜딩 조인에서 지울 것(리더 안내, 2026-12-18): C-1139가 NeXT에서 `release.yml`의 macOS legs를 이미 4분할로 바꿨어요. 조인 트리에서 `release.yml`이 4분할이 되면 `tests/card/release_rehearsal_workflow.rs`의 상수 `MACOS_LEGS_BEFORE_CI_SPEED`와 `the_rehearsal_calls_the_release_check_legs_with_the_same_inputs`의 `transition` 예외 줄을 같이 지우고, 그 테스트는 두 워크플로의 `legs`가 같다는 단정만 남겨요. 4.2651.2 릴리스 브랜치는 이 카드의 랜딩보다 먼저 잘리므로 이 카드는 그 릴리스에 들어가지 않아요.
 - 승인 줄: 개정 2의 승인은 리더의 `USER-DECISION` 노트 15684(head `8dd3e0efeac4ed5ec4c26fb45178b98991af0c27`, digest `sha256:7c30bdc7f3b54a6e2bc0a4079b7566491d46e903b90e40cc7b5156feca8665f2`)가 근거예요. `spec approve --apply`가 첫 승인 노트(개정 1)를 읽고 거절해서 승인 줄을 손으로 옮겼고, 옮긴 뒤 `spec show`의 `approval_digest`는 같은 값이에요.
+
+### 개정 2 실측 (후속 카드 C-1153, 2026-12-20 KST)
+
+- 흐름 문서: 위 `next-flow.md` 상한 항목은 이 후속에서 해소했어요. 리허설과 p0 빠른 경로 두 항목을 `next-flow.md`의 Landing 절에 넣고 다른 줄의 군더더기를 줄여서 8185바이트(상한 8192)예요. `token_rules_text`와 `next_flow_skill_scan` 등 관련 테스트가 통과해요(커밋 `e5567fd104`).
+- AC-9의 전제(게시 없음): NeXT 팁 `ca9ef7b79eb048c1f0e407cd0982a8465b520f82`를 `moai card ci-check C-1153 --generation 1 --rehearsal`로 돌렸어요(run 50506496057, 브랜치 `candidate/release-dry-ca9ef7b79eb0`). 푸시 전에 `release.yml`·`release-rehearsal.yml`의 queued·in_progress run은 0개였어요. run `conclusion=success`이고 집계 잡 `rehearsal`을 포함한 모든 잡이 success이며 skipped는 `docs-site`와 `land gate`뿐이에요. 실행 전후의 `git ls-remote --tags origin`(532개)과 `gh release list --limit 1000`(115개)은 `diff`가 같아요. run 뒤 `git ls-remote --heads origin 'candidate/release-dry-*'`는 비어 있어요. 아티팩트는 모두 `rehearsal-` 또는 `check-record-` 접두사이고 릴리스에 붙은 자산은 없어요.
+- 발견한 결함(별도 카드 C-1154): 명령의 `judge`(`src/card/ci_check/rehearsal.rs`)가 `-on-<tip12>` 없는 평이름 브랜치에서 건너뛴 `rehearsal / land gate` 잡을 문제로 세서 `summary.txt`가 `result=FAIL problems=rehearsal / land gate: skipped`가 되고 명령은 exit 1이에요. run 자체는 초록이에요. 그래서 READY의 `rehearsal:` 줄은 이 수정 전까지 PASS가 못 돼요.
+- 결함 판정 수정: C-1154가 NeXT `ebba46d707` 전에 랜딩돼서 평이름 브랜치의 건너뛴 `land gate`는 이제 문제로 세지 않아요. 아래 두 run은 이 수정 전의 `moai`(NeXT `ca9ef7b79e` 빌드)로 돌려서 `problems`에 `land gate: skipped`가 남아 있지만, 판단은 run의 `conclusion`과 실패 잡·테스트 이름으로 했어요.
+- AC-9 결함 재현: 릴리스 4.2651.3 run이 끝난 뒤(리더 재개 알림) NeXT `ebba46d707` 위의 일회용 커밋 두 개로 돌렸어요. 두 커밋은 로컬에만 있고 어떤 브랜치에도 올리지 않았어요. 두 run 모두 푸시 전 `release.yml`·`release-rehearsal.yml`의 대기·실행 run은 0건이었고, 전후 태그(533개)·릴리스(116개) 목록은 같고 `candidate/release-dry-*` 브랜치는 삭제됐어요.
+  - run A(결함 4개: C-1135의 zig 입력 이름·`cargo zigbuild --version`, C-1138의 glibc 비교·`docker pull` 삭제, C-1137의 `key_vault` 타이밍) `50596927746`, head `b01881e03f`: `failure`. `build / build / linux-x86_64`가 `cargo-zigbuild (pinned)` 단계에서 실패하고 뒤의 glibc·컨테이너·아카이브 잡은 건너뛰었어요(C-1135 재현). 3개 OS의 check 잡에서 `key_vault::tests::turn_lock_wait_*` 2건과 `release_glibc_baseline::*` 고정 테스트 2건이 실패했어요(C-1137·C-1138의 워크플로 고정 테스트 재현).
+  - run B(C-1137·C-1138만, zig 수정 유지) `50599206538`, head `146bf1a46d`: `failure`. `build / glibc ceiling / linux-x86_64`(`glibc version ceiling` 단계)와 `build / baseline container / linux-x86_64`(`baseline container run` 단계)가 실패해서, A에서 zig 결함이 가렸던 이진 읽기 잡의 결함 두 개(C-1138)가 드러났어요. check 잡에서는 `key_vault` 타이밍 테스트 2건과 `release_glibc_baseline::the_ceiling_and_container_checks_are_failure_conditions`가 실패했어요(C-1137).
+  - 결론: 4.2651.1에서 릴리스 때 처음 드러났던 세 결함이 모두 릴리스 없이 리허설에서 빨갛게 드러났어요(AC-9 reproduced). 실제 커밋·태그·릴리스는 만들지 않았어요.
+
+AC별 결과 (개정 2, 후속 카드 C-1153까지):
+
+- AC-1: met — `github_workflow_rules`, 위 "확인한 것"과 NeXT `ca9ef7b79e` 랜딩의 카드 검사
+- AC-2: met — `release_rehearsal_workflow`, 같은 근거
+- AC-3: met — `release_rehearsal_aggregate`, `needs`에서 잡 하나를 뺀 뮤턴트는 exit 101
+- AC-4: met — `card_rehearsal_cli`, 스탠드인 실행 소스
+- AC-5: met — `card_rehearsal_ready_gap`
+- AC-6: met — `card_land_p0_fast_path`; "옮겨진 팁"과 "헤드 둘"은 위에 적은 대로 따로 테스트하지 않았어요
+- AC-7: met — `card_land_p0_fast_path_rules`; 약화된 테스트 거절은 `not_run`(가벼운 픽스처 없음)
+- AC-8: met — `release_rehearsal_docs`, 그리고 `next-flow.md` 8185바이트(상한 8192, 커밋 `e5567fd104`)
+- AC-9: met — run 50596927746(결함 4개)과 run 50599206538(C-1137·C-1138만), 위 "AC-9 결함 재현"
+- AC-10: not_run — `-on-<tip12>` 조인의 리허설과 land-gate `summary.txt` 단계 이름 비교는 이 후속에서 돌리지 않았어요(팁 리허설은 평이름 브랜치)
+- AC-11: met — `card_rehearsal_busy`, 그리고 이 후속의 두 run 모두 푸시 전에 대기·실행 run 0건을 읽었어요
+- AC-12: met — `release_rehearsal_workflow`(Windows `rest`), 팁 리허설 run 50506496057에서 Windows p1of2·p2of2·rest 잡이 모두 success
