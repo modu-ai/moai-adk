@@ -994,6 +994,11 @@ fn force_push_to_protected(rest: &[String]) -> bool {
 /// the one form the lane may push, a plain push of a `candidate/**` branch.
 const LANE_PUSH: &str = "MoAI tool-preflight: a lane session may push only a plain `git push origin <ref>:candidate/<name>` (no force, no deletion, no tags, no other option); every other push is the leader's. `moai card ci-check` makes the candidate push itself.";
 
+/// The refusal of a lane's candidate push in a project whose `work_flow.card_check` is not
+/// `actions` (SPEC-20261210-card-check-actions REQ-7: the push exception exists only for a
+/// project that turned the Actions card check on).
+const LANE_PUSH_LOCAL: &str = "MoAI tool-preflight: this project runs the card check locally (`work_flow.card_check` is not `actions` in `.moai/project.yaml`), so a lane session pushes nothing, the candidate branch included; run `moai check affected --card <base>..<head>` instead.";
+
 /// The one branch family a lane may push (SPEC-20261210-card-check-actions D-6).
 const LANE_PUSH_PREFIX: &str = "candidate/";
 
@@ -1080,7 +1085,19 @@ fn candidate_only_push(global: &[String], rest: &[String]) -> bool {
 /// The refusal for a `git push` on `command` when `is_lane` says the session is a lane and the
 /// push is not the candidate push; `None` otherwise. `is_lane` is asked only when the line
 /// holds a push, so no other command reads the session registry.
+#[cfg(test)]
 fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'static str> {
+    lane_push_verdict_with(command, is_lane, || true)
+}
+
+/// [`lane_push_verdict`] with the project's card check setting: `actions_on` is asked only after
+/// a lane's push passed the candidate rule, and a project that is not on `actions` refuses it
+/// with [`LANE_PUSH_LOCAL`] (REQ-7).
+fn lane_push_verdict_with(
+    command: &str,
+    is_lane: impl FnOnce() -> bool,
+    actions_on: impl FnOnce() -> bool,
+) -> Option<&'static str> {
     let mut pushes: Vec<(Vec<String>, Vec<String>)> = Vec::new();
     for (name, args) in crate::claim_verify::shell_commands(command) {
         if name != "git" {
@@ -1100,10 +1117,13 @@ fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'
     if command.contains("GIT_CONFIG") || command.contains("GIT_DIR") {
         return Some(LANE_PUSH);
     }
-    pushes
+    if pushes
         .iter()
         .any(|(global, rest)| !candidate_only_push(global, rest))
-        .then_some(LANE_PUSH)
+    {
+        return Some(LANE_PUSH);
+    }
+    (!actions_on()).then_some(LANE_PUSH_LOCAL)
 }
 
 /// SPEC-20261210-card-check-actions REQ-3 (D-6): a session that the session registry holds as
@@ -1118,20 +1138,33 @@ fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'
 /// deletion, a tag, a refspec glob or a remote other than `origin`) would hand a lane the
 /// leader's push.
 pub fn lane_push_guard(command: &str, write_dir: &Path, session_ids: &[String]) -> Option<String> {
-    lane_push_verdict(command, || {
-        // Fail closed: a push line whose project or registry cannot be read is judged as a
-        // lane's push; a session that proves no lane only ever has a readable registry.
-        let Some(project) = work_tree_top(write_dir) else {
-            return !session_ids.is_empty();
-        };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or_default();
-        session_ids
-            .iter()
-            .any(|id| crate::card::ci_check::lane_entry_live(&project, id, now).unwrap_or(true))
-    })
+    lane_push_verdict_with(
+        command,
+        || {
+            // Fail closed: a push line whose project or registry cannot be read is judged as a
+            // lane's push; a session that proves no lane only ever has a readable registry.
+            let Some(project) = work_tree_top(write_dir) else {
+                return !session_ids.is_empty();
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or_default();
+            session_ids
+                .iter()
+                .any(|id| crate::card::ci_check::lane_entry_live(&project, id, now).unwrap_or(true))
+        },
+        || {
+            // REQ-7: only a project on `actions` lets a lane push the candidate branch; an
+            // unreadable project or profile is the default `local`.
+            work_tree_top(write_dir).is_some_and(|project| {
+                crate::card::ci_check::card_check_setting(
+                    crate::card::ci_check::profile_bytes(&project).as_deref(),
+                )
+                .0
+            })
+        },
+    )
     .map(str::to_string)
 }
 
@@ -6042,6 +6075,33 @@ mod tests {
 
     fn lane_verdict(command: &str) -> Option<&'static str> {
         lane_push_verdict(command, || true)
+    }
+
+    /// REQ-7: a lane's candidate push needs the Actions setting; the setting is asked only for a
+    /// lane's push that the candidate rule passed, and the other refusals keep their text.
+    #[test]
+    fn lane_candidate_push_needs_the_actions_setting() {
+        let candidate = "git push origin HEAD:candidate/c-1";
+        assert_eq!(
+            lane_push_verdict_with(candidate, || true, || false),
+            Some(LANE_PUSH_LOCAL)
+        );
+        assert_eq!(lane_push_verdict_with(candidate, || true, || true), None);
+        // Not a lane: the setting is never read.
+        assert_eq!(
+            lane_push_verdict_with(candidate, || false, || panic!("setting read")),
+            None
+        );
+        // Another push stays the candidate rule's refusal, before the setting is read.
+        assert_eq!(
+            lane_push_verdict_with(
+                "git push origin HEAD:NeXT",
+                || true,
+                || { panic!("setting read") }
+            ),
+            Some(LANE_PUSH)
+        );
+        assert!(LANE_PUSH_LOCAL.contains("work_flow.card_check"));
     }
 
     #[test]

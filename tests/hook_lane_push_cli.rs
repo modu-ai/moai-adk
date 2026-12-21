@@ -119,6 +119,8 @@ impl Repo {
 #[test]
 fn a_lane_session_pushes_only_a_plain_candidate_branch() {
     let r = repo();
+    // The candidate push exists only in a project on `actions` (REQ-7).
+    r.set_card_check(Some("actions"));
     assert!(
         r.allowed(
             LANE,
@@ -164,5 +166,52 @@ fn a_lane_session_runs_every_other_command_as_before() {
         "echo git push origin HEAD:NeXT",
     ] {
         assert!(r.allowed(LANE, line), "{line}");
+    }
+}
+
+impl Repo {
+    /// Writes the project profile with `work_flow.card_check` set to `card_check` (no key when
+    /// `None`), the file the rule reads (SPEC-20261210-card-check-actions REQ-7, D-5).
+    fn set_card_check(&self, card_check: Option<&str>) {
+        let setting = card_check
+            .map(|v| format!(", \"card_check\": \"{v}\""))
+            .unwrap_or_default();
+        let text = format!(
+            "{{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+             \"tools\": [\"rust\"], \"development_methods\": [\"tdd\"], \"hosts\": [\"claude\"], \
+             \"work_flow\": {{\"flow\": \"next-flow\", \"integration_branch\": \"main\"{setting}}}}}"
+        );
+        let dir = self.root.join(".moai");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("project.yaml"), text).unwrap();
+    }
+}
+
+/// REQ-7: the candidate push exists only in a project on `actions`. A project with the key
+/// `local`, with no key and with no profile at all refuses a lane's candidate push and says why;
+/// `actions` allows it as before, and every other push stays refused whatever the setting is.
+#[test]
+fn a_lane_candidate_push_is_allowed_only_when_card_check_is_actions() {
+    let r = repo();
+    let candidate = "git push origin HEAD:candidate/C-1-0123456789ab-from-fedcba098765";
+    // No profile: the default is the local check.
+    assert!(r.denied(LANE, candidate), "no profile");
+    let (_, stdout) = r.verdict(LANE, candidate);
+    assert!(stdout.contains("work_flow.card_check"), "{stdout}");
+    assert!(stdout.contains("moai check affected --card"), "{stdout}");
+
+    r.set_card_check(None);
+    assert!(r.denied(LANE, candidate), "key absent");
+    r.set_card_check(Some("local"));
+    assert!(r.denied(LANE, candidate), "local");
+    r.set_card_check(Some("actions"));
+    assert!(r.allowed(LANE, candidate), "actions");
+
+    // The other pushes stay refused on `actions`, and the leader and a plain session are never
+    // judged by this rule on `local`.
+    assert!(r.denied(LANE, "git push origin HEAD:NeXT"), "actions, NeXT");
+    r.set_card_check(Some("local"));
+    for session in [LEADER, PLAIN] {
+        assert!(r.allowed(session, "git push origin HEAD:NeXT"), "{session}");
     }
 }
