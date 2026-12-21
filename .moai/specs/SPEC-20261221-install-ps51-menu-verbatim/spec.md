@@ -1,0 +1,106 @@
+---
+id: SPEC-20261221-install-ps51-menu-verbatim
+title: "install.ps1이 Windows PowerShell 5.1에서 언어 메뉴를 끝까지 보여 주고 상태 폴더를 일반 경로로 받기"
+status: draft
+revision: 1
+created: 2026-12-21
+---
+
+# install.ps1이 Windows PowerShell 5.1에서 언어 메뉴를 끝까지 보여 주고 상태 폴더를 일반 경로로 받기
+
+## Intent
+
+GitHub #3269(4.2651.2, Windows 한국어, Windows PowerShell 5.1)는 설치 스크립트가 두 곳에서 멈춘다고 알려요.
+
+1. 언어 메뉴가 `2) 한국어` 줄에서 끊겨요. `install/install.ps1:147`·`:148`이 `[string]::Concat`을 인자 4개로 불러요. 같은 호출은 모두 18곳이고(147–149, 983–985, 990–992, 997–999, 1048–1049, 1052–1053, 1056–1057), 인자가 4개인 곳은 147·148 둘뿐이에요(149는 3개, 나머지는 8–47개). **5.1에서 4개 인자 호출이 왜 실패하는지는 코드를 읽어서는 확인되지 않았어요**(`[char]` 인자의 오버로드 선택으로 보이지만 미확인). 그래서 이 SPEC은 원인을 단정하지 않고, 18곳을 한 규칙(`-join`)으로 바꾼 뒤 5.1 실행으로 증명해요.
+2. 바이너리의 `install-inspect`가 돌려주는 `home_state_root`에 `\\?\` 접두사(verbatim)가 붙어 있어요. `src/install.rs:1253`이 `fs::canonicalize`로 얻은 홈을 `:1299`에서 그대로 출력해요. 앞선 SPEC-20261211-windows-verbatim-real-paths는 `plan_receipt`만 고쳤어요. 스크립트(`install/install.ps1:773`)는 이 값을 `IsPathRooted`로만 검사하고 이어서 경로를 조합하므로, 접두사가 붙으면 이후 단계가 틀어져요.
+
+바이너리 쪽만 고치면 이미 배포된 버전으로는 계속 실패하므로 스크립트에서도 접두사를 벗겨요(사용자 결정 기본값 3).
+
+## Docs
+
+`none:` 사용자에게 보이는 설치 안내·메뉴 문구는 달라지지 않아요(ko·ja·zh 문구는 코드 포인트까지 같아요). Windows 5.1에서 끝까지 동작하게 되는 것뿐이에요.
+
+## Requirements
+
+- REQ-1: The `install/install.ps1` script shall build every multi-part localized text with the `-join` operator over an array, with no `[string]::Concat` call left.
+- REQ-2: The language menu of `install/install.ps1` shall return `ko` for the answer `2`, `ja` for `3` and `zh` for `4`, with all four choices printed, under Windows PowerShell 5.1 and under PowerShell 7.
+- REQ-3: Every localized text that `install/install.ps1` printed before this change shall consist of the same code points after it.
+- REQ-4: The `install-inspect` answer of the moai binary shall name `home_state_root` without the Windows verbatim prefix (`\\?\` and `\\?\UNC\`), every other path unchanged.
+- REQ-5: IF the `home_state_root` that `install/install.ps1` reads from `install-inspect` begins with `\\?\` or `\\?\UNC\`, THEN the script shall strip the prefix before it uses the path.
+- REQ-6: The `canonical_home` value that `install-inspect` passes to `normalize_home` and to the receipt lookups shall stay the canonical path, so the receipt and alias comparisons keep matching forms.
+- REQ-7: Under Windows PowerShell 5.1 with a temporary HOME and a local `file://` release, `install/install.ps1` shall finish the install with exit code 0, also when `install-inspect` answers a prefixed `home_state_root`.
+
+## Acceptance
+
+테스트 이름은 구현 때 그대로 쓰는 제안이에요(바꾸면 Result에 적어요). "최소 N건"은 `Summary`의 실행 건수(skip 제외)예요.
+
+- AC-1 (REQ-1) · 새 `tests/install_ps1_text_cli.rs`의 `no_string_concat_call_remains_in_install_ps1`(스크립트 텍스트에 `[string]::Concat`이 0번) · 최소 1건, 모든 OS · verify: `cargo nextest run --locked --offline --test install_ps1_text_cli -E 'test(=no_string_concat_call_remains_in_install_ps1)'`
+- AC-2 (REQ-3) · 같은 파일의 `localized_texts_keep_their_code_points`: 수정 전 스크립트에서 뽑은 ko·ja·zh 문구 18개의 코드 포인트 목록을 고정값으로 들고, 수정 후 스크립트가 `-join` 식을 계산한 값과 같음을 비교해요(실행기는 `pwsh`, 없으면 `not_run`으로 명시 출력하고 PASS로 세지 않아요) · 최소 1건 · verify: `cargo nextest run --locked --offline --test install_ps1_text_cli -E 'test(=localized_texts_keep_their_code_points)'`
+- AC-3 (REQ-4) · `src/install.rs` 단위 테스트 `home_state_root_text_has_no_verbatim_prefix`: verbatim 드라이브 모양 홈, verbatim UNC 모양 홈, 일반 Unix 경로를 넣어 JSON의 `home_state_root` 텍스트에 접두사가 없음을 확인 · 최소 3건(세 입력 각각), 모든 OS · verify: `cargo nextest run --locked --offline --lib home_state_root_text`
+- AC-4 (REQ-5) · `tests/install_ps1_text_cli.rs`의 `script_strips_the_verbatim_state_prefix_before_use`(`$stateHome` 처리가 두 접두사를 벗기는 식을 담고 있음을 텍스트로 확인) · 최소 1건, 모든 OS · verify: `cargo nextest run --locked --offline --test install_ps1_text_cli -E 'test(=script_strips_the_verbatim_state_prefix_before_use)'`
+- AC-5 (REQ-2) · 새 `tests/install_ps1_windows_cli.rs`(`#[cfg(windows)]`)의 `language_menu_returns_ko_for_2_under_windows_powershell_5_1`, `..._ja_for_3_...`, `..._zh_for_4_...` · 최소 3건. 각 테스트는 `powershell.exe`(5.1)를 `-NoProfile`로 불러 스크립트를 AST로 파싱하고 `Read-LanguageChoice`(와 의존 함수 `Read-Answer`·`Print-Info`·`Print-Warning`)만 꺼내 표준 입력으로 답을 넣어요. 먼저 `$PSVersionTable.PSVersion.Major -eq 5`를 단언해 `pwsh`로 잘못 돌아도 실패하게 해요. **macOS·Linux에서는 컴파일되지 않아 `not_run`이에요** · verify: Windows 실행에서 `cargo nextest run --locked --offline --test install_ps1_windows_cli -E 'test(~language_menu_returns)'`
+- AC-6 (REQ-4) · `install_ps1_windows_cli.rs`의 `install_inspect_home_state_root_has_no_verbatim_prefix`(Windows, 실제 바이너리와 임시 HOME) · 최소 1건, Windows에서만 · verify: Windows 실행에서 `cargo nextest run --locked --offline --test install_ps1_windows_cli -E 'test(=install_inspect_home_state_root_has_no_verbatim_prefix)'`
+- AC-7 (REQ-7) · `install_ps1_windows_cli.rs`의 `full_install_succeeds_under_windows_powershell_5_1`와 `full_install_succeeds_when_the_state_root_is_prefixed`(후자는 접두사를 붙여 답하는 가짜 `moai`를 써요) · 최소 2건, Windows에서만. 로컬 `file://` 릴리스 zip과 임시 HOME을 써요(기존 `install_script_cli.rs`의 가짜 릴리스 도우미를 옮기지 않고 필요한 부분만 새로 만들어요) · verify: Windows 실행에서 `cargo nextest run --locked --offline --test install_ps1_windows_cli -E 'test(~full_install_succeeds)'`
+- AC-8 (REQ-6) · 기존 `install_cli.rs`의 `install_inspect_*`(`install_inspect_names_the_home_state_root_by_its_marker` 포함)와 `install_script_cli.rs`가 macOS·Linux에서 그대로 통과(기대값 변경 없음) · 두 파일 전부 · verify: `cargo nextest run --locked --offline --test install_cli --test install_script_cli`
+
+### 수정 전에 단언이 실패하는 것을 남기는 방법
+
+1. 테스트를 먼저 커밋하고(수정 전 트리) 모든 OS에서 도는 AC-1·AC-3·AC-4를 실행해 **실패 로그**를 `target/<name>/before-fix-*.log`에 남겨요. 그 `Summary` 줄(실패 N건)을 Result에 인용해요. 수정은 다음 커밋이에요.
+2. Windows 전용 AC-5~AC-7은 수정 전 head에서 Windows CI로 한 번 돌려야 빨간 상태가 남아요. 이는 `candidate/**` 푸시가 필요하므로 사용자의 푸시 허락 뒤에만 해요. 허락이 없으면 "수정 전 빨강 미관측(not_run)"으로 적어요.
+3. **AC-5가 수정 전에도 초록이면** `Concat`은 원인이 아니에요. 그때는 수정으로 넘어가지 않고 SPEC을 개정해 실제 원인(5.1의 `[char]` 오버로드가 아닌 다른 지점)을 다시 찾아요.
+
+### Windows에서만 증명되는 것 · not_run
+
+AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not_run`으로 적고, 증거는 아래 CI 실행이에요. 이 셋이 `not_run`인 동안 카드 기준 1·3은 "met"이 아니에요(앞선 SPEC-20261211의 AC-3 방식처럼 열어 둬요).
+
+### CI에서 PowerShell 5.1을 돌리는 방법 (제안)
+
+릴리스 리허설(`release-rehearsal.yml`의 `check-windows-x86_64`, runner `windows-2025`)과 카드 체크의 Windows 잡은 이미 nextest를 돌려요. Windows 러너에는 `powershell.exe`(5.1)가 OS와 함께 있으므로, AC-5~AC-7을 `#[cfg(windows)]` Rust 테스트로 `powershell.exe`를 직접 불러 돌리면 **워크플로 파일을 바꾸지 않고** 기존 Windows 체크에 들어가요(`.github/workflows/**`는 이 SPEC의 쓰기 범위 밖이에요). 테스트가 5.1을 단언하므로 러너 이미지가 바뀌어 `powershell.exe`가 없거나 버전이 다르면 skip이 아니라 **실패**해요. 대안(별도 워크플로 단계에서 `powershell -File install.ps1`을 돌림)은 `release*.yml`·`candidate-target.yml`(tier-2 floor)을 건드리므로 더 큰 SPEC이 필요해서 제안하지 않아요.
+
+### 기존 테스트 기대값
+
+이 변경으로 **바꿀 기존 기대값은 없어요**(`Concat`을 읽는 테스트가 없고, 줄 번호로 `install.ps1`을 인용하는 테스트도 없음을 `grep`으로 확인했어요). 스크립트 텍스트를 읽는 테스트는 구현 때 아래를 다시 돌려 확인하고, 바뀌는 것이 있으면 이유와 함께 이 목록에 더해요: `install_script_cli.rs`, `install_cli.rs`, `install_archive_cli.rs`, `docs_installer_paths.rs`, `cargo_manifest_facts.rs`, `skill_text_citations.rs`, `update_go_aside.rs`, `omp_launcher_removed.rs`, `host_small_fixes_cli.rs`, `tests/card/release_glibc_baseline.rs`, `tests/card/release_branch_version.rs`. `tests/repo_scans_table.rs:107`·`:860`은 `install/install.ps1`을 읽는 테스트를 스캔 표에 올리는 곳이므로, 새 테스트가 스크립트를 읽으면 `tools/repo_scans.json`에 항목이 필요할 수 있어요(구현 때 `check affected --list`로 확인).
+
+## Interview
+
+- Q1: 카드를 둘로 나눌까요(#3267은 리허설이 필요 없음) 하나로 할까요? → A: 기본: 둘(이 SPEC은 #3269만). 사용자 확인 대기.
+- Q2: `Concat` 고치는 범위는? → A: 기본: 18곳 전부(검사 가능한 규칙 하나). 대안: 147–148만.
+- Q3: 오류 2는 바이너리와 스크립트 양쪽에서 벗길까요? → A: 기본: 양쪽(이미 배포된 버전도 설치되게). 대안: 바이너리만.
+- Q4: 이 SPEC을 승인할까요(tier 2: `install/install.ps1`, `src/install.rs`가 릴리스 경로)? → A: 사용자 승인 대기(승인 digest는 리더가 `moai spec show`로 읽어요).
+
+## Non-goals
+
+- #3267(`card adopt`·`--continue`의 verbatim 비교)는 다른 SPEC·카드예요.
+- 설치 스크립트의 문구·흐름·언어 목록은 바꾸지 않아요.
+- `install.sh`와 `.github/workflows/**`는 건드리지 않아요.
+
+## Scope
+
+- write: `install/install.ps1`, `src/install.rs`, `tests/install_ps1_text_cli.rs`, `tests/install_ps1_windows_cli.rs`, 이 SPEC 폴더. 새 테스트가 스캔 표에 걸리면 `tools/repo_scans.json`(공유 파일이면 `card line-lease`로).
+- forbidden: `.github/workflows/**`, `tools/*.sh`, `src/card/**`(#3267은 다른 SPEC·카드), 이미 배포된 릴리스 자산.
+
+## Plan
+
+1. 테스트 먼저(수정 전 트리): `install_ps1_text_cli.rs`와 `src/install.rs` 단위 테스트, 그리고 `install_ps1_windows_cli.rs`. 모든 OS 테스트의 실패 로그를 남겨요.
+2. `install/install.ps1`: `Concat` 18곳을 `-join @(…)`으로 바꿔요(코드 포인트 목록은 그대로). `:773` 근처에서 `\\?\UNC\`(→ `\\`)와 `\\?\`를 벗겨요.
+3. `src/install.rs`: `home_state_root`를 `plain_path`로 감싸요(`canonical_home`은 그대로).
+4. `cargo fmt --all` 후 `check affected --card`, 그리고 `install/install.ps1`이 릴리스 경로이므로 리허설(`ci-check --rehearsal`, 푸시 허락 뒤)이 필요해요.
+5. SPEC Result에 AC별 met·not_run과 근거를 적어요. Windows 증거는 리허설 run으로 채워요.
+
+## Risks
+
+- `Concat` 18곳을 바꿔도 5.1 실패의 원인이 다르면 같은 증상이 남아요. 그래서 AC-5를 수정 전 빨강으로 먼저 관측하도록 정했어요(위 3번 규칙).
+- `-join`은 `[char]`를 문자열로 바꾸는 방식이 `Concat`과 달라질 수 있어요. AC-2가 코드 포인트 동일성을 잡아요.
+- 접두사 제거를 스크립트에서 하므로 `\\?\UNC\서버\공유`가 `\\서버\공유`가 되는 점이 의도예요(REQ-5).
+- 가짜 `moai`로 접두사를 흉내 내는 테스트(AC-7)는 실제 바이너리의 출력과 어긋날 수 있어서 AC-6이 실제 바이너리로 한 번 더 보여요.
+
+## Decisions
+
+- D-1: 카드는 #3269 하나만 이 SPEC으로 해요(#3267은 별도 SPEC·카드). 기본값, 사용자 확인 대기.
+- D-2: `Concat` 18곳을 모두 `-join`으로 바꿔요(검사 가능한 규칙 하나). 기본값, 사용자 확인 대기.
+- D-3: `\\?\` 접두사는 바이너리와 스크립트 양쪽에서 벗겨요(이미 배포된 버전도 설치되게). 기본값, 사용자 확인 대기.
+
+## Result
+
+초안이에요. 구현 전이라 기록할 결과가 없어요.
