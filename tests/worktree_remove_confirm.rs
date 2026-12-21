@@ -763,10 +763,11 @@ fn disposable_listed_files_let_a_merged_worktree_be_removed() {
 fn disposable_an_unlisted_file_a_link_or_a_mark_keeps_the_skip() {
     let fx = fixture();
     exclude_extra(&fx);
+    // A `target/check-affected/` folder of no receipt form is a lane's notes folder since
+    // SPEC-20261221-gc-plan-merged-clean REQ-9: it moves to the reports folder, no skip.
     let cases = [
         ("stray", vec!["stray.dat"]),
         ("sibling", vec!["docs-site/other/f.txt"]),
-        ("lookalike", vec!["target/check-affected/summary.txt"]),
     ];
     let mut wts = Vec::new();
     for (name, extra) in &cases {
@@ -1362,4 +1363,381 @@ fn the_apply_line_quotes_a_path_with_spaces_quotes_and_a_dollar_sign() {
     let applied = fx.moai(&tokens, "empty");
     assert_eq!(applied["ok"], json!(true), "{applied}");
     assert!(!fx.registered(&wt), "{applied}");
+}
+
+// ---- SPEC-20261221-gc-plan-merged-clean: the nextest link, the three folders, the apply line
+
+/// A real file outside every worktree, the target of the links of a case.
+fn outside_file(fx: &Fx, name: &str) -> PathBuf {
+    let at = fx.home.path().join("outside").join(name);
+    write(&at, "outside\n");
+    at
+}
+
+/// Dates a link itself (not its target) well outside the recent-change window.
+fn old_link(link: &Path) {
+    let done = Command::new("touch")
+        .args(["-h", "-t", "202001010000"])
+        .arg(link)
+        .status()
+        .expect("run touch");
+    assert!(done.success());
+}
+
+// SPEC-20261221-gc-plan-merged-clean AC-2
+#[test]
+fn disposable_nextest_link_goes_and_its_target_stays() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let outside = outside_file(&fx, "git");
+    let wt = fx.landed_with_build("nextest");
+    fs::create_dir_all(wt.join("target/.nextest-git-bin")).unwrap();
+    std::os::unix::fs::symlink(&outside, wt.join("target/.nextest-git-bin/git")).unwrap();
+    old_link(&wt.join("target/.nextest-git-bin/git"));
+    age(&wt, 30);
+
+    let plan = fx.plan();
+    let e = entry(&plan, &wt);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["disposable_rules"], json!(["nextest_git_bin"]), "{e}");
+
+    let applied = fx.apply(&plan, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert!(!wt.exists(), "the worktree stayed: {applied}");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+}
+
+// SPEC-20261221-gc-plan-merged-clean AC-2
+#[test]
+fn disposable_a_link_elsewhere_behind_a_link_or_a_special_file_keeps_the_skip() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let outside = outside_file(&fx, "git");
+    let outside_dir = fx.home.path().join("outside");
+    // A link below another listed folder.
+    let elsewhere = fx.landed_with_build("elsewhere");
+    fs::create_dir_all(elsewhere.join("target/hook-bash-boundary-tests")).unwrap();
+    std::os::unix::fs::symlink(
+        &outside,
+        elsewhere.join("target/hook-bash-boundary-tests/git"),
+    )
+    .unwrap();
+    // The folder of the rule is itself a link.
+    let behind = fx.landed_with_build("behind");
+    fs::create_dir_all(behind.join("target")).unwrap();
+    std::os::unix::fs::symlink(&outside_dir, behind.join("target/.nextest-git-bin")).unwrap();
+    // A special file in the folder of the rule.
+    let special = fx.landed_with_build("special");
+    fs::create_dir_all(special.join("target/.nextest-git-bin")).unwrap();
+    let made = Command::new("mkfifo")
+        .arg(special.join("target/.nextest-git-bin/pipe"))
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success());
+    let wts = [&elsewhere, &behind, &special];
+    for wt in wts {
+        age(wt, 30);
+    }
+
+    let plan = fx.plan();
+    for wt in wts {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{e}");
+        assert!(
+            reasons(e).contains(&"ignored_files_outside_build_output".to_string()),
+            "{e}"
+        );
+    }
+}
+
+// SPEC-20261221-gc-plan-merged-clean AC-4
+#[test]
+fn disposable_stand_ins_flycheck_and_dist_let_a_merged_worktree_be_removed() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let made = fx.landed_with_build("made");
+    put_files(
+        &made,
+        &[
+            "target/windows-stand-ins/bin/cc.exe",
+            "target/flycheck0/stderr",
+            "docs-site/dist/index.html",
+        ],
+        30,
+    );
+    age(&made, 30);
+    let stray = fx.landed_with_build("stray");
+    put_files(
+        &stray,
+        &[
+            "target/flycheck0/stderr",
+            "docs-site/dist/index.html",
+            "stray.dat",
+        ],
+        30,
+    );
+    age(&stray, 30);
+
+    let plan = fx.plan();
+    let e = entry(&plan, &made);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(
+        e["disposable_rules"],
+        json!(["docs_site_dist", "flycheck_cache", "windows_stand_ins"]),
+        "{e}"
+    );
+    let e = entry(&plan, &stray);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(
+        reasons(e).contains(&"ignored_files_outside_build_output".to_string()),
+        "{e}"
+    );
+}
+
+// SPEC-20261221-gc-plan-merged-clean AC-6
+#[test]
+fn the_apply_line_carries_the_page() {
+    let fx = fixture();
+    // The cursor of the second page is the first worktree's path, which holds a space.
+    let spaced = fx.landed_at("gc-a", &fx.place("gc a"));
+    profile_folder(&spaced.join("target/debug"), 1);
+    let second = fx.landed_with_build("gc-b");
+    let third = fx.landed_with_build("gc-c");
+    for wt in [&spaced, &second, &third] {
+        age(wt, 30);
+    }
+    let first_page = fx.plan_with("empty", &["--max-checked", "1"]);
+    let cursor = first_page["next_cursor"].as_str().unwrap().to_string();
+    assert!(cursor.contains("gc a"), "{first_page}");
+
+    let page = fx.plan_with("empty", &["--cursor", &cursor, "--max-checked", "1"]);
+    let line = page["apply"].as_str().unwrap();
+    assert!(
+        line.contains(&format!("--cursor '{cursor}' ")),
+        "the cursor is one quoted word: {line}"
+    );
+    assert!(line.contains("--max-checked 1 "), "{line}");
+
+    // The line, read by a shell and run, removes only the confirmed page.
+    let rest = line
+        .replace("<the user's confirmation reference>", "fixture-approved")
+        .strip_prefix("moai ")
+        .unwrap_or_else(|| panic!("{line}"))
+        .to_string();
+    let script = format!("set -- {rest}\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done");
+    let out = Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("run sh");
+    assert!(out.status.success(), "{line}");
+    let words: Vec<String> = out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|w| !w.is_empty())
+        .map(|w| String::from_utf8(w.to_vec()).unwrap())
+        .collect();
+    let at = words.iter().position(|w| w == "--cursor").unwrap();
+    assert_eq!(words[at + 1], cursor, "{words:?}");
+    let tokens: Vec<&str> = words.iter().map(String::as_str).collect();
+    let applied = fx.moai(&tokens, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert!(!second.exists(), "the page's worktree stayed: {applied}");
+    assert!(
+        spaced.exists() && third.exists(),
+        "outside the page: {applied}"
+    );
+}
+
+// SPEC-20261221-gc-plan-merged-clean AC-3
+#[test]
+fn earlier_receipt_forms_let_a_merged_worktree_be_removed_and_extras_keep_it() {
+    let fx = fixture();
+    let head12 = |wt: &Path| git(wt, &["rev-parse", "HEAD"])[..12].to_string();
+    // The earlier forms: a submit folder with `06-check_affected.log` in place of the five gate
+    // logs, and a check folder with no summary, holding step logs and an OS result note.
+    let earlier = fx.landed_with_build("earlier");
+    let h = head12(&earlier);
+    put_files(
+        &earlier,
+        &[
+            &format!("target/submit-{h}/01-diff_check.log"),
+            &format!("target/submit-{h}/02-fmt.log"),
+            &format!("target/submit-{h}/06-check_affected.log"),
+            &format!("target/check-affected-{h}/01-fmt.log"),
+            &format!("target/check-affected-{h}/02-clippy.log"),
+            &format!("target/check-affected-{h}/os-windows.txt"),
+        ],
+        30,
+    );
+    age(&earlier, 30);
+    // One more file, a link or a subfolder in either folder keeps the worktree.
+    let mut kept = Vec::new();
+    for (name, extra) in [
+        ("extra-submit", "target/submit-HEAD/notes.md"),
+        ("extra-check", "target/check-affected-HEAD/notes.md"),
+        ("dir-submit", "target/submit-HEAD/more/01-fmt.log"),
+        ("dir-check", "target/check-affected-HEAD/more/01-fmt.log"),
+    ] {
+        let wt = fx.landed_with_build(name);
+        let h = head12(&wt);
+        put_files(&wt, &[&extra.replace("HEAD", &h)], 30);
+        let base = if extra.contains("submit") {
+            format!("target/submit-{h}/01-fmt.log")
+        } else {
+            format!("target/check-affected-{h}/01-fmt.log")
+        };
+        put_files(&wt, &[&base], 30);
+        age(&wt, 30);
+        kept.push(wt);
+    }
+    for (name, folder) in [("link-submit", "submit"), ("link-check", "check-affected")] {
+        let wt = fx.landed_with_build(name);
+        let h = head12(&wt);
+        put_files(&wt, &[&format!("target/{folder}-{h}/01-fmt.log")], 30);
+        std::os::unix::fs::symlink("../../a.txt", wt.join(format!("target/{folder}-{h}/link")))
+            .unwrap();
+        age(&wt, 30);
+        kept.push(wt);
+    }
+
+    let plan = fx.plan();
+    let e = entry(&plan, &earlier);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(
+        e["evidence_kinds"],
+        json!(["check_affected", "submit"]),
+        "{e}"
+    );
+    for wt in &kept {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{e}");
+        assert!(
+            reasons(e).contains(&"ignored_files_outside_build_output".to_string()),
+            "{e}"
+        );
+    }
+}
+
+/// A child process that is killed when the guard drops, so a failed assertion leaves none.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Fx {
+    /// [`Fx::moai`] with the machine's real process and open-file table: no test seam.
+    fn moai_real(&self, args: &[&str]) -> Value {
+        let out = self
+            .home
+            .command(args)
+            .current_dir(self.home.path())
+            .env("CLAUDE_CODE_SESSION_ID", SESSION)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env_remove("MOAI_TEST_PROCESS_TABLE")
+            .output()
+            .expect("run moai");
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "not JSON: {} / {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+    }
+}
+
+// SPEC-20261221-gc-plan-merged-clean AC-5, AC-8: the dangerous path for real, in a temporary
+// repository and HOME, with the machine's own process table. Five merged worktrees pass the
+// disposable and receipt rules; one is removed and the four the guards name are kept.
+#[test]
+fn the_dangerous_path_runs_for_real_and_keeps_what_the_guards_name() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let outside = outside_file(&fx, "git");
+
+    let removed = fx.landed_with_build("removed");
+    fs::create_dir_all(removed.join("target/.nextest-git-bin")).unwrap();
+    std::os::unix::fs::symlink(&outside, removed.join("target/.nextest-git-bin/git")).unwrap();
+    old_link(&removed.join("target/.nextest-git-bin/git"));
+
+    let linked = fx.landed_with_build("linked");
+    fs::create_dir_all(linked.join("target/hook-bash-boundary-tests")).unwrap();
+    std::os::unix::fs::symlink(&outside, linked.join("target/hook-bash-boundary-tests/git"))
+        .unwrap();
+
+    let held = fx.landed_with_build("held");
+    put_files(&held, &["target/flycheck0/stderr"], 30);
+    let reserved = fx.landed_with_build("reserved");
+    put_files(&reserved, &["target/flycheck0/stderr"], 30);
+    let cwd = fx.landed_with_build("cwd");
+    put_files(&cwd, &["target/flycheck0/stderr"], 30);
+    for wt in [&removed, &linked, &held, &reserved, &cwd] {
+        age(wt, 30);
+    }
+    // A live child holds a file of `held` open; another has `cwd` as its working directory.
+    let _opener = Child(
+        Command::new("sh")
+            .args(["-c", "exec 3<\"$1\"; exec sleep 120", "sh"])
+            .arg(held.join("target/flycheck0/stderr"))
+            .spawn()
+            .expect("spawn the opener"),
+    );
+    let _worker = Child(
+        Command::new("sleep")
+            .arg("120")
+            .current_dir(&cwd)
+            .spawn()
+            .expect("spawn the worker"),
+    );
+    fx.take(&["--worktree", reserved.to_str().unwrap()]);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let at = now().to_string();
+    let project = fx.project.to_str().unwrap();
+    let planned = fx.moai_real(&[
+        "worktree-remove-plan",
+        project,
+        "--integration-ref",
+        "integ",
+        "--now-unix",
+        &at,
+    ]);
+    assert_eq!(planned["ok"], json!(true), "{planned}");
+    let plan = planned["result"].clone();
+    assert_eq!(entry(&plan, &removed)["action"], json!("remove"), "{plan}");
+    for (wt, why) in [
+        (&linked, "ignored_files_outside_build_output"),
+        (&held, "file_open_in_use"),
+        (&reserved, "live_claim"),
+        (&cwd, "process_in_use"),
+    ] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{why}: {e}");
+        assert!(reasons(e).contains(&why.to_string()), "{why}: {e}");
+    }
+
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    let applied = fx.moai_real(&[
+        "worktree-remove-apply",
+        project,
+        "--integration-ref",
+        "integ",
+        "--now-unix",
+        &at,
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        "fixture-approved",
+    ]);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert!(!removed.exists(), "the clean worktree stayed: {applied}");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+    for wt in [&linked, &held, &reserved, &cwd] {
+        assert!(wt.exists(), "{} was removed: {applied}", wt.display());
+        assert!(fx.registered(wt), "{} lost its registration", wt.display());
+    }
 }

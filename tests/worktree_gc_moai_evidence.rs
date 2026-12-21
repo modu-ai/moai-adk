@@ -1153,3 +1153,68 @@ fn the_sweep_keeps_a_worktree_whose_head_is_not_merged() {
     sweep_kept(&got, sweep, e, &wt, "not_merged");
     assert!(sc.fx.registered(&wt), "{sweep}");
 }
+
+// ---- SPEC-20261221-gc-plan-merged-clean REQ-9: a lane's notes folder moves to the reports folder
+
+// SPEC-20261221-gc-plan-merged-clean AC-7
+#[test]
+fn lane_notes_of_a_settled_merged_worktree_move_before_the_removal() {
+    let fx = fixture();
+    let wt = fx.landed("notes");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    write(&wt.join("target/audit/sub/log.txt"), "lane log\n");
+    age(&wt, 30);
+
+    let plan = fx.plan();
+    let e = entry(&plan, &wt);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{e}");
+    let moves = e["evidence_moves"].as_array().unwrap();
+    assert_eq!(moves.len(), 1, "{e}");
+    assert_eq!(moves[0]["source"], json!("target/audit"), "{e}");
+
+    let applied = fx.apply(&plan, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    let dest = fx.reports().join("worktree-evidence/notes/target/audit");
+    assert_eq!(
+        fs::read_to_string(dest.join("note.md")).unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "lane note\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join("sub/log.txt")).unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "lane log\n"
+    );
+    assert!(!wt.exists(), "the worktree stayed: {applied}");
+}
+
+// SPEC-20261221-gc-plan-merged-clean AC-7: a link or a nested clone inside the folder, and a head
+// the integration line lacks, keep today's skip.
+#[test]
+fn lane_notes_with_a_link_a_nested_clone_or_an_unmerged_head_stay_skipped() {
+    let fx = fixture();
+    let linked = fx.landed("linked");
+    write(&linked.join("target/audit/note.md"), "note\n");
+    std::os::unix::fs::symlink("../../a.txt", linked.join("target/audit/link")).unwrap();
+    age(&linked, 30);
+    let cloned = fx.landed("cloned");
+    write(&cloned.join("target/audit/note.md"), "note\n");
+    git(&cloned.join("target/audit"), &["init", "-q"]);
+    age(&cloned, 30);
+    let unmerged = fx.landed("unmerged");
+    write(&unmerged.join("more.txt"), "more\n");
+    git(&unmerged, &["add", "more.txt"]);
+    git(&unmerged, &["commit", "-q", "-m", "not landed"]);
+    write(&unmerged.join("target/audit/note.md"), "note\n");
+    age(&unmerged, 30);
+
+    let plan = fx.plan();
+    for wt in [&linked, &cloned, &unmerged] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{e}");
+        assert!(wt.join("target/audit/note.md").is_file(), "{e}");
+    }
+    assert!(
+        reasons(entry(&plan, &unmerged)).contains(&"not_merged".to_string()),
+        "{plan}"
+    );
+}
