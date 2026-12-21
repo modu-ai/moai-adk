@@ -256,7 +256,10 @@ fn install_inspect_home_state_root_has_no_verbatim_prefix() {
         .as_str()
         .expect("home_state_root is text");
     assert!(!root.starts_with(r"\\?\"), "verbatim prefix kept: {root}");
-    assert!(root.ends_with(".moai"), "unexpected state folder: {root}");
+    assert!(
+        root.ends_with(moai_cli::home_root::MOAI_DIR),
+        "unexpected state folder: {root}"
+    );
 }
 
 /// `file://` address of a local path, in the form Windows PowerShell reads (`file:///C:/…`).
@@ -340,7 +343,7 @@ fn full_install_succeeds_under_windows_powershell_5_1() {
     );
     let installed = w
         .home
-        .join(".moai")
+        .join(moai_cli::home_root::MOAI_DIR)
         .join("versions")
         .join("1.2.3")
         .join("bin")
