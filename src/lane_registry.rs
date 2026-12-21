@@ -2669,12 +2669,26 @@ mod tests {
         }
     }
 
+    /// `git init -q <dir>` for a fixture, on every OS. The child gets a HOME of its own, so it
+    /// reads no global git configuration of the environment.
+    fn init_repo(dir: &Path) {
+        let own_home = tempfile::tempdir().unwrap();
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
+        init.arg("init").arg("-q").arg(dir);
+        crate::identity::scrub_git_env(&mut init);
+        init.env("HOME", own_home.path())
+            .env("USERPROFILE", own_home.path())
+            .env_remove("XDG_CONFIG_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        assert!(init.status().unwrap().success(), "git init");
+    }
+
     /// SPEC-20261221-adopt-windows-path REQ-5: a real worktree resolves to itself, as the text
     /// `worktree_of` answers for it.
     #[test]
     fn resolves_to_a_real_worktree_is_itself() {
         let dir = tempfile::tempdir().unwrap();
-        crate::layout::home_arg_tests::init_repo(dir.path());
+        init_repo(dir.path());
         let running = worktree_of(dir.path()).expect("a git worktree");
         assert!(
             resolves_to(dir.path().to_str().unwrap(), &running).unwrap(),
@@ -2687,7 +2701,7 @@ mod tests {
     #[test]
     fn resolves_to_the_same_worktree_spelled_another_way() {
         let dir = tempfile::tempdir().unwrap();
-        crate::layout::home_arg_tests::init_repo(dir.path());
+        init_repo(dir.path());
         let running = worktree_of(dir.path()).expect("a git worktree");
         let spelled = dir.path().join(".");
         assert!(
@@ -2701,7 +2715,7 @@ mod tests {
     #[test]
     fn resolves_to_another_folder_is_not_the_running_worktree() {
         let dir = tempfile::tempdir().unwrap();
-        crate::layout::home_arg_tests::init_repo(dir.path());
+        init_repo(dir.path());
         let running = worktree_of(dir.path()).expect("a git worktree");
         let other = tempfile::tempdir().unwrap();
         assert!(!resolves_to(other.path().to_str().unwrap(), &running).unwrap());
