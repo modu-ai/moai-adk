@@ -2,7 +2,7 @@
 # The local check set (#2906 S5a, AC20): the check steps of the CI `check` job
 # (.github/workflows/ci.yml, "Check set"), in the same order with the same arguments. The
 # CI job runs this file for those steps, so the two cannot drift apart;
-# tests/local_check_test.py pins the step list.
+# tests/repo_local_check.rs pins the step list.
 #
 #   tools/local_check.sh                       run every step, stop at the first failure
 #   LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh  print the steps and the final line, run nothing
@@ -10,7 +10,7 @@
 # Steps: fetch, test (cargo-nextest), doctest, clippy, fmt, fmt-ops (rustfmt on src/ops/*.rs,
 # which `cargo fmt` does not reach), diff-check.
 # Skipped, because they set up the CI machine rather than check the tree: checkout, the
-# docs-only scope step (tools/ci_scope.py; a local run always takes the full set), ripgrep,
+# docs-only scope step (a local run always takes the full set), ripgrep,
 # the Rust toolchain (rust-toolchain.toml), the dependency cache,
 # the cargo-nextest download, and the step-summary header and macOS-only case table that
 # the workflow writes itself. Locally these must already be installed.
@@ -73,11 +73,8 @@
 #                           GITHUB_ACTIONS=true (the full set is the only local evidence; legs
 #                           are CI's in-place parallelism)
 #   MOAI_LOCAL_CHECK_TEST_FILTER (empty by default): a cargo-nextest filterset the test step
-#                           passes as `-E`. CI sets it on the non-macOS runners to leave out
-#                           the two development-tool targets that directly run `python3`
-#                           (`atlas_three_arm`, `search_atlas` — SPEC-20261210-drop-python-check-step
-#                           REQ-8); a local run, and the macOS runner, leave it empty and run
-#                           the full set.
+#                           passes as `-E`. CI no longer sets it (no test target runs Python,
+#                           SPEC-20261208-python-test-port); empty runs the full set.
 #   GITHUB_STEP_SUMMARY     when set, one `| step | command | exit |` row per step is appended
 #   MOAI_LOCAL_CHECK_PARTITION (empty by default; SPEC-20261212-release-ci-time): `slice:k/N`
 #                           (1 <= k <= N <= 999), a CI value of LOCAL_CHECK_LEG=nextest only. The
@@ -449,10 +446,8 @@ fi
 # not run doc-tests, so `cargo test --doc` runs them right after. The logs (ignored by
 # .gitignore `*.log`) feed the workflow's macOS-only case table.
 if on_leg "nextest"; then
-  # SPEC-20261210-drop-python-check-step REQ-8: CI sets MOAI_LOCAL_CHECK_TEST_FILTER on the
-  # non-macOS runners to leave out the two development-tool targets that directly run
-  # `python3` (atlas_three_arm, search_atlas); a local run, and the macOS runner, leave it
-  # empty and run the full set. The filter rides inside the script's own quoting, so the
+  # The test step reads the optional MOAI_LOCAL_CHECK_TEST_FILTER; it is empty by default and
+  # runs the full set. The filter rides inside the script's own quoting, so the
   # expression reaches nextest as one argument.
   step heavy test bash -c "RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast ${MOAI_LOCAL_CHECK_TEST_FILTER:+-E '$MOAI_LOCAL_CHECK_TEST_FILTER'}${partition:+ --partition $partition} 2>&1 | tee ci-test.log; exit \"\${PIPESTATUS[0]}\""
 fi

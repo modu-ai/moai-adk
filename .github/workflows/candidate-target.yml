@@ -13,7 +13,7 @@
 # and the `tally` job reads the records of the buckets and returns the sums as this workflow's
 # outputs. A run whose `ci` is not green is no release: the builds that start beside the checks
 # leave artifacts a person must not publish.
-# Rules this file keeps (tests/github_assets_test.py pins them):
+# Rules this file keeps (tests/card/github_workflow_rules.rs pins them):
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
 #   - no `concurrency`: a newer run never cancels an older one (the older run is a measurement);
 #   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use.
@@ -289,13 +289,8 @@ jobs:
           } >> "$summary"
           failed=0
           # In place: this checkout already is the commit. The diff check reads the commit
-          # against its first parent, the change the merge brought in. SPEC-20261210-drop-python-check-step
-          # REQ-8: on a non-macOS runner the test step leaves out the two development-tool
-          # targets that directly run `python3` (atlas_three_arm, search_atlas); macOS keeps
-          # the full set, as does every local run.
-          if [ "${RUNNER_LABEL#macos*}" = "$RUNNER_LABEL" ]; then
-            export MOAI_LOCAL_CHECK_TEST_FILTER='not (binary(atlas_three_arm) or binary(search_atlas))'
-          fi
+          # against its first parent, the change the merge brought in. Every runner runs the
+          # full test set: no test target runs Python any more (SPEC-20261208-python-test-port).
           # A bucket runs the nextest leg of the script on its slice of the tests, the rest leg runs
           # clippy and the format and diff checks, and `all` runs the whole set (SPEC-20261212-release-ci-time).
           case "$KIND" in
