@@ -122,3 +122,20 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: 이 SPEC 1판(D-1~D-5)을 승인할까요? → A: 승인 (Recommended), D-1은 보고 폴더로 옮긴 뒤 제거 — 리더 채팅 질문 2026-12-21, USER-DECISION 노트 15913.
+
+## Result
+
+구현 head를 기준으로 적어요. 카드 세트 체크는 `check-affected base=862a5ac57483 head=bafccbb6ec8b targets=130 selection=card … result=PASS`(전 단계 exit 0, 폴더 `target/check-affected-bafccbb6ec8b`)예요.
+
+- AC-1 met: `removal_route`는 `worktree-gc-plan`에서만 붙고 digest 계산 뒤에 더해져요(`tests/worktree_gc.rs removal_route_counts_the_skips_without_build_output`, 같은 계획을 두 번 읽어도 digest 동일). 변이 m5(조건에서 `no_build_output` 단독 검사 제거)가 이 테스트에 잡혀요.
+- AC-2 met: 병합된 워크트리의 `target/.nextest-git-bin/git` 링크는 `remove`이고 `disposable_rules`에 `nextest_git_bin`이 나오며 링크 대상 파일은 apply 뒤에도 남아요. 다른 폴더의 링크, 링크 뒤의 폴더, FIFO는 `skip`이에요. 변이 m1(링크 허용을 모든 규칙으로 넓힘)이 `disposable_a_link_elsewhere…`에 잡혀요.
+- AC-3 met: 옛 형식 `submit-<12hex>`(`06-check_affected.log` 포함 등 표에 있는 라벨)와 요약 없는 `check-affected-<12hex>`(head가 NeXT에 병합된 경우만, `os-windows.txt` 등 표의 파일)는 `remove`이고 `evidence_kinds`가 `check_affected`·`submit`이에요. 표에 없는 파일, 링크, 하위 폴더, NeXT에 없는 head는 `skip`이에요(m4: 병합 확인 제거가 잡혀요).
+- AC-4 met: `windows-stand-ins`, `flycheck0`, `docs-site/dist`의 일반 파일은 규칙 이름 `windows_stand_ins`, `flycheck_cache`, `docs_site_dist`로 `remove`예요. 표에 없는 파일이 있으면 `skip`이에요. 변이 m3(노트 분류가 규칙이 이름 붙인 폴더를 가로챔)은 그 폴더만 남은 워크트리 케이스로 잡혀요.
+- AC-5 met: 실제 자식 프로세스(열린 파일, 현재 디렉터리)와 예약, 링크가 있는 워크트리는 `skip`이고(`the_dangerous_path_runs_for_real_and_keeps_what_the_guards_name`), 변경 있음·최근 변경·잠금·미병합은 기존 테스트가 계속 지켜요. 잠금과 미병합은 새 케이스를 따로 더하지 않았어요.
+- AC-6 met: 계획의 apply 줄은 `--max-checked`를 이미 실었고, 빠져 있던 것은 `--cursor` 값의 따옴표뿐이었어요. 이제 `shell_word`로 한 단어가 돼요(`the_apply_line_carries_the_page`, 공백이 든 경로로 셸에 읽혀 실행까지 확인). 변이 m6(따옴표 제거)이 잡혀요.
+- AC-7 met(부분): 지명 폴더 규칙에 없는 `target/<이름>/`는 NeXT에 병합된 워크트리에서만 `lane_notes` 증거로 보고 폴더 통째로 보고 폴더로 옮긴 뒤 제거해요. 링크, `.git`, 병합되지 않은 head는 `skip`이에요. 변이 m2(링크 허용)와 m7(apply 재확인에서 분류를 끔)이 잡혀요. 열린 예약이 있는 경우는 `live_claim`으로 막히고(AC-5 실행), 보고 폴더를 못 구하는 경우는 기존 코드의 fail-closed 경로를 그대로 쓰며 이 SPEC용 테스트를 따로 더하지 않았어요(not_run).
+- AC-8 met: AC-5의 실제 실행 테스트가 임시 저장소와 임시 HOME에서 `worktree-remove-plan`과 `worktree-remove-apply`를 기계의 실제 프로세스 표로 돌려요. nextest 링크 워크트리는 제거되고 링크 대상은 그대로이며, 링크 / 열린 파일 / 예약 / 현재 디렉터리 네 개는 남아요.
+- AC-9 met(부분): 카드 세트 체크가 `worktree_gc` 영역의 타깃 130개를 돌려 모두 PASS예요. 이 안에서 `worktree_gc`(15), `worktree_gc_moai_evidence`(18), `worktree_remove_confirm`(26)을 따로도 돌려 모두 통과했어요. 기존 케이스 하나를 바꿨어요: `disposable_an_unlisted_file_a_link_or_a_mark_keeps_the_skip`의 `lookalike`(`target/check-affected/summary.txt`)는 REQ-9로 이제 `lane_notes` 이동 대상이라 그 케이스를 빼고 이유를 주석으로 적었어요. 이 한 건은 "기존 모듈이 그대로 통과"의 예외예요.
+- AC-10 not_run: 설치된 빌드로 랜딩 뒤에 리더가 앞뒤 `remove` 수(앞: tip `862a5ac574`에서 62)를 읽어 적어요.
+
+범위 밖으로 둔 것: `merged-11.log` 같은 표에 없는 옛 파일명은 계속 사람 몫(`skip`)이고, 폴더 규칙 표 파일과 노트가 함께 있는 워크트리는 이동과 삭제를 섞지 않는 기존 설계대로 `skip`이에요. 실제 삭제는 이 카드가 하지 않아요.
