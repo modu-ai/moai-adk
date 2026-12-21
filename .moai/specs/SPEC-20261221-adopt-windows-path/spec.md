@@ -50,12 +50,12 @@ Windows에서 카드를 잡은 레인이 자기 카드 워크트리에서 `moai 
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2): 단위 테스트 `same_real_path_` 접두사(`\\?\`, `\\?\UNC\`)·드라이브 대소문자·구분자만 다른 쌍은 같고, 다른 폴더·Unix 의 대소문자·Unix 의 역슬래시는 달라요. 모든 OS 에서 돌고 최소 6개예요 · verify: `cargo nextest run --locked --offline --lib same_real_path_`
-- AC-2 (REQ-3, REQ-4): 회귀 보호예요. 같은 카드 워크트리를 다른 표기(끝에 `.` 구간을 붙인 경로)로 부르면 `card adopt` 가 통과하고, 정말 다른 워크트리와 없는 워크트리는 `other_worktree` 로 거절돼요. Unix 에서는 `canonicalize` 가 표기를 풀어 주므로 고치기 전에도 통과해요(이 이슈의 실패를 보여 주는 것은 AC-1 이에요). 모든 OS 에서 최소 3개이고, 기존 `ac6_a_worktree_that_is_not_the_running_one_is_refused` 가 계속 통과해요 · verify: `cargo nextest run --locked --offline --test card_adopt_windows_cli adopt_pair_`
+- AC-2 (REQ-3, REQ-4): 회귀 보호예요. 같은 카드 워크트리를 다른 표기(끝에 `.` 구간을 붙인 경로)로 부르면 `card adopt` 가 통과하고, 정말 다른 워크트리와 없는 워크트리는 `other_worktree` 로 거절돼요. Unix 에서는 `canonicalize` 가 표기를 풀어 주므로 고치기 전에도 통과해요(이 이슈의 실패를 보여 주는 것은 AC-1 이에요). 모든 OS 에서 최소 3개이고, 기존 `ac6_a_worktree_that_is_not_the_running_one_is_refused` 가 계속 통과해요 · verify: `cargo nextest run --locked --offline --test session_adopt_windows_cli adopt_pair_`
 - AC-3 (REQ-5, REQ-6): `resolves_to` 단위 테스트. 임시 저장소의 진짜 워크트리는 자기 자신과 같고, 없는 경로는 오류를 돌려줘요. 모든 OS 에서 최소 3개예요 · verify: `cargo nextest run --locked --offline --lib resolves_to_`
 - AC-4 (REQ-7): 임대가 안 끝난 `leader` 항목은 `--continue` 와 `adopt` 가 지금처럼 거절돼요. 기존 `continue_refuses_a_live_leader_entry` 가 통과해요(1개 이상) · verify: `cargo nextest run --locked --offline --test session_registry_cli continue_refuses_a_live_leader_entry`
-- AC-5 (REQ-3, REQ-5): Windows 의 카드 워크트리에서 `card adopt` 와 끝난 항목의 `--continue` 가 통과해요. 이 테스트는 `cfg(windows)` 라 Windows 실행에서만 증명되고, 그 전에는 `not_run` 이에요. 최소 2개예요 · verify: `cargo nextest run --locked --offline --test card_adopt_windows_cli windows_`
+- AC-5 (REQ-3, REQ-5): Windows 의 카드 워크트리에서 `card adopt` 와 끝난 항목의 `--continue` 가 통과해요. 이 테스트는 `cfg(windows)` 라 Windows 실행에서만 증명되고, 그 전에는 `not_run` 이에요. 최소 2개예요 · verify: `cargo nextest run --locked --offline --test session_adopt_windows_cli windows_`
 
-- AC-6 (REQ-3, REQ-5, REQ-7): 제보자의 길을 끝까지 확인해요. 임대가 끝난 `leader` 항목이 기본 체크아웃을 기록하고 카드가 카드 워크트리에 있을 때, 새 세션이 기본 체크아웃에서 `--continue` 를 하면 항목은 `leader` 모드를 지키고 옛 세션이 `previous_sessions` 에 남아요. 그다음 카드 워크트리에서 `card adopt` 가 통과하고 예약의 보유자가 새 세션이 돼요. 임대가 살아 있는 `leader` 항목은 `--continue` 에서 거절돼요. 모든 OS 에서 최소 2개예요. 이어받기 절반(`--continue`)은 `tests/session_registry_cli.rs:1919` `continue_keeps_the_mode_of_the_entry` 와 `:1895` `continue_refuses_a_live_leader_entry` 가 이미 증명하지만, 그다음 `card adopt` 까지 한 시나리오로 도는 테스트는 없어서 새로 써요. `src/card/adopt.rs` 에는 리더 전용 거절이 없어서(읽어서 확인) 막히는 곳은 보이지 않지만, 실행으로는 RUN 에서 이 테스트가 처음 증명해요. 거기서 막히면 구현하지 않고 막힌 곳을 보고해요 · verify: `cargo nextest run --locked --offline --test card_adopt_windows_cli adopt_pair_restarted_leader`
+- AC-6 (REQ-3, REQ-5, REQ-7): 제보자의 길을 끝까지 확인해요. 임대가 끝난 `leader` 항목이 기본 체크아웃을 기록하고 카드가 카드 워크트리에 있을 때, 새 세션이 기본 체크아웃에서 `--continue` 를 하면 항목은 `leader` 모드를 지키고 옛 세션이 `previous_sessions` 에 남아요. 그다음 카드 워크트리에서 `card adopt` 가 통과하고 예약의 보유자가 새 세션이 돼요. 임대가 살아 있는 `leader` 항목은 `--continue` 에서 거절돼요. 모든 OS 에서 최소 2개예요. 이어받기 절반(`--continue`)은 `tests/session_registry_cli.rs:1919` `continue_keeps_the_mode_of_the_entry` 와 `:1895` `continue_refuses_a_live_leader_entry` 가 이미 증명하지만, 그다음 `card adopt` 까지 한 시나리오로 도는 테스트는 없어서 새로 써요. `src/card/adopt.rs` 에는 리더 전용 거절이 없어서(읽어서 확인) 막히는 곳은 보이지 않지만, 실행으로는 RUN 에서 이 테스트가 처음 증명해요. 거기서 막히면 구현하지 않고 막힌 곳을 보고해요 · verify: `cargo nextest run --locked --offline --test session_adopt_windows_cli adopt_pair_restarted_leader`
 
 ## Scope
 
@@ -63,7 +63,7 @@ Windows에서 카드를 잡은 레인이 자기 카드 워크트리에서 `moai 
 - write: `src/identity.rs`
 - write: `src/lane_registry.rs`
 - write: `src/card/adopt.rs`
-- write: `tests/card_adopt_windows_cli.rs`
+- write: `tests/session_adopt_windows_cli.rs`
 - read-only: `src/install.rs`
 - read-only: `tests/card/card_adopt_cli.rs`
 - read-only: `tests/session_registry_cli.rs`
@@ -75,7 +75,7 @@ Windows에서 카드를 잡은 레인이 자기 카드 워크트리에서 `moai 
 1. `src/identity.rs`: 순수 함수 `same_real_path(a, b)` 를 더해요. 접두사를 벗기고(`install::plain_windows_path` 를 다시 쓰고), 양쪽이 Windows 뿌리 경로일 때만 구분자와 드라이브 문자 대소문자를 접어요. 그 밖의 경로는 바이트 그대로 비교해요.
 2. `src/lane_registry.rs`: `resolves_to(recorded, running)` 을 더해요. `install::canonical_plain` 으로 푼 뒤 1번을 불러요. `reserved_by_the_lane` 에서 쓰고, 저장된 문자열을 비교하는 두 곳(`continue_proof` 앞뒤의 `worktree` 비교)은 `same_real_path` 로 바꿔요.
 3. `src/card/adopt.rs` 의 `Proofs::read`: `std::fs::canonicalize` 와 `to_str` 비교를 `resolves_to` 로 바꾸고 두 거절 메시지는 그대로 둬요.
-4. 새 `tests/card_adopt_windows_cli.rs`: 모든 OS 의 한 쌍(`adopt_pair_`)과 `cfg(windows)` 의 `windows_` 테스트.
+4. 새 `tests/session_adopt_windows_cli.rs`: 모든 OS 의 한 쌍(`adopt_pair_`)과 `cfg(windows)` 의 `windows_` 테스트.
 5. 고치기 전 실패 증거를 커밋 순서로 남겨요. 첫 커밋: 두 비교 함수를 옛 동작(문자열 그대로 비교)으로 넣고 AC-1 의 테스트를 같이 넣어요. 그 커밋에서 `cargo nextest run --locked --offline --lib same_real_path_` 를 돌려 `\\?\D:\…` 와 `D:\…` 쌍이 단언 실패하는 로그(실패한 테스트 이름과 단언 메시지)를 남겨요. 컴파일 오류, 시간 초과, 0건은 증거가 아니에요. 둘째 커밋: 구현을 넣고 같은 입력이 통과하는 같은 명령의 로그를 남겨요. 두 로그를 READY 에 실어요. 위험 경로(접두사가 붙은 예약 경로, 다른 워크트리, 없는 워크트리)는 임시 프로젝트에서 고치기 전과 후에 실행해 READY 에 같이 실어요. 새 가드 테스트마다 `guard-mutant:` 한 줄을 달아요.
 
 ## Decisions
