@@ -205,6 +205,16 @@ fn the_readers_recompute_and_refuse_a_forged_line() {
     let forged = line_for(&pass_line(&r.base, &head), &stray, &head);
     assert!(verify_line(r.path(), &at, &forged, &head).is_err());
 
+    // A sibling that differs from the head in documents only is still no ancestor of it.
+    git(r.path(), &["checkout", "-q", "-b", "sibling", &r.earlier]);
+    put(r.path(), "docs/sibling.md", "s\n");
+    let sibling = commit(r.path(), "sibling");
+    git(r.path(), &["checkout", "-q", "main"]);
+    assert!(docs_range(r.path(), &sibling, &head).is_err());
+    write_receipt(r.path(), &sibling, &pass_line(&r.base, &sibling));
+    let beside = line_for(&pass_line(&r.base, &head), &sibling, &head);
+    assert!(verify_line(r.path(), &at, &beside, &head).is_err());
+
     // A hop that changes code.
     let code = r.docs_commit(&[("src/lib.rs", "pub fn b() {}\n")]);
     let after = r.docs_commit(&[("README.md", "five\n")]);

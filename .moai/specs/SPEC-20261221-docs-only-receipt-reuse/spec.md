@@ -2,7 +2,7 @@
 id: SPEC-20261221-docs-only-receipt-reuse
 title: "문서만 바뀐 head는 앞 head의 카드 체크 receipt를 그대로 써요"
 status: approved
-revision: 1
+revision: 2
 created: 2026-12-21
 branch: spec/docs-only-receipt-reuse-20261221
 approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: C-862 후속 SPEC 초안 '이대로 승인 (Recommended)' — D-1~D-7 기본안 그대로, REQ-15 본문 정정 포함", digest: "sha256:e88b0c81294a5b4f48ebcfc0935948b14e886328a92f6267a271c5b1cf23999a"}
@@ -60,7 +60,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-12 (REQ-2): IF the range is docs-only and the selection holds no Rust test target, THEN the command shall run no test, clippy or format step.
 - REQ-13 (REQ-5): IF a reader finds no receipt for a head that is on the route, THEN `moai card land` shall refuse the head with `receipt_missing`.
 - REQ-14: A tier 2 head shall need an independent PASS of that exact head to land, whatever its paths.
-- REQ-15: The Docs and Requirements text of SPEC-20261207-lean-checks-auto-landing shall give the size of a landing group as 2 to 5 heads, as the code does. · failure: none — a document edit that a test reads.
+- REQ-15: The Docs and Requirements text of SPEC-20261207-lean-checks-auto-landing shall give the size of a landing group as 2 to 8 heads, as the code does. · failure: none — a document edit that a test reads.
 
 ## Acceptance
 
@@ -72,7 +72,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-6 (REQ-8, REQ-9, REQ-14): 문서 전용 head에서도 테스트 약화 스캔이 돌고, tier 2로 말한 head와 바닥 경로가 든 head는 PASS 없이는 `no_pass`로 거절돼요 · verify: `cargo nextest run --locked --offline --test card card_land_cli::a_tier_below_two_lands_on_its_receipt_and_tier_two_needs_a_pass` 그리고 `cargo nextest run --locked --offline --test card card_docs_receipt_cli::a_docs_head_is_still_scanned_and_tier_two_still_needs_a_pass`
 - AC-7 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-5): 임시 저장소 하나에서 실제 명령을 돌려요: (a) README만 바뀐 head는 재사용, (b) 같은 head에 `skills/` 파일 하나를 더하면 재사용 없음, (c) 링크로 바꾼 `docs/` 파일은 재사용 없음, (d) `docs/` 파일이 테스트가 읽는 파일이면 재사용 없음, (e) 앞 receipt 파일을 지우거나 base를 바꾸면 거절, (f) 손으로 쓴 줄은 거절 · verify: `cargo nextest run --locked --offline --test card card_docs_receipt_cli::the_dangerous_paths_each_refuse_in_a_throwaway_repo`
 - AC-8 (REQ-10): 이름 붙은 테스트가 있고 통과해요 · verify: `cargo nextest run --locked --offline --test card card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head`
-- AC-9 (REQ-11, REQ-15): SPEC-20261207-lean-checks-auto-landing의 Result가 AC-2~10을 채우고 묶음 크기 글이 코드와 같아요 · verify: `cargo nextest run --locked --offline --test next_flow_skill_scan` 그리고 `moai spec check .moai/specs/SPEC-20261207-lean-checks-auto-landing/spec.md`
+- AC-9 (REQ-11, REQ-15): SPEC-20261207-lean-checks-auto-landing의 Result가 AC-2~10을 채우고 묶음 크기 글이 코드와 같은 2~8장이에요 · verify: `cargo nextest run --locked --offline --test next_flow_skill_scan` 그리고 `moai spec check .moai/specs/SPEC-20261207-lean-checks-auto-landing/spec.md`
 - AC-10 (REQ-2, REQ-4): 적용 뒤 72시간에 문서만 바뀐 카드의 두 번째 이후 head가 새 체크를 돌리지 않았는지 읽어요 · manual: `moai flow-measure --hours 72`의 `receipts`와 `docs_receipt_of=`가 든 summary.txt의 수를 SPEC Result에 적어요(없으면 `not_run`과 이유)
 
 ## Scope
@@ -119,8 +119,23 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | 표시는 `docs_receipt_of=<12자리>`. `reused_of=`와 다른 단어로 둬서 지금의 거절 규칙을 건드리지 않아요. 열려 있음: 이름. | `passed_run_base`가 `reused_of=`를 receipt로 안 받는 규칙을 그대로 지키려고요. | 단어를 바꿔요(읽는 곳 한 군데). |
 | D-5 | 쓰는 명령은 `check affected --card <앞 head>..<head>`이고 새 명령은 만들지 않는다. | 레인이 이미 READY에서 이 명령을 써요(CLAUDE.md Verify). | 새 하위 명령으로 옮겨요. |
 | D-6 | 이 SPEC은 C-862의 남은 두 가지(이름 붙은 테스트와 Result 채우기)를 같은 카드에 넣는다. 열려 있음: 둘은 코드와 무관해서 별도 카드로 나누면 tier 2 리뷰 범위가 줄어요. | 리더 지시(2026-12-21): C-862 남은 일을 이 SPEC 범위에 넣어요. | AC-8, AC-9와 REQ-10, REQ-11을 떼어 작은 카드로 보내요. |
-| D-7 | lean-checks SPEC은 `approved`라서 Result만 고치는 편집은 승인 뒤 허용된 범위(verify·Scope·Result)인데, 묶음 크기 글(Docs·Requirements)은 본문이에요. 열려 있음: 묶음 크기 정정을 승인된 SPEC에 넣어도 되는지는 사용자가 정해요. 기본은 Result에 "코드는 최대 5장" 한 줄만 적고 본문은 건드리지 않는 쪽이에요. | `skills`의 SPEC 규칙: 승인 뒤 본문 변경은 개정과 재승인이에요. | REQ-11에서 본문 정정을 빼고 Result 한 줄로 줄여요. |
+| D-7 | lean-checks SPEC은 `approved`라서 Result만 고치는 편집은 승인 뒤 허용된 범위(verify·Scope·Result)인데, 묶음 크기 글(Docs·Requirements)은 본문이에요. 열려 있음: 묶음 크기 정정을 승인된 SPEC에 넣어도 되는지는 사용자가 정해요. 기본은 Result에 "코드는 최대 8장" 한 줄만 적고 본문은 건드리지 않는 쪽이에요. | `skills`의 SPEC 규칙: 승인 뒤 본문 변경은 개정과 재승인이에요. | REQ-11에서 본문 정정을 빼고 Result 한 줄로 줄여요. |
 
 ## Result
 
-(구현 뒤에 채워요. 지금은 초안이에요.)
+구현은 카드 C-1160의 브랜치 `spec/docs-only-receipt-reuse-20261221`에서 했고, 독립 리뷰는 agent-daniel이 head b44aeb89ad75에서 PASS로 판정했어요(노트 15910). 카드 세트 체크는 b44aeb89ad75에서 `result=PASS`예요(`targets=370 selection=card`, 앞선 두 실행은 FAIL이었고 원인을 고쳤어요: 바닥 목록 걷기 테스트와 `audit.md` 바닥 목록 테스트).
+
+- AC-1: met · `gate::tests::docs_only_is_the_list_and_nothing_else` 통과(루트 `README*`와 `docs/**`만, `docs-site/**`·`skills/**`·`CLAUDE.md`·바닥 경로·`sub/README.md`·소문자 `readme.md`는 목록 밖)
+- AC-2: met · `card_docs_receipt_cli::a_docs_only_head_writes_a_receipt_that_names_the_earlier_one` 통과(단계 없이 `docs_receipt_of=<앞 head 12자리>`, `selection=card`, 앞 receipt의 base)
+- AC-3: met · `card_docs_receipt_cli::a_head_that_is_not_safe_runs_the_card_check`(범위 판정)와 실제 명령 테스트 `the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else`의 (b)(c)(d)(e)가 통과해요. 테스트가 읽는 문서를 바꾼 head는 선택에 테스트 대상이 들어와(`targets=1 … test=0`) 카드 체크가 돌고 `docs_receipt_of=`가 없어요
+- AC-4: met · `card_docs_receipt_cli::the_readers_recompute_and_refuse_a_forged_line` 통과(조상이 아닌 head, 코드가 낀 hop, 앞 receipt 삭제, 여덟 번을 넘는 사슬). 세 읽는 쪽(READY 게이트, `card land`, 배치의 `receipt_of`)은 모두 `ready_receipt_docs::verify_line`을 불러요
+- AC-5: met · `card::ready_receipt::tests::a_reused_line_stays_no_receipt_beside_the_docs_word` 통과
+- AC-6: met · `card_land_cli::a_tier_below_two_lands_on_its_receipt_and_tier_two_needs_a_pass`와 `card_docs_receipt_cli::a_docs_head_is_still_scanned_and_tier_two_still_needs_a_pass` 통과. 바닥 경로는 목록 밖이라 재사용되지 않고, 약화 스캔은 receipt 길에서 그대로 돌아요
+- AC-7: met · `card_docs_receipt_cli::the_dangerous_paths_each_refuse_in_a_throwaway_repo`와, 실제 명령을 임시 저장소에서 돌리는 `the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else`가 통과해요. (a) README만 바뀐 head와 그 위의 두 번째 hop은 `docs_receipt_of=`가 든 PASS 줄을 쓰고, (b) `skills/` 파일이 낀 head, (c) 링크로 바꾼 `docs/` 파일, (d) 테스트가 읽는 문서, (e) 지운 receipt와 다른 head의 receipt는 줄을 쓰지 않고, (f) 손으로 쓴 줄은 읽는 쪽이 거절해요
+- AC-8: met · `card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head` 통과
+- AC-9: not_run · lean-checks SPEC의 Result AC-2~10을 채웠고 Docs·Requirements의 묶음 크기 글을 rev 2에 따라 2~8장으로 고쳤어요. `audit.md`(8189/8192바이트)와 `next-flow.md`(8185/8191바이트)는 상한에 3~6바이트만 남아 이 동작을 말하는 문장을 넣지 못했어요. 두 글의 문장은 상한을 정하는 카드가 있을 때 넣어요(`docs/later.md`에 한 줄)
+- AC-10: not_run · 72시간 측정은 이 변경이 랜딩된 뒤에 `moai flow-measure --hours 72`로 해요
+
+가드 뮤턴트(`src/card/ready_receipt_docs.rs`의 한 줄을 지우고 `cargo nextest run --test card -E 'test(card_docs_receipt_cli)'`를 돌렸어요, 지운 뒤 `git checkout`으로 되돌렸어요): 읽는 쪽이 `docs_range` 결과를 무시하면 `the_readers_recompute_and_refuse_a_forged_line`이, 사슬 상한(`MAX_HOPS`)을 지우면 같은 테스트가, 조상 검사를 지우면 같은 테스트(문서만 다른 형제 head 사례를 더한 뒤)가, 일반 파일 검사를 지우면 `the_dangerous_paths_each_refuse_in_a_throwaway_repo`와 `the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else`가 실패해요(모두 exit 100). 조상 검사 뮤턴트는 처음에 exit 0이었고 형제 사례를 더해 잡았어요.
+
+수정한 것: 앞 줄이 이미 docs hop이면 새 줄은 자기 hop의 단어 하나만 가져요(실제 명령 테스트가 두 번째 hop에서 찾았어요).
