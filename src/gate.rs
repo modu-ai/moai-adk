@@ -300,6 +300,7 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     // the card check on Actions and the proofs that take over or correct a reservation.
     ("src/card/guard", FloorClass::Gates),
     ("src/card/ready_receipt", FloorClass::Gates),
+    ("src/card/docs_receipt", FloorClass::Gates),
     ("src/card/submit", FloorClass::Gates),
     ("src/card/verdict", FloorClass::Gates),
     ("src/card/roles", FloorClass::Gates),
