@@ -5,6 +5,7 @@ status: draft
 revision: 1
 created: 2026-12-21
 branch: spec/docs-only-receipt-reuse-20261221
+approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: C-862 후속 SPEC 초안 '이대로 승인 (Recommended)' — D-1~D-7 기본안 그대로, REQ-15 본문 정정 포함", digest: "sha256:e88b0c81294a5b4f48ebcfc0935948b14e886328a92f6267a271c5b1cf23999a"}
 ---
 
 # 문서만 바뀐 head는 앞 head의 카드 체크 receipt를 그대로 써요
