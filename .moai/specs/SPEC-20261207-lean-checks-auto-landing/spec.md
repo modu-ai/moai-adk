@@ -5,7 +5,7 @@ status: approved
 revision: 2
 created: 2026-12-07
 branch: spec/lean-checks-auto-landing-20261207
-approval: {by: user, at: 2026-12-07, basis: "카드 노트 13483(USER-DECISION, 리더 채팅의 선택 질문)과 결정 로그 63의 2026-12-07 23:13 KST 줄: 사용자가 승인을 골랐고 D-2, D-4, D-6도 SPEC 그대로예요. 승인 대상 digest는 리더가 head 5fa39b0686의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 읽어 확인하고 옮겨 적었어요.", digest: "sha256:871ea65900ecb24ea241795fbba222ebe001d92c6f37d5f791758e86ceb39774"}
+approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: lean-checks-auto-landing rev 2 '승인 (Recommended)' — 묶음 크기 글(Interview·Docs·REQ-4)을 코드대로 2~8로 정정. 카드 노트 15919(USER-DECISION)의 digest를 손으로 옮겼어요.", digest: "sha256:07cd72cb2c7e164d11e5a53032252162a8cc4824f2d4bfac0323fd1e1ceab9c3"}
 ---
 
 # 카드 체크는 고친 범위만, 랜딩 큐는 명령이 스스로, 리뷰는 위험한 경로에만
