@@ -341,6 +341,32 @@ fn adopt_pair_restarted_leader_live_entry_is_refused_at_continue() {
     );
 }
 
+/// REQ-5, REQ-6: `session-register --continue` from another worktree of the clone is accepted
+/// when a held card of the lane records that worktree (the control), and is refused with the
+/// entry's "records another worktree" answer when the recorded path cannot be resolved: an
+/// unresolvable path is never read as the running folder.
+#[test]
+fn adopt_pair_session_register_does_not_accept_an_unresolvable_card_worktree() {
+    // Control: the held card records `wt_b`, so a continuation from `wt_b` is accepted.
+    let w = world();
+    w.taken(&sid(1), w.wt_b.to_str().unwrap(), "lane-b", "src/lane/");
+    result(&w.register(&w.wt_a, &sid(1), NAME, &[]));
+    let got = result(&w.register(&w.wt_b, &sid(2), NAME, &["--continue"]));
+    assert_eq!(got["status"], json!("continued"), "{got}");
+
+    // The held card records a path that does not exist: the same continuation is refused and
+    // the registry is as it was.
+    let w = world();
+    let missing = w.host.path().join("never-made");
+    w.taken(&sid(1), missing.to_str().unwrap(), "lane-b", "src/lane/");
+    result(&w.register(&w.wt_a, &sid(1), NAME, &[]));
+    let registry = w.registry_bytes();
+    let (kind, message) = refusal(&w.register(&w.wt_b, &sid(2), NAME, &["--continue"]));
+    assert_eq!(kind, "invalid_input", "{message}");
+    assert!(message.contains("records another worktree"), "{message}");
+    assert_eq!(w.registry_bytes(), registry, "the refusal writes nothing");
+}
+
 /// REQ-1, REQ-3: on Windows `fs::canonicalize` answers the verbatim prefix (`\\?\D:\…`) while the
 /// running worktree is the plain `D:\…`. The reservation records the canonical text, and the
 /// adoption must still go through; before the fix it was refused with `other_worktree`.
