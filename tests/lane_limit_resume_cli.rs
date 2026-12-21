@@ -577,3 +577,66 @@ fn leader_workflow_runs_the_command_and_claims_before_it_sends() {
     // it added to leader.md put the file over the old cap.
     assert!(text.len() <= 10880, "{} bytes", text.len());
 }
+
+/// SPEC-20261221-host-procstart-forms AC-14 (REQ-13, REQ-14): the Orca program is `MOAI_ORCA_BIN`,
+/// else `ORCA_CLI_COMMAND`, else the name `orca` on the `PATH`; an empty value is skipped. Three
+/// stand-in programs each write their tag to `who.log`, so the file says which one ran.
+#[test]
+fn orca_program_order_is_bin_then_command_then_name() {
+    let fake = Fake::new();
+    let dir = fake.dir.path();
+    let tagged = |tag: &str| {
+        FAKE_ORCA.replace(
+            "d=\"$FAKE_ORCA_DIR\"\n",
+            &format!("d=\"$FAKE_ORCA_DIR\"\necho {tag} >> \"$d/who.log\"\n"),
+        )
+    };
+    common::write_executable(&dir.join("by-bin"), &tagged("BIN"));
+    common::write_executable(&dir.join("by-command"), &tagged("COMMAND"));
+    fs::create_dir_all(dir.join("on-path")).unwrap();
+    common::write_executable(&dir.join("on-path").join("orca"), &tagged("NAME"));
+    let who = |bin: Option<&Path>, command: Option<&Path>| -> String {
+        let _ = fs::remove_file(dir.join("who.log"));
+        let mut cmd = Command::new(BIN);
+        cmd.args(["lane-limit-resume", "--now", AFTER])
+            .current_dir(fake.project.path())
+            .env("HOME", fake.home.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    dir.join("on-path").display(),
+                    common::git::path_env()
+                ),
+            )
+            .env("FAKE_ORCA_DIR", dir)
+            .env("MOAI_ORCA_TIMEOUT_SECS", "10")
+            .env_remove("MOAI_ORCA_BIN")
+            .env_remove("ORCA_CLI_COMMAND");
+        if let Some(bin) = bin {
+            cmd.env("MOAI_ORCA_BIN", bin);
+        }
+        if let Some(command) = command {
+            cmd.env("ORCA_CLI_COMMAND", command);
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fs::read_to_string(dir.join("who.log")).unwrap_or_default()
+    };
+    let by_bin = dir.join("by-bin");
+    let by_command = dir.join("by-command");
+    assert_eq!(who(Some(&by_bin), Some(&by_command)), "BIN\n");
+    assert_eq!(who(None, Some(&by_command)), "COMMAND\n");
+    assert_eq!(who(Some(Path::new("")), Some(&by_command)), "COMMAND\n");
+    assert_eq!(who(None, Some(Path::new(""))), "NAME\n");
+    assert_eq!(who(None, None), "NAME\n");
+}

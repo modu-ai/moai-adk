@@ -1113,4 +1113,151 @@ mod host_session {
             (snapshot(&f.sessions()), snapshot(&cfg.join("sessions")))
         );
     }
+
+    /// The ticks of process `pid` as the host writes them on Linux: field 22 of its `stat`.
+    #[cfg(target_os = "linux")]
+    fn ticks_of(pid: u32) -> String {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let after = stat.rsplit_once(')').unwrap().1;
+        after.split_whitespace().nth(19).unwrap().to_string()
+    }
+
+    /// SPEC-20261221-host-procstart-forms AC-8 (REQ-1): a record whose `procStart` is the ticks
+    /// of a running process lists the lane, with no hint. Linux only: it reads a real `/proc`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_session_listed_with_a_numeric_start() {
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        let mut child = sleeper();
+        record(&cfg, &sid(1), child.id(), &ticks_of(child.id()));
+        register(&f, "agent-ben", &cfg, &sid(1));
+        let (_, said) = lane_check(&f, "agent-ben", &cfg);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(said["host_session"], "listed", "{said}");
+        assert!(said.get("hint").is_none(), "{said}");
+    }
+
+    /// AC-9 (REQ-3): off Linux there is no `/proc` to compare the ticks with, so a record of
+    /// ticks for a running process is `unknown`, never `absent`.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn host_session_numeric_start_is_never_absent_off_linux() {
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        let mut child = sleeper();
+        let mut other = sleeper();
+        record(&cfg, &sid(9), other.id(), &start_of(other.id()));
+        record(&cfg, &sid(1), child.id(), "27455721");
+        register(&f, "agent-ben", &cfg, &sid(1));
+        let (_, said) = lane_check(&f, "agent-ben", &cfg);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(said["host_session"], "unknown", "{said}");
+        assert!(said.get("hint").is_none(), "{said}");
+    }
+
+    /// `--lane-check` with `dir` in front of the `PATH`, so a stand-in `ps` answers.
+    fn lane_check_with_ps_dir(f: &Fixture, name: &str, config_dir: &Path, dir: &Path) -> Value {
+        let path = format!("{}:{}", dir.display(), common::git::path_env());
+        let out = Command::new(common::MOAI_BIN)
+            .args(["session-register", "--lane-check", name])
+            .current_dir(&f.repo)
+            .clean_env()
+            .env("HOME", &f.home)
+            .env("PATH", path)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("MOAI_ACCOUNT_HOME", &f.home)
+            .env("CLAUDE_CONFIG_DIR", config_dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].clone()
+    }
+
+    /// AC-15 (REQ-5): a `ps` that fails, and one that succeeds with no output, leave the lane
+    /// `unknown`; the probe never takes either for an exited process.
+    #[test]
+    fn host_session_unknown_when_ps_fails() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        let mut child = sleeper();
+        record(&cfg, &sid(1), child.id(), &start_of(child.id()));
+        register(&f, "agent-ben", &cfg, &sid(1));
+        let mut states = Vec::new();
+        for (tag, script) in [
+            ("fails", "#!/bin/sh\nexit 2\n"),
+            ("silent", "#!/bin/sh\nexit 0\n"),
+        ] {
+            let dir = f._root.path().join(format!("ps-{tag}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("ps"), script).unwrap();
+            fs::set_permissions(dir.join("ps"), fs::Permissions::from_mode(0o755)).unwrap();
+            states.push(lane_check_with_ps_dir(&f, "agent-ben", &cfg, &dir));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        for said in &states {
+            assert_eq!(said["host_session"], "unknown", "{said}");
+            assert!(said.get("hint").is_none(), "{said}");
+        }
+    }
+
+    /// Writes a project profile with `user_chat` set, or none when `chat` is `None`.
+    fn set_chat(f: &Fixture, chat: Option<&str>) {
+        moai_cli::launcher_init::prepare(&f.repo, "claude", false).unwrap();
+        let file = moai_cli::state_root::path(&f.repo, "project.yaml");
+        let mut v: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        v["language"] = match chat {
+            Some(code) => serde_json::json!({ "user_chat": code }),
+            None => serde_json::json!({}),
+        };
+        fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+
+    /// The `hint` of an `absent` lane `agent-ben` in a fixture whose folder holds another record.
+    fn absent_hint(f: &Fixture) -> String {
+        let cfg = config(f, "cfg");
+        let mut other = sleeper();
+        record(&cfg, &sid(9), other.id(), &start_of(other.id()));
+        register(f, "agent-ben", &cfg, &sid(1));
+        let (out, said) = lane_check(f, "agent-ben", &cfg);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(said["host_session"], "absent", "{said}");
+        let hint = said["hint"].as_str().unwrap_or_default().to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(&hint), "stderr: {stderr}");
+        hint
+    }
+
+    /// AC-13 (REQ-11, REQ-12): the hint follows the project's `language.user_chat`: English for
+    /// `en`, the Korean sentence for `ko` and for a project with no profile or no `user_chat`.
+    #[test]
+    fn lane_check_hint_follows_the_project_language() {
+        let is_hangul = |c: char| ('\u{ac00}'..='\u{d7a3}').contains(&c);
+        let en = Fixture::new("demo");
+        set_chat(&en, Some("en"));
+        let hint = absent_hint(&en);
+        assert!(hint.contains("agent-ben"), "{hint}");
+        assert!(!hint.chars().any(is_hangul), "{hint}");
+        let ko = Fixture::new("demo");
+        set_chat(&ko, Some("ko"));
+        let hint = absent_hint(&ko);
+        assert!(
+            hint.contains("agent-ben") && hint.contains("입력"),
+            "{hint}"
+        );
+        let none = Fixture::new("demo");
+        set_chat(&none, None);
+        let hint = absent_hint(&none);
+        assert!(
+            hint.contains("agent-ben") && hint.contains("입력"),
+            "{hint}"
+        );
+    }
 }
