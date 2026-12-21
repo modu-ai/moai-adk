@@ -1466,6 +1466,10 @@ fn disposable_stand_ins_flycheck_and_dist_let_a_merged_worktree_be_removed() {
         30,
     );
     age(&made, 30);
+    // A worktree whose only leftover is one folder of the table: deleted, never moved as notes.
+    let only = fx.landed_with_build("only");
+    put_files(&only, &["target/flycheck0/stderr"], 30);
+    age(&only, 30);
     let stray = fx.landed_with_build("stray");
     put_files(
         &stray,
@@ -1486,6 +1490,10 @@ fn disposable_stand_ins_flycheck_and_dist_let_a_merged_worktree_be_removed() {
         json!(["docs_site_dist", "flycheck_cache", "windows_stand_ins"]),
         "{e}"
     );
+    let e = entry(&plan, &only);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["disposable_rules"], json!(["flycheck_cache"]), "{e}");
+    assert!(e["evidence_moves"].is_null(), "{e}");
     let e = entry(&plan, &stray);
     assert_eq!(e["action"], json!("skip"), "{e}");
     assert!(
@@ -1590,6 +1598,11 @@ fn earlier_receipt_forms_let_a_merged_worktree_be_removed_and_extras_keep_it() {
         age(&wt, 30);
         kept.push(wt);
     }
+    // A summary-less check folder of a head the integration line lacks is no evidence.
+    let off = fx.landed_with_build("off-line");
+    put_files(&off, &["target/check-affected-deadbeef1234/01-fmt.log"], 30);
+    age(&off, 30);
+    kept.push(off);
     for (name, folder) in [("link-submit", "submit"), ("link-check", "check-affected")] {
         let wt = fx.landed_with_build(name);
         let h = head12(&wt);
