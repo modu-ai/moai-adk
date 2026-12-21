@@ -181,9 +181,9 @@ impl Repo {
              \"tools\": [\"rust\"], \"development_methods\": [\"tdd\"], \"hosts\": [\"claude\"], \
              \"work_flow\": {{\"flow\": \"next-flow\", \"integration_branch\": \"main\"{setting}}}}}"
         );
-        let dir = self.root.join(".moai");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("project.yaml"), text).unwrap();
+        let file = moai_cli::state_root::path(&self.root, "project.yaml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
     }
 }
 
