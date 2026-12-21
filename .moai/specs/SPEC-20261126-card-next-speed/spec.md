@@ -1,7 +1,8 @@
 ---
 id: SPEC-20261126-card-next-speed
 title: "card next and card list answer a real ledger in 0.1 seconds"
-status: draft
+status: approved
+approval: {by: user, at: 2026-12-21, basis: "USER-DECISION C-1158 — 리더가 사용자의 직접 선택(결정 로그 2026-12-21 17:45 행, 리더 채팅 AskUserQuestion)으로 승인, moai spec show의 digest를 직접 읽어 확인", digest: "sha256:5b827c00a627886bae8e023dadff02418ad4fe4da85e325610790bd4e3f6dd2f"}
 revision: 3
 created: 2026-11-26
 branch: spec/card-next-speed-eve-20261221
@@ -83,8 +84,11 @@ On the real ledger (about 500 cards, 15,000 events) `moai card next` took 6.5 s 
 - AC-6 met: `identity::tests::reuse` 5개 통과. 성공이 아닌 답도 남기기, 키에서 HOME 빼기, 범위가 끝나도 지우지 않기의 세 guard-mutant 를 각각 테스트가 잡았어요(exit 100).
 - 측정(release 빌드, 색인 있는 장부 복사본, 부하 85~96, 앞 head 와 번갈아 11번): `card next` 중앙값 0.82초 → 0.66초, 가장 빠른 값 0.63초 → 0.51초, git 프로세스 11개 → 7개. `card list` 는 0.02초. 남은 시간에서 가장 큰 것은 trailer 를 읽는 `git log` 한 번(같은 부하에서 약 0.24초)이에요. 이 부하에서 `card next` 0.3초는 관찰하지 못했고, 부하가 낮을 때의 값은 재지 못했어요.
 
-### 다음 조각 (C-1158, 기준 5의 마지막 부분)
+### 다음 슬라이스 (C-1158, 개정 3: trailer 읽기 캐시)
 
-trailer 를 읽는 `git log` 한 번을 팁 sha 로 캐시해요. `card next` 가 팁이 같으면 `.moai/local/cache/spec-trailers.json`(git 에 올라가지 않는 로컬 캐시)의 답을 그대로 쓰고, 팁이 앞으로 움직였으면 `캐시된 팁..새 팁` 만 읽어 앞에 붙여요. 캐시된 팁이 새 팁의 조상이 아니거나 파일이 없거나 읽히지 않으면 전체 읽기로 돌아가요. 답은 전체 읽기의 답과 같아요(테스트: 합성 로그의 이어 붙이기와 전체 읽기 동등, 한도 밖으로 밀려난 항목 삭제, 실제 git 저장소에서 팁 이동·비조상 팁·깨진 캐시·상태 폴더 없음).
+trailer 를 읽는 `git log` 한 번(20,000 커밋, 약 0.28초)을 팁 sha 로 캐시해요. `card next` 가 팁이 같으면 `.moai/local/cache/spec-trailers.json`(git 에 올라가지 않는 로컬 캐시, HOME 에는 쓰지 않음)의 답을 그대로 쓰고, 팁이 앞으로 움직였으면 `캐시된 팁..새 팁` 만 읽어 앞에 붙여요. 캐시된 팁이 새 팁의 조상이 아니거나 파일이 없거나 읽히지 않으면 전체 읽기로 돌아가요. 캐시 파일을 지우는 동작은 없어요(깨진 파일은 덮어쓰기만).
 
-- 측정(같은 장부 복사본, 같은 release 빌드 조건, 부하 약 20): `card next` 5회 중앙값 전 0.30초(설치본 4.2652.0-dev+1; 0.55·0.29·0.30·0.29·0.31) → 후 0.10초(캐시를 지운 첫 호출 0.85, 이어서 0.10 ×4). 답은 `silent_secs` 한 줄을 빼고 같아요. 캐시가 비어 있는 첫 호출 하나는 0.3초를 넘어요.
+- AC-7 met: `cargo test --lib card::landed` 9개 통과. 합성 로그에서 "새 커밋 이어 붙이기 = 전체 읽기", 한도(20,000)를 넘어 밀려난 항목 삭제, 실제 임시 git 저장소에서 같은 팁·앞으로 움직인 팁이 전체 읽기와 같은 답을 주고 캐시 파일이 마지막으로 읽은 팁을 가리켜요.
+- AC-8 met: 같은 테스트 모듈. 조상이 아닌 캐시 팁, JSON 이 아닌 파일, 다른 버전, 커밋 id 가 아닌 값과 범위를 벗어난 위치, 상태 폴더 없음이 각각 전체 읽기의 답을 주고, 읽히지 않는 파일은 덮어쓰며, 상태 폴더는 만들어지지 않아요. 코드에는 캐시 파일을 지우는 호출이 없어요.
+- AC-9 met: 같은 장부 복사본(카드 1,156장·사건 53,483건, `target/c507-eve/`, 원본 `~/.moai` 에는 쓰지 않음)에서 release 빌드 `card next` 5회(캐시를 지운 첫 호출 포함), 부하 25 안팎. 전: 설치본 4.2652.0-dev+1 의 real 0.63·0.37·0.42·0.47·0.44초, 중앙값 0.44초. 후: 이 브랜치 release 빌드의 real 1.05(캐시를 채우는 첫 호출)·0.13·0.13·0.13·0.14초, 중앙값 0.13초. 두 빌드의 답은 시간 필드(`silent_secs`)를 빼고 같아요. 캐시 파일은 프로젝트의 `.moai/local/cache/` 에만 생기고 테스트용 HOME 에는 없어요. 캐시가 비어 있는 첫 호출 하나는 0.3초를 넘어요.
+- 카드 검사: `check affected --card` result=PASS 는 이 SPEC 승인 뒤 head 에서 다시 돌려 READY 노트에 적어요.
