@@ -1260,4 +1260,147 @@ mod host_session {
             "{hint}"
         );
     }
+
+    // ---- `--continue` over a host session (SPEC-20261221-host-procstart-forms AC-11) ----
+
+    /// The `procStart` of ticks for a running `pid`: field 22 of its `/proc` stat on Linux, and a
+    /// made-up number where there is no `/proc` (the probe answers `unknown` for it there).
+    fn ticks_start_of(pid: u32) -> String {
+        match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => stat
+                .rsplit_once(')')
+                .unwrap()
+                .1
+                .split_whitespace()
+                .nth(19)
+                .unwrap()
+                .to_string(),
+            Err(_) => "27455721".to_string(),
+        }
+    }
+
+    /// A linked worktree of the fixture's repository on its own branch; the repository gets its
+    /// first commit on the way.
+    fn linked_worktree(f: &Fixture, name: &str) -> PathBuf {
+        let git = |args: &[&str]| {
+            let mut all = vec![
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ];
+            all.extend_from_slice(args);
+            common::git::git(&f.repo, &all)
+        };
+        if !common::git::git_raw(&f.repo, &["rev-parse", "--verify", "-q", "HEAD"]).success {
+            git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+        }
+        let wt = f.repo.parent().unwrap().join(name);
+        git(&["worktree", "add", "-q", "-b", name, wt.to_str().unwrap()]);
+        fs::canonicalize(wt).unwrap()
+    }
+
+    /// `session-register` run in `cwd` as the host session `session`, over `config_dir`.
+    fn run_at(f: &Fixture, cwd: &Path, args: &[&str], config_dir: &Path, session: &str) -> Output {
+        Command::new(common::MOAI_BIN)
+            .arg("session-register")
+            .args(args)
+            .current_dir(cwd)
+            .clean_env()
+            .env("HOME", &f.home)
+            .env("PATH", common::git::path_env())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("MOAI_ACCOUNT_HOME", &f.home)
+            .env("CLAUDE_CONFIG_DIR", config_dir)
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .output()
+            .unwrap()
+    }
+
+    /// The registry files of the clone, as `(name, bytes)` sorted by name.
+    fn registry_files(f: &Fixture) -> BTreeMap<String, Vec<u8>> {
+        snapshot(&moai_cli::clone_root::path(&f.repo.join(".git")).join("sessions"))
+    }
+
+    /// A lane `name` of `session` registered from the worktree `wt`.
+    fn register_from(f: &Fixture, wt: &Path, name: &str, config_dir: &Path, session: &str) {
+        let repo = f.repo.to_str().unwrap();
+        let out = run_at(
+            f,
+            wt,
+            &[repo, "--name", name, "--mode", "agent"],
+            config_dir,
+            session,
+        );
+        assert!(out.status.success(), "{}", text(&out));
+    }
+
+    /// AC-11 (REQ-16): a live lane whose recorded host session has a ticks `procStart` and a
+    /// running process is not taken over from another worktree, and the registry files stay as
+    /// they are.
+    #[test]
+    fn continue_refuses_a_live_numeric_start_lane_from_another_worktree() {
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        let wt_a = linked_worktree(&f, "lane-a");
+        let wt_b = linked_worktree(&f, "lane-b");
+        let mut child = sleeper();
+        record(&cfg, &sid(21), child.id(), &ticks_start_of(child.id()));
+        register_from(&f, &wt_a, "agent-num", &cfg, &sid(21));
+        let before = registry_files(&f);
+        let repo = f.repo.to_str().unwrap();
+        let out = run_at(
+            &f,
+            &wt_b,
+            &[repo, "--name", "agent-num", "--continue"],
+            &cfg,
+            &sid(31),
+        );
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        assert_eq!(out.status.code(), Some(1), "{v}");
+        assert_eq!(v["ok"], false, "{v}");
+        let message = v["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("records another worktree"), "{message}");
+        assert_eq!(registry_files(&f), before, "a refusal writes nothing");
+    }
+
+    /// AC-11 (REQ-6): a lane whose recorded host session has a date `procStart` of a process that
+    /// has exited is still taken over from another worktree.
+    #[test]
+    fn continue_takes_a_lane_whose_dated_process_has_exited() {
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        let wt_a = linked_worktree(&f, "lane-a");
+        let wt_b = linked_worktree(&f, "lane-b");
+        let mut gone = sleeper();
+        record(&cfg, &sid(22), gone.id(), &start_of(gone.id()));
+        gone.kill().unwrap();
+        gone.wait().unwrap();
+        register_from(&f, &wt_a, "agent-dated", &cfg, &sid(22));
+        let repo = f.repo.to_str().unwrap();
+        let out = run_at(
+            &f,
+            &wt_b,
+            &[repo, "--name", "agent-dated", "--continue"],
+            &cfg,
+            &sid(32),
+        );
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        assert_eq!(out.status.code(), Some(0), "{v}");
+        assert_eq!(v["result"]["status"], "continued", "{v}");
+        let entry_file = moai_cli::lane_registry::entry_file(
+            &moai_cli::clone_root::path(&f.repo.join(".git")).join("sessions"),
+            "agent-dated",
+        )
+        .unwrap()
+        .unwrap();
+        let entry: Value = serde_json::from_slice(&fs::read(entry_file).unwrap()).unwrap();
+        assert_eq!(
+            entry["previous_sessions"],
+            serde_json::json!([sid(22)]),
+            "{entry}"
+        );
+    }
 }

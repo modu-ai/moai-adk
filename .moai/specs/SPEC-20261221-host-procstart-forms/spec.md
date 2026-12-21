@@ -67,7 +67,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-8 (REQ-1): [B-1] Linux에서 살아 있는 자식의 `/proc/<pid>/stat`에서 읽은 숫자 기록이면 `--lane-check`가 `hint` 없이 `listed`를 답해요(`host_session_listed_with_a_numeric_start`). 최소 1건, Linux 전용이라 이 Mac에서는 `not_run` · verify: `cargo test --test session_lane_check_cli host_session_listed_with_a_numeric_start`
 - AC-9 (REQ-3): [B-1m] Linux가 아닌 곳에서 살아 있는 자식의 숫자 기록이면 `--lane-check`가 `absent`가 아니라 `unknown`을 답해요(`host_session_numeric_start_is_never_absent_off_linux`). 최소 1건 · verify: `cargo test --test session_lane_check_cli host_session_numeric_start_is_never_absent_off_linux`
 - AC-10 (REQ-6): [B-1b, B-2, B-4] 기존 `host_session_absent`, `host_session_listed`, `host_session_reads_the_recorded_folder`, `host_session_unknown`이 수정 없이 통과해요. 최소 4건 · verify: `cargo test --test session_lane_check_cli host_session`
-- AC-11 (REQ-16): [D-1, D-2, D-3] `continue_refuses_a_live_numeric_start_lane_from_another_worktree`는 거부하고 레지스트리 파일을 바꾸지 않아요. `continue_takes_a_lane_whose_dated_process_has_exited`는 레인을 이어받아요. 기존 `unknown` 테스트는 수정 없이 통과해요. 최소 3건 · verify: `cargo test --test session_registry_cli continue_`
+- AC-11 (REQ-16): [D-1, D-2, D-3] `continue_refuses_a_live_numeric_start_lane_from_another_worktree`는 거부하고 레지스트리 파일을 바꾸지 않아요. `continue_takes_a_lane_whose_dated_process_has_exited`는 레인을 이어받아요. 기존 `unknown` 테스트는 수정 없이 통과해요. 최소 3건 · verify: `cargo test --test session_lane_check_cli continue_`, `cargo test --test session_registry_cli continue_`
 - AC-12 (REQ-15): [C1, C2, C3] `early_reclaim_keeps_a_live_holder_with_a_numeric_start`와 `early_reclaim_takes_an_ended_holder_with_a_numeric_start`는 `tests/card/` 밖의 새 파일 `tests/early_reclaim_numeric_cli.rs`에 둬요. 기존 `card_leader_release_cli`, `card_adopt_cli`는 수정 없이 통과해요. 최소 2건(새 테스트), Linux 전용이라 이 Mac에서는 `not_run` · verify: `cargo test --test early_reclaim_numeric_cli`
 - AC-13 (REQ-11, REQ-12): [E-1, E-2] `lane_check_hint_follows_the_project_language`: `user_chat: en`이면 레인 이름이 든 영어 힌트에 한글이 없고, `user_chat: ko`와 프로필 없음은 지금의 한국어 문장 그대로예요. 기존 `host_session_absent`는 수정 없이 통과해요. 최소 1건, 단언 3개 · verify: `cargo test --test session_lane_check_cli lane_check_hint_follows_the_project_language`
 - AC-14 (REQ-13, REQ-14): [E-4] 가짜 `orca` 스크립트 둘로 `orca_program_order_is_bin_then_command_then_name`: `MOAI_ORCA_BIN`이 이기고, 없으면 `ORCA_CLI_COMMAND`, 그것도 없으면 이름 `orca`예요. 빈 값은 건너뛰어요. 최소 1건, 단언 3개 · verify: `cargo test --test lane_limit_resume_cli orca_program_order_is_bin_then_command_then_name`
@@ -83,6 +83,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `tests/session_registry_cli.rs`
 - write: `tests/lane_limit_resume_cli.rs`
 - write: `tests/early_reclaim_numeric_cli.rs` (새 파일)
+- write: `tests/areas.toml` (한 단어 `early`를 `lane` 배열에, 공용 파일이라 `card line-lease`로)
 - read-only: `src/card/early_reclaim.rs`, `src/card/ended_holders.rs`, `src/card/finish.rs`, `src/leader_pulse.rs`
 - forbidden: `tests/card/**`(다른 카드가 쥐고 있어요), `skills/**`, `CLAUDE.md`, `.github/**`
 
