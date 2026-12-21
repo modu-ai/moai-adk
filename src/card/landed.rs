@@ -505,20 +505,9 @@ fn trailer_pass_since(
     if !inside.status.success() {
         return None;
     }
-    let limit = format!("--max-count={COMMIT_LIMIT}");
+    // The same log as the whole pass, over the range `cached_tip..tip` in place of the tip.
     let range = format!("{cached_tip}..{tip}");
-    let out = git(
-        project,
-        &[
-            "log",
-            &limit,
-            "--format=%H%x1f%(trailers:key=Moai-Spec,valueonly,separator=%x1e)",
-            "--end-of-options",
-            &range,
-            "--",
-        ],
-    )
-    .ok()?;
+    let out = landcore::log_spec_trailers(project, &range, COMMIT_LIMIT).ok()?;
     if !out.status.success() {
         return None;
     }
