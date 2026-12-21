@@ -287,3 +287,132 @@ fn the_dangerous_paths_each_refuse_in_a_throwaway_repo() {
     write_receipt(r.path(), &r.earlier, &pass_line(&r.base, &head));
     assert!(verify_line(r.path(), &at, &line, &head).is_err());
 }
+
+// ---- the real command in a throwaway repository (SPEC AC-7, criterion 2 of the card) ---------------
+
+/// A folder of fake `cargo` and `rustfmt` that exit 0, in front of the system's `git`, and a slot
+/// folder: a card check that does run steps runs them against the fakes.
+fn fakes() -> (tempfile::TempDir, String, tempfile::TempDir) {
+    use std::os::unix::fs::PermissionsExt;
+    let tools = tempfile::tempdir().unwrap();
+    for n in ["cargo", "rustfmt"] {
+        let path = tools.path().join(n);
+        fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let git_dir = crate::common::git::git_executable()
+        .parent()
+        .expect("git has a parent directory")
+        .to_path_buf();
+    let path = crate::common::git::path_env_with(&[tools.path(), &git_dir]);
+    let slots = tempfile::tempdir().unwrap();
+    fs::write(
+        slots.path().join("limits.json"),
+        r#"{"max":4,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+    )
+    .unwrap();
+    (tools, path, slots)
+}
+
+/// `moai check affected --card <range>` in `root` with the fakes; the summary line it wrote.
+fn run_real(root: &Path, range: &str) -> String {
+    let (_tools, path, slots) = fakes();
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(MOAI_BIN)
+        .args(["check", "affected", "--card", range, "--slot-dir"])
+        .arg(slots.path())
+        .current_dir(root)
+        .env("PATH", path)
+        .env("HOME", home.path())
+        .env_remove("MOAI_HOME")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run moai");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let v: Value = serde_json::from_str(&text).unwrap_or_else(|e| {
+        panic!(
+            "not JSON ({e}): {text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    assert_eq!(v["ok"], Value::Bool(true), "{v}");
+    v["result"]["summary"]
+        .as_str()
+        .expect("a summary line")
+        .to_string()
+}
+
+fn opens(line: &str) -> bool {
+    line.split(' ').any(|w| w.starts_with("docs_receipt_of="))
+}
+
+/// AC-7 (a)-(f) by the real command: the reuse opens for a README-only head and for nothing
+/// else. Each case is a fresh repository with its own earlier receipt.
+#[test]
+fn the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else() {
+    // (a) README only: the line names the earlier head and the readers accept it.
+    let r = Repo::new();
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    assert!(opens(&line), "{line}");
+    println!("(a) {line}");
+    // A second docs head on top of it: the chain of two hops still opens.
+    let again = r.docs_commit(&[("docs/a.md", "b\n")]);
+    let line = run_real(r.path(), &format!("{head}..{again}"));
+    assert!(opens(&line), "{line}");
+    println!("(a, second hop) {line}");
+
+    // (b) a `skills/` file in the same head.
+    let r = Repo::new();
+    let head = r.docs_commit(&[("README.md", "two\n"), ("skills/moai/SKILL.md", "t\n")]);
+    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+    println!("(b) {line}");
+
+    // (c) a docs file turned into a link.
+    let r = Repo::new();
+    std::os::unix::fs::symlink("../src/lib.rs", r.path().join("docs/link.md")).unwrap();
+    let head = commit(r.path(), "link");
+    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+    println!("(c) {line}");
+
+    // (d) a document a test reads: the test target joins the selection, so the card check runs.
+    let r = Repo::new();
+    put(
+        r.path(),
+        "tests/reads_docs.rs",
+        "#[test]\nfn reads() { let _ = include_str!(\"../docs/a.md\"); }\n",
+    );
+    let earlier = commit(r.path(), "a test that reads docs/a.md");
+    write_receipt(r.path(), &earlier, &pass_line(&r.base, &earlier));
+    let head = r.docs_commit(&[("docs/a.md", "changed\n")]);
+    let line = run_real(r.path(), &format!("{earlier}..{head}"));
+    assert!(!opens(&line), "{line}");
+    println!("(d) {line}");
+
+    // (e) the earlier receipt is gone: the command finds no line to stand on.
+    let r = Repo::new();
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    fs::remove_file(folder(r.path(), &r.earlier).join("summary.txt")).unwrap();
+    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+    println!("(e, receipt deleted) {line}");
+    // ... or it names another head: the line is no receipt of the earlier head.
+    let r = Repo::new();
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    write_receipt(r.path(), &r.earlier, &pass_line(&r.base, &head));
+    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+    println!("(e, receipt of another head) {line}");
+
+    // (f) a hand-written line: the readers refuse it.
+    let r = Repo::new();
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let hand = line_for(&pass_line(&r.base, &head), &head, &head);
+    write_receipt(r.path(), &head, &hand);
+    assert!(verify_line(r.path(), &folder(r.path(), &head), &hand, &head).is_err());
+    println!("(f) refused: {hand}");
+}

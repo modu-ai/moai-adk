@@ -190,6 +190,10 @@ pub fn line_for(earlier_line: &str, earlier: &str, head: &str) -> String {
     let mut out = Vec::with_capacity(words.len() + 1);
     let mut put = false;
     for w in words {
+        // The earlier line may itself stand on a docs hop: the new line names only its own hop.
+        if w.starts_with(&format!("{WORD}=")) {
+            continue;
+        }
         if w.starts_with("result=") && !put {
             out.push(format!("{WORD}={}", short(earlier)));
             put = true;
@@ -222,6 +226,10 @@ mod tests {
             "{line}"
         );
         assert_eq!(word_value(&line), Some("0123456789ab"));
+        // A line that already stands on a docs hop gives its word to the new hop, not a second one.
+        let hop = line_for(&line, HEAD, "fedcba9876543210fedcba9876543210fedcba98");
+        assert_eq!(hop.matches("docs_receipt_of=").count(), 1, "{hop}");
+        assert!(hop.contains(" docs_receipt_of=89abcdef0123 "), "{hop}");
     }
 
     #[test]
