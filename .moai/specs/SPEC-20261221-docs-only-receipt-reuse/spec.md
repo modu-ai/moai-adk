@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261221-docs-only-receipt-reuse
 title: "문서만 바뀐 head는 앞 head의 카드 체크 receipt를 그대로 써요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-21
 branch: spec/docs-only-receipt-reuse-20261221
