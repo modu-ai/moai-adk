@@ -1244,9 +1244,11 @@ fn text_or_null(path: &Path) -> Value {
     }
 }
 
-/// The `home_state_root` answer of [`inspect`]: the layout root under the canonical home as text.
+/// The `home_state_root` answer of [`inspect`]: the layout root under the canonical home as text,
+/// without the Windows verbatim prefix (`\\?\`, `\\?\UNC\`), which a script that reads it cannot use
+/// (GitHub #3269). The canonical home itself stays canonical for the receipt comparisons.
 fn home_state_root_value(canonical_home: &Path) -> Value {
-    text_or_null(&crate::home_root::path(canonical_home))
+    text_or_null(&plain_path(&crate::home_root::path(canonical_home)))
 }
 
 /// Read-only installation inventory (REQ-04A-02): PATH resolution of `moai` and
