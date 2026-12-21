@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-drop-python-check-step
 title: "검사 세트에서 Python unittest 단계와 python 슬롯을 걷어내기"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-10
 branch: spec/drop-python-check-step-20261210
+approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: drop-python-check-step rev 3 '승인 (Recommended)' — REQ-8 세 러너 모두 제외 없는 전체 세트, AC-4 필터 export 0개와 초록 리허설 run", digest: "sha256:d60528a89d14d4ec12e145bae776cdfba15fd77116237b68a08072d0e530665b"}
 ---
 
 # 검사 세트에서 Python unittest 단계와 python 슬롯을 걷어내기
