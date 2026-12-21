@@ -1,7 +1,8 @@
 ---
 id: SPEC-20261221-host-procstart-forms
 title: "Host session probe reads both procStart forms"
-status: draft
+status: approved
+approval: {by: user, at: 2026-12-21, basis: "USER-DECISION C-1163 (노트 15928) — 리더가 사용자의 직접 선택(리더 채팅 AskUserQuestion)으로 승인, moai spec show의 digest를 직접 읽어 확인", digest: "sha256:823dea683bdd883b4f14f7b75ecf4bba3f56db9aa3a4ee706bbb6da8e56197d8"}
 revision: 1
 created: 2026-12-21
 ---
