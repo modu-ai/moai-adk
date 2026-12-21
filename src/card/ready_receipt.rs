@@ -169,7 +169,7 @@ fn read_receipt(project: &Path, path: &Path, head: &str) -> Receipt {
             // (SPEC-20261221-docs-only-receipt-reuse REQ-4, REQ-5).
             Receipt::Pass(base) => match path
                 .parent()
-                .map(|folder| super::docs_receipt::verify_line(project, folder, &text, head))
+                .map(|folder| super::ready_receipt_docs::verify_line(project, folder, &text, head))
             {
                 Some(Err(why)) => not(why),
                 _ => Receipt::Pass(base),

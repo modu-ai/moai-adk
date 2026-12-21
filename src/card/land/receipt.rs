@@ -144,7 +144,7 @@ pub(super) fn card_set_receipt(
         let judged = receipt_text(&path).and_then(|text| {
             let base = judge_line(&text, head)?;
             let folder = path.parent().unwrap_or(&path);
-            crate::card::docs_receipt::verify_line(project, folder, &text, head)?;
+            crate::card::ready_receipt_docs::verify_line(project, folder, &text, head)?;
             Ok(base)
         });
         match judged {

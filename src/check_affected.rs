@@ -5169,7 +5169,7 @@ fn run_measured(
                 answer["rerun_of"] = serde_json::Value::Null;
                 answer["reused_of"] = serde_json::Value::Null;
                 answer["docs_receipt_of"] =
-                    serde_json::json!(crate::card::docs_receipt::word_value(&line));
+                    serde_json::json!(crate::card::ready_receipt_docs::word_value(&line));
                 return Ok(answer);
             }
         }
@@ -5873,7 +5873,7 @@ fn docs_receipt_line(dir: &Path, facts: &Facts, target: &Path) -> Option<String>
     .ok()?
     .trim()
     .to_string();
-    crate::card::docs_receipt::docs_range(dir, &earlier, &facts.head).ok()?;
+    crate::card::ready_receipt_docs::docs_range(dir, &earlier, &facts.head).ok()?;
     let file = target
         .join(format!("check-affected-{}", short(&earlier)))
         .join("summary.txt");
@@ -5882,11 +5882,11 @@ fn docs_receipt_line(dir: &Path, facts: &Facts, target: &Path) -> Option<String>
         return None;
     }
     let text = String::from_utf8(std::fs::read(&file).ok()?).ok()?;
-    let line = crate::card::docs_receipt::line_for(&text, &earlier, &facts.head);
+    let line = crate::card::ready_receipt_docs::line_for(&text, &earlier, &facts.head);
     // The same two checks every reader makes, so no line is written that a reader would refuse.
     crate::card::ready_receipt::passed_run_base(&line, &facts.head, true).ok()?;
     let own = target.join(format!("check-affected-{}", short(&facts.head)));
-    crate::card::docs_receipt::verify_line(dir, &own, &line, &facts.head).ok()?;
+    crate::card::ready_receipt_docs::verify_line(dir, &own, &line, &facts.head).ok()?;
     Some(line)
 }
 

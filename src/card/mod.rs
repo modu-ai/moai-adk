@@ -39,7 +39,6 @@ pub mod ci_check_os;
 pub mod cleanup;
 pub mod command;
 pub mod dispatch;
-pub mod docs_receipt;
 pub mod drift;
 pub mod early_reclaim;
 pub mod ended_holders;
@@ -63,6 +62,7 @@ pub mod precheck;
 pub mod query;
 pub mod ready_leftovers;
 pub mod ready_receipt;
+pub mod ready_receipt_docs;
 // Under `land/` so the tier 2 floor prefix `src/card/land` covers it; the path stays `card::rejoin`.
 #[path = "land/rejoin.rs"]
 pub mod rejoin;

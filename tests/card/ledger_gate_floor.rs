@@ -52,7 +52,6 @@ const CARD_ENTRIES: &[(&str, FloorClass)] = &[
     ("src/card/land", FloorClass::Gates),
     ("src/card/guard", FloorClass::Gates),
     ("src/card/ready_receipt", FloorClass::Gates),
-    ("src/card/docs_receipt", FloorClass::Gates),
     ("src/card/submit", FloorClass::Gates),
     ("src/card/verdict", FloorClass::Gates),
     ("src/card/roles", FloorClass::Gates),

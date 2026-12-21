@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use crate::common::MOAI_BIN;
-use moai_cli::card::docs_receipt::{docs_range, line_for, verify_line, MAX_HOPS};
+use moai_cli::card::ready_receipt_docs::{docs_range, line_for, verify_line, MAX_HOPS};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
