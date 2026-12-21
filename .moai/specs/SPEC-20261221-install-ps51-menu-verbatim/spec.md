@@ -104,4 +104,35 @@ AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not
 
 ## Result
 
-초안이에요. 구현 전이라 기록할 결과가 없어요.
+구현은 승인 뒤 커밋 둘이에요(base `a843861f0383622be03c4755baec2c51ba824689`). 테스트가 먼저(`2d5a4b7d43a62209dfb05289082014af4a5e3389`), 수정이 다음(`a200fd2454735b2d043914147d1f6dc5f1cddcc0`)이에요. 로그는 레인 워크트리의 `target/sarah-c1166/`에 있어요(카드가 열려 있는 동안만 남아요).
+
+| AC | 상태 | 근거 |
+| --- | --- | --- |
+| AC-1 | met | 수정 전 `no_string_concat_call_remains_in_install_ps1`가 `18 Concat call(s) remain`으로 실패(`before-fix-2.log`), 수정 후 통과(`after-fix-1.log`). |
+| AC-2 | met(이 Mac, `pwsh` 7) | `localized_texts_keep_their_code_points`는 메뉴 1개와 참여 질문·별 안내 각 4개 언어, 모두 9개 문구를 수정 전 스크립트에서 뽑은 값과 코드 포인트까지 비교해요. 수정 전에도 후에도 통과해요(고정용이라 빨강이 아니에요). `pwsh`가 없는 실행에서는 `not_run:`을 출력하고 통과로 세지 않아요. |
+| AC-3 | met | `home_state_root_text_has_no_verbatim_prefix` 하나가 드라이브형·UNC형·유닉스 경로 세 입력을 단언해요(SPEC은 입력마다 한 건으로 적었어요). 수정 전 `drive form kept the prefix: \\?\C:\Users\me/.moai`로 실패, 수정 후 통과. |
+| AC-4 | met | `script_strips_the_verbatim_state_prefix_before_use`가 수정 전 실패, 수정 후 통과. 텍스트 확인에 더해 `remove_verbatim_prefix_strips_both_forms_and_keeps_other_paths`가 `pwsh`로 함수를 실제 실행해 다섯 입력의 결과를 비교해요(SPEC에 없던 추가 테스트). |
+| AC-5 | not_run | Windows 전용(`#[cfg(windows)]`). 이 Mac에서는 컴파일되지 않아요. |
+| AC-6 | not_run | 같은 이유. |
+| AC-7 | not_run | 같은 이유. 두 번째 테스트는 이름과 방식을 바꿨어요(아래). |
+| AC-8 | met | `install_cli`, `install_script_cli`, `install_archive_cli`, `docs_installer_paths`, `cargo_manifest_facts`, `skill_text_citations`, `update_go_aside`, `omp_launcher_removed`, `host_small_fixes_cli` 9개 바이너리 174건이 기대값 수정 없이 통과(`after-fix-ac8.log`, 164.6초). |
+
+수정 전 실패 로그(`before-fix-2.log`, head `2d5a4b7d43a6…`): `5 tests run: 1 passed, 4 failed`. 실패 넷은 모두 단언 실패예요(컴파일 오류·시간 초과·0건 선택 아님). 첫 실행(`before-fix-1.log`, 앞선 head)은 `pwsh`가 테스트용 HOME에 캐시를 만들어 HOME 가드가 실패로 처리해서, `pwsh`에 임시 HOME을 따로 주도록 테스트를 고치고 같은 커밋에 합쳤어요(푸시 전).
+
+변경한 곳: `install/install.ps1`의 `[string]::Concat` 18곳을 `(-join @(…))`로(남은 `::Concat` 0), 접두사를 벗기는 `Remove-VerbatimPrefix` 함수와 `$stateHome`에서의 사용; `src/install.rs`의 `home_state_root`를 `plain_path`로 감싼 `home_state_root_value`(`canonical_home`은 그대로). 새 파일은 `tests/install_ps1_text_cli.rs`, `tests/install_ps1_windows_cli.rs`예요.
+
+### SPEC과 달라진 것
+
+- AC-7의 두 번째 테스트 `full_install_succeeds_when_the_state_root_is_prefixed`는 만들지 않았어요. 접두사를 붙여 답하는 가짜 `moai.exe`는 컴파일러 없이 만들 수 없어서, 같은 규칙(REQ-5)을 Windows PowerShell 5.1에서 직접 실행하는 `verbatim_prefix_is_stripped_under_windows_powershell_5_1`로 바꿨어요. 수정 전 바이너리(접두사를 붙여 답하는 쪽)를 쓰는 설치 실행은 Windows 증거가 생긴 뒤에도 남는 틈이에요.
+- AC-7의 첫 테스트는 가짜 `moai`가 아니라 이 빌드의 실제 `moai.exe`를 zip으로 묶어 써요. 그래서 수정 전 스크립트와 바이너리에서는 실제 `\\?\` 답이 나오는 경로를 지나요.
+- 기존 테스트 기대값 바꾼 것은 없어요. `tools/repo_scans.json` 항목이 필요한지는 READY의 `check affected --card` 결과로 확인해요.
+
+### 열려 있는 것
+
+- **5.1에서 실패하는 원인이 `Concat`의 `[char]` 오버로드인지는 여전히 확인되지 않았어요.** SPEC 3번 규칙(AC-5를 수정 전에 빨강으로 관측)은 Windows 실행이 필요하고, 그것은 `candidate/**` 푸시와 사용자의 허락이 필요해서 하지 않았어요. 이슈의 `ArgumentNullException`(`argument`)과 비교하는 것도 그때까지 `not_run`이에요.
+- 따라서 카드 기준 1·3(AC-5~7)은 "met"이 아니에요.
+- 릴리스 경로(`install/install.ps1`)라서 리허설(`ci-check --rehearsal`)이 필요해요. 푸시 허락 뒤에만 해요.
+
+### guard-mutant (tier 2)
+
+`install/install.ps1`에 변이 넷을 따로 넣어 `install_ps1_text_cli`의 해당 테스트를 돌렸고, 모두 종료 코드 100으로 실패했어요(`mutant-A..D.log`, 복구 뒤 `git status` 깨끗). 바이너리 쪽 테스트는 수정 전 head의 로그가 그 변이(래핑 없음)와 같은 상태예요.
