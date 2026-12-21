@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261221-gc-plan-merged-clean
 title: "병합되고 깨끗한 워크트리를 remove 후보로 올리는 규칙의 빈 곳을 메워요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-21
+approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion(USER-DECISION 노트 15913): gc-plan SPEC '승인 (Recommended)', D-1 레인 메모 '보고 폴더로 옮긴 뒤 제거 (Recommended)', D-2~D-5 초안 기본안. 승인 범위는 명령 수정까지이고 실제 삭제는 랜딩 뒤 따로 확인", digest: "sha256:ac93811144710cf8bdd762765f3849e7fa40d4c4832545b355e87963c6c6c826"}
 ---
 
 # 병합되고 깨끗한 워크트리를 remove 후보로 올리는 규칙의 빈 곳을 메워요
@@ -117,3 +118,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | Apply is not in this SPEC's code: `worktree-remove-apply` and its confirmed-lines re-check are not changed. Removal happens in pages with `--max-checked`; the first page is **100** examined worktrees, the leader raises it only after the first page's digest matched and its removals read back. | The apply already takes `--cursor` and `--max-checked` (SPEC-20261210-cleanup-pages) and re-checks each confirmed line (SPEC-20261213); the open gap is only the `apply` line of the plan (REQ-8). A full read took about 15 minutes at load 25, so a page is the unit the user can confirm. | Raise or lower the page size; no code undoes it |
 | D-4 | The 62 plus the machine-made class (up to 62 more) are the only removals this SPEC enables for the user to confirm; the actual removal list is shown by the leader after the landing and confirmed separately. | Same condition as the approved SPEC-20261210-cleanup-pages (decision log 207): an approval covers the command change, not the deletion. | none — nothing is deleted by this SPEC |
 | D-5 | The 137 `preserved_location` and the 106 `not_merged` worktrees stay out. | Out of the place or carrying commits the integration branch lacks; deleting them would lose work. | none |
+
+## Interview
+
+- Q1: 이 SPEC 1판(D-1~D-5)을 승인할까요? → A: 승인 (Recommended), D-1은 보고 폴더로 옮긴 뒤 제거 — 리더 채팅 질문 2026-12-21, USER-DECISION 노트 15913.
