@@ -86,3 +86,16 @@ Windows에서 카드를 잡은 레인이 자기 카드 워크트리에서 `moai 
 | D-2 | 살아 있는 `leader` 항목은 카드 워크트리에서도 계속 거절해요. 다른 선택: 허용(`SPEC-20261218-continue-keeps-mode` REQ-1 을 뒤집음). | 계획의 사용자 결정 4 기본값. 이 SPEC 은 기본값대로 쓰고, 다르게 고르면 개정으로 바꿔요. | 개정으로 REQ-7 을 바꿔요. |
 | D-3 | 접기(대소문자·구분자)는 양쪽이 Windows 뿌리 경로일 때만 해요. 다른 선택: 모든 경로에서 접기(Unix 의 서로 다른 폴더를 같게 읽을 위험). | 위험 2 와 REQ-2. | `same_real_path` 의 조건을 고쳐요. |
 | D-4 | 새 Windows 테스트는 `tests/card/` 밖의 새 파일에 둬요. | `tests/card` 는 다른 열린 카드가 쥐고 있어요(계획 2절). | 파일을 옮겨요. |
+
+## Result
+
+구현 head 는 `d61687320bb70d078d932f1352926c1efa781235`, base 는 `a843861f0383622be03c4755baec2c51ba824689` 예요. 새 테스트 파일은 `card_` 로 시작하는 이름이 `test_area_layout` 에 막혀서 `tests/session_adopt_windows_cli.rs` 로 정했어요(리더가 카드 범위에 더했고, 이 SPEC 에서는 Scope·verify·Plan 4 의 파일 이름만 바꿨어요).
+
+- AC-1 met: `same_real_path_` 단위 테스트 11개. 고치기 전(옛 비교, 첫 커밋 `2e82fb4b0d`)에는 접두사·UNC 접두사·드라이브 대소문자·구분자·넷을 합친 쌍의 5개가 단언 실패했고(`before-fix-2.log`: `\\?\D:\work\card-1 and D:\work\card-1 are one folder` 등) 나머지 6개는 통과했어요. 고친 뒤(`a881aa82db`)에는 11개 모두 통과해요(`after-fix-1.log`).
+- AC-2 met (macOS): `adopt_pair_` 6개 통과(다른 표기 `.` 구간, 다른 워크트리 거절, 없는 워크트리 거절, 재시작한 리더 2개, session-register 의 풀 수 없는 경로). 기존 `ac6_a_worktree_that_is_not_the_running_one_is_refused` 도 통과해요. Windows 실행은 not_run 이에요.
+- AC-3 met: `resolves_to_` 단위 테스트 4개 통과(실제 워크트리는 자기 자신, `.` 표기, 다른 폴더는 아님, 없는 경로는 오류).
+- AC-4 met: `continue_refuses_a_live_leader_entry` 통과.
+- AC-5 not_run: `windows_adopt_a_reservation_recording_the_verbatim_prefix_is_adopted` 와 `windows_adopt_a_forward_slash_and_lower_case_drive_spelling_is_adopted`(바이너리 `session_adopt_windows_cli`)는 `cfg(windows)` 라 Windows 실행에서만 증명돼요. 고치기 전에는 `other_worktree`("the reservation records another worktree than the running one")로 거절돼요. 이 Mac 에서는 `check affected` 의 `windows_clippy` 로 컴파일만 봐요.
+- AC-6 met (macOS): `adopt_pair_restarted_leader_adopts_the_card_of_the_old_session` 와 `adopt_pair_restarted_leader_live_entry_is_refused_at_continue` 통과. 끝난 `leader` 항목은 `leader` 모드를 지키고 옛 세션이 `previous_sessions` 에 남으며, 카드 워크트리의 `card adopt` 가 통과해 보유자가 새 세션이 돼요. 임대가 살아 있으면 `--continue` 에서 거절돼요. `adopt.rs` 에서 막히는 곳은 없었어요. Windows 실행은 not_run 이에요.
+- 가드 뮤턴트 6개: 짝 비교를 항상 참으로, 드라이브 문자 대문자 접기 삭제, Windows 가 아닌 쌍의 비교를 항상 참으로, 풀 수 없는 경로를 같은 폴더로 읽기, `other_worktree` 거절 삭제, session-register 쪽 풀 수 없는 경로를 같은 폴더로 읽기가 모두 테스트에 잡혔어요(exit 100). 마지막 것은 처음에 살아남아서 `adopt_pair_session_register_does_not_accept_an_unresolvable_card_worktree` 를 더한 뒤 잡혔어요.
+- 거절 순서: `Proofs::read` 에서 실행 폴더 확인과 항목의 워크트리 확인이 풀기 앞으로 옮겨졌어요. 여러 이유가 겹친 경우에만 보이는 메시지가 달라지고, 거절 코드(`other_worktree`)와 각 메시지 문장은 그대로예요.
