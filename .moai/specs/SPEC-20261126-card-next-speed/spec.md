@@ -4,6 +4,7 @@ title: "card next and card list answer a real ledger in 0.1 seconds"
 status: draft
 revision: 2
 created: 2026-11-26
+branch: spec/card-next-speed-eve-20261221
 ---
 
 ## Interview
