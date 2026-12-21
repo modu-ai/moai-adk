@@ -2,7 +2,7 @@
 id: SPEC-20261126-card-next-speed
 title: "card next and card list answer a real ledger in 0.1 seconds"
 status: draft
-revision: 2
+revision: 3
 created: 2026-11-26
 branch: spec/card-next-speed-eve-20261221
 ---
@@ -30,6 +30,14 @@ On the real ledger (about 500 cards, 15,000 events) `moai card next` took 6.5 s 
 - REQ-8 (REQ-7): IF the ledger has no `event_card_kind`, THEN the command shall give the same answer as with the index.
 - REQ-10: When `card next` runs, the command shall ask git for the repository identity of one path and HOME once and reuse an `ok` answer until it returns.
 - REQ-11 (REQ-10): IF the identity answer is refused or not `ok`, THEN the command shall keep nothing and ask again, so that every refusal and failure answers as before.
+- REQ-12: When `card next` reads the `Moai-Spec` trailers of the integration branch, the command shall keep the answer of the pass, tagged with the tip it was read at, in the file `spec-trailers.json` of the project's local cache folder (`.moai/local/cache/`, which git ignores).
+- REQ-13: When `card next` keeps the answer of the trailer pass, the command shall write no cache file under HOME. · failure: none
+- REQ-14: When the cached tip equals the current tip, the command shall answer from the cache file and ask git no trailer question.
+- REQ-15: When the current tip is a descendant of the cached tip, the command shall read only the commits `cached tip..current tip`, put them in front of the cached pass, drop the entries that the pass limit of 20,000 commits pushes out and keep the result as the cache of the current tip.
+- REQ-16 (REQ-12, REQ-14, REQ-15): IF the cached tip is not an ancestor of the current tip, or the file is missing, cannot be read, names another version or limit, or holds a value that is not a commit id, THEN the command shall read the whole pass and answer from it.
+- REQ-17 (REQ-12, REQ-16): IF the project has no state folder or the cache file is a link, THEN the command shall write no cache file and answer from the whole pass.
+- REQ-18 (REQ-12, REQ-16): IF the cache file cannot be read, THEN the command shall write over it with the cache of the current tip and delete no cache file.
+- REQ-19: When the cache is used, the answer of `card next` shall be equal to the answer without it, except for the time-dependent fields. · failure: none
 
 ## Acceptance
 
@@ -39,11 +47,14 @@ On the real ledger (about 500 cards, 15,000 events) `moai card next` took 6.5 s 
 - AC-4 (REQ-6, REQ-7, REQ-8): the answer of `card next` and `card list` on a frozen copy of the real ledger is equal before and after, with `now` and lease fields removed · verify: the golden comparison recorded in the card's READY note
 - AC-5 (REQ-10): one `card next` run asks git for the repository identity once · verify: `cargo test --test card card_next_asks_for_the_repository_identity_once`
 - AC-6 (REQ-10, REQ-11): an `ok` answer is reused only for the same path and HOME and only until the reuse scope ends; a refusal and an answer that is not `ok` are asked again · verify: `cargo test --lib identity::tests::reuse`
+- AC-7 (REQ-12, REQ-14, REQ-15, REQ-19): a pass extended by the commits a tip gained equals the whole pass of the new tip, and an entry the pass limit pushes out is dropped; in a temporary repository the answer for an unchanged tip and for a tip that moved forward equals the whole pass, and the cache file names the tip last read · verify: `cargo test --lib card::landed`
+- AC-8 (REQ-16, REQ-17, REQ-18, REQ-19): in a temporary repository a cached tip that is not an ancestor, a file that is not JSON, one of another version, one with a value that is not a commit id or a place beyond the pass, and a missing state folder each give the whole pass's answer, an unreadable file is written over, no cache file is deleted and no state folder is created · verify: `cargo test --lib card::landed`
+- AC-9 (REQ-12, REQ-13, REQ-14, REQ-15, REQ-19): on a frozen copy of the real ledger (hundreds of cards, tens of thousands of events), the median of five `card next` runs of one release build, the first run (which fills the cache) included, is 0.3 s or less, the cache file is under the project's `.moai/local/cache/` and none is written under HOME, and the answer equals the answer of the build before this change except for the time-dependent fields · verify: the measurement and the golden comparison recorded in the card's READY note (C-1158 criterion 1)
 
 ## Scope
 
 - write: `src/ledger/**`
-- write: `src/card/landed.rs`
+- write: `src/card/landed.rs` (the trailer pass cache in the project's local cache folder and its tests)
 - write: `src/card/wip_limit.rs` (one project name instead of two identity reads)
 - write: `src/card/work.rs` (the `card next` entry reuses one identity answer)
 - write: `src/identity.rs` (reuse of an `ok` answer for the length of one command)
@@ -58,6 +69,7 @@ On the real ledger (about 500 cards, 15,000 events) `moai card next` took 6.5 s 
 4. Check the heads of all cards with two git commands.
 5. Time the new build on the same copy and compare the answers.
 6. Ask for the repository identity once in `card next` and time it again on the same copy.
+7. Cache the trailer pass by tip (the largest part of what is left: one `git log` of 20,000 commits, about 0.28 s) and time it again on the same copy.
 
 ## Result
 

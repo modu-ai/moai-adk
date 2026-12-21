@@ -640,8 +640,9 @@ fn write_trailer_cache(project: &Path, tip: &str, pass: &TrailerPass) {
         return;
     };
     let beside = folder.join(format!("{TRAILER_CACHE}.{}.tmp", std::process::id()));
-    if std::fs::write(&beside, bytes).is_err() || std::fs::rename(&beside, &path).is_err() {
-        let _ = std::fs::remove_file(&beside);
+    // Nothing is deleted here: a failed write leaves the next call to write over its own file.
+    if std::fs::write(&beside, bytes).is_ok() {
+        let _ = std::fs::rename(&beside, &path);
     }
 }
 
