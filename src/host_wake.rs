@@ -645,7 +645,7 @@ fn host_process_of_session_in(
                 StartForm::Other => false,
             },
         };
-        matches.then(|| HostProcess {
+        matches.then_some(HostProcess {
             pid: record.pid,
             start: now,
         })
