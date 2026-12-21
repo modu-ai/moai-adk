@@ -36,6 +36,30 @@ fn powershell_51() -> PathBuf {
     path
 }
 
+/// The version `powershell.exe` reports, printed so the test output shows which host ran, and
+/// required to be Windows PowerShell 5.1: `pwsh` (7) or any other answer fails the test.
+fn assert_windows_powershell_51(version: Option<&str>, context: &str) {
+    let version = version.unwrap_or_else(|| panic!("no PSVersion line in the output:\n{context}"));
+    println!("powershell.exe PSVersion = {version}");
+    assert!(
+        version.starts_with("5.1"),
+        "not Windows PowerShell 5.1 (PSVersion {version}):\n{context}"
+    );
+}
+
+/// `$PSVersionTable.PSVersion` of the `powershell.exe` that runs the installer.
+fn powershell_version() -> String {
+    let out = Command::new(powershell_51())
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$PSVersionTable.PSVersion.ToString()",
+        ])
+        .output()
+        .expect("powershell.exe runs");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
 /// A PATH that holds the system folders only, so no `claude`, `moai` or `pwsh` of the machine is
 /// found by the installer.
 fn system_path() -> String {
@@ -55,7 +79,7 @@ fn harness(functions: &[&str], body: &str) -> String {
         r#"
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -ne 5) {{ throw ('not Windows PowerShell 5: ' + $PSVersionTable.PSVersion) }}
-Write-Output ('version|' + $PSVersionTable.PSVersion.Major)
+Write-Output ('version|' + $PSVersionTable.PSVersion.ToString())
 $tokens = $null
 $errs = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:INSTALL_PS1, [ref]$tokens, [ref]$errs)
@@ -139,11 +163,7 @@ Write-Output ('menu|' + (Get-Hex (($printed | Where-Object { $_ -notlike 'RESULT
         out.status.success(),
         "the menu run failed:\n{stdout}\n{stderr}"
     );
-    assert_eq!(
-        field(&stdout, "version"),
-        Some("5"),
-        "not Windows PowerShell 5:\n{stdout}"
-    );
+    assert_windows_powershell_51(field(&stdout, "version"), &stdout);
     assert_eq!(
         field(&stdout, "result"),
         Some(expected),
@@ -195,11 +215,7 @@ foreach ($case in @('\\?\C:\Users\me', '\\?\UNC\srv\share\me', 'C:\Users\me', '\
         "{stdout}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(
-        field(&stdout, "version"),
-        Some("5"),
-        "not Windows PowerShell 5:\n{stdout}"
-    );
+    assert_windows_powershell_51(field(&stdout, "version"), &stdout);
     let cases: Vec<(&str, &str)> = stdout
         .lines()
         .filter_map(|line| line.strip_prefix("strip|"))
@@ -305,6 +321,8 @@ fn serve_release(root: &Path, version: &str) -> String {
 fn full_install_succeeds_under_windows_powershell_5_1() {
     let w = world();
     let release = w._tmp.path().join("release");
+    let version = powershell_version();
+    assert_windows_powershell_51(Some(&version), "the version probe before the install");
     let base = serve_release(&release, "1.2.3");
     let out = Command::new(powershell_51())
         .args([

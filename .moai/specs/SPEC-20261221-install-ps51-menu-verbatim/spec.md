@@ -110,7 +110,7 @@ AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not
 | --- | --- | --- |
 | AC-1 | met | 수정 전 `no_string_concat_call_remains_in_install_ps1`가 `18 Concat call(s) remain`으로 실패(`before-fix-2.log`), 수정 후 통과(`after-fix-1.log`). |
 | AC-2 | met(이 Mac, `pwsh` 7) | `localized_texts_keep_their_code_points`는 메뉴 1개와 참여 질문·별 안내 각 4개 언어, 모두 9개 문구를 수정 전 스크립트에서 뽑은 값과 코드 포인트까지 비교해요. 수정 전에도 후에도 통과해요(고정용이라 빨강이 아니에요). `pwsh`가 없는 실행에서는 `not_run:`을 출력하고 통과로 세지 않아요. |
-| AC-3 | met | `home_state_root_text_has_no_verbatim_prefix` 하나가 드라이브형·UNC형·유닉스 경로 세 입력을 단언해요(SPEC은 입력마다 한 건으로 적었어요). 수정 전 `drive form kept the prefix: \\?\C:\Users\me/.moai`로 실패, 수정 후 통과. |
+| AC-3 | met | `home_state_root_text_has_no_verbatim_prefix` 하나가 드라이브형·UNC형·유닉스 경로 세 입력을 단언해요(SPEC은 입력마다 한 건으로 적었어요). 수정 후 통과. 수정 전 단언 실패는 이음새를 `home_state_root_value(state_root)`(접두사만 벗기는 순수 함수)로 바꾼 뒤의 모양에서 `plain_path`를 뺀 변이 E로 다시 확인했어요(`mutant-E.log`, `1 failed`). 처음 모양의 수정 전 로그는 `before-fix-2.log`에 있고 `drive form kept the prefix`로 실패했어요. |
 | AC-4 | met | `script_strips_the_verbatim_state_prefix_before_use`가 수정 전 실패, 수정 후 통과. 텍스트 확인에 더해 `remove_verbatim_prefix_strips_both_forms_and_keeps_other_paths`가 `pwsh`로 함수를 실제 실행해 다섯 입력의 결과를 비교해요(SPEC에 없던 추가 테스트). |
 | AC-5 | not_run | Windows 전용(`#[cfg(windows)]`). 이 Mac에서는 컴파일되지 않아요. |
 | AC-6 | not_run | 같은 이유. |
@@ -125,7 +125,9 @@ AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not
 
 - AC-7의 두 번째 테스트 `full_install_succeeds_when_the_state_root_is_prefixed`는 만들지 않았어요. 접두사를 붙여 답하는 가짜 `moai.exe`는 컴파일러 없이 만들 수 없어서, 같은 규칙(REQ-5)을 Windows PowerShell 5.1에서 직접 실행하는 `verbatim_prefix_is_stripped_under_windows_powershell_5_1`로 바꿨어요. 수정 전 바이너리(접두사를 붙여 답하는 쪽)를 쓰는 설치 실행은 Windows 증거가 생긴 뒤에도 남는 틈이에요.
 - AC-7의 첫 테스트는 가짜 `moai`가 아니라 이 빌드의 실제 `moai.exe`를 zip으로 묶어 써요. 그래서 수정 전 스크립트와 바이너리에서는 실제 `\\?\` 답이 나오는 경로를 지나요.
-- 기존 테스트 기대값 바꾼 것은 없어요. `tools/repo_scans.json` 항목이 필요한지는 READY의 `check affected --card` 결과로 확인해요.
+- 기존 테스트 기대값 바꾼 것은 없어요. 표 가드 셋이 걸려서 가드가 안내한 방식으로 맞췄어요: `tools/repo_scans.json`의 `reads-shipped-files`(범위에 `install/install.ps1`이 이미 있어요)에 새 테스트 두 개를 `card line-lease`로 더했고, Windows 테스트의 `.moai` 문자열은 `moai_cli::home_root::MOAI_DIR`로 바꿨어요.
+- 카드 체크가 head `e2983d0d244ebf0cefde27e99d1de70dc24962df`에서 `result=FAIL`이었어요. 원인은 `home_write_scan::every_home_root_use_in_product_code_is_classified`: 이음새 함수가 `home_root::path` 호출을 `inspect`에서 옮겨 와 분류표와 달라졌어요. 호출을 `inspect`에 되돌리고 이음새는 접두사를 벗기는 부분만 갖게 해서 분류표는 바꾸지 않았어요.
+- Windows 테스트는 `powershell.exe`가 없으면 건너뛰지 않고 실패하고, 버전이 `5.1`로 시작하지 않아도 실패해요. 실행마다 `powershell.exe PSVersion = <값>`을 테스트 출력에 남겨요.
 
 ### 열려 있는 것
 
@@ -135,4 +137,4 @@ AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not
 
 ### guard-mutant (tier 2)
 
-`install/install.ps1`에 변이 넷을 따로 넣어 `install_ps1_text_cli`의 해당 테스트를 돌렸고, 모두 종료 코드 100으로 실패했어요(`mutant-A..D.log`, 복구 뒤 `git status` 깨끗). 바이너리 쪽 테스트는 수정 전 head의 로그가 그 변이(래핑 없음)와 같은 상태예요.
+`install/install.ps1`에 변이 넷을 따로 넣어 `install_ps1_text_cli`의 해당 테스트를 돌렸고, 모두 종료 코드 100으로 실패했어요(`mutant-A..D.log`, 복구 뒤 `git status` 깨끗). 바이너리 쪽은 변이 E(`home_state_root_value`에서 `plain_path`를 뺌)가 `home_state_root_text_has_no_verbatim_prefix`를 실패시켜요(`mutant-E.log`, 종료 코드 100, 복구 뒤 `git diff`는 수정 head와 같아요).

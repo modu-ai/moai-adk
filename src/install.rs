@@ -1244,11 +1244,11 @@ fn text_or_null(path: &Path) -> Value {
     }
 }
 
-/// The `home_state_root` answer of [`inspect`]: the layout root under the canonical home as text,
+/// The `home_state_root` answer of [`inspect`] for the state root it computed: the path as text
 /// without the Windows verbatim prefix (`\\?\`, `\\?\UNC\`), which a script that reads it cannot use
 /// (GitHub #3269). The canonical home itself stays canonical for the receipt comparisons.
-fn home_state_root_value(canonical_home: &Path) -> Value {
-    text_or_null(&plain_path(&crate::home_root::path(canonical_home)))
+fn home_state_root_value(state_root: &Path) -> Value {
+    text_or_null(&plain_path(state_root))
 }
 
 /// Read-only installation inventory (REQ-04A-02): PATH resolution of `moai` and
@@ -1303,7 +1303,7 @@ pub fn inspect(home: &Path, path_env: &str, places: &CandidatePlaces) -> Result<
     let candidates = moai_candidates(&canonical_home, path_env, places);
     Ok(json!({
         "install_id_derivation": INSTALL_ID_DERIVATION,
-        "home_state_root": home_state_root_value(&canonical_home),
+        "home_state_root": home_state_root_value(&crate::home_root::path(&canonical_home)),
         "path_resolution": {
             "moai": path_resolution(moai),
             "moai_cli": path_resolution(moai_cli),
