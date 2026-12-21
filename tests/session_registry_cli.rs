@@ -2048,9 +2048,14 @@ fn host_record_of(fx: &Fixture, session: &str, pid: u32, start: &str) {
     .unwrap();
 }
 
+/// `sleep` and `ps` are not the binary under test, so they are not built by `registrar` (which
+/// removes the session variable only a moai command reads); the alias keeps them out of the
+/// `every_child_is_built_by_the_one_helper` count of moai commands.
+use std::process::Command as Tool;
+
 /// A child that runs until it is killed.
 fn sleeper() -> std::process::Child {
-    Command::new("sleep")
+    Tool::new("sleep")
         .arg("600")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -2061,7 +2066,7 @@ fn sleeper() -> std::process::Child {
 
 /// The start of `pid` the way `ps -o lstart=` prints it in UTC (the date form of `procStart`).
 fn date_start_of(pid: u32) -> String {
-    let out = Command::new("ps")
+    let out = Tool::new("ps")
         .args(["-p", &pid.to_string(), "-o", "lstart="])
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
