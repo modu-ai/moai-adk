@@ -432,8 +432,39 @@ pub(crate) fn plain_of(path: &Path) -> PathBuf {
 
 /// Whether two path texts name one folder. Every comparison of a recorded worktree with the
 /// running one goes through here (SPEC-20261221-adopt-windows-path). Pure: no file-system call.
+///
+/// A path that is rooted the Windows way (`C:\…`, `C:/…`, `\\server\share\…`, each also with the
+/// verbatim prefix `\\?\` or `\\?\UNC\`) is compared with the prefix taken off, the drive letter
+/// in one case and `/` read as `\`; two such paths that differ only so are the same folder. Any
+/// other difference is a difference, the case of a folder name included: the texts compared are
+/// the canonical paths the file system itself spelled. A pair of which one is not rooted the
+/// Windows way is compared byte for byte, so on Unix a `\` stays a name character and `Card`
+/// stays another folder than `card`.
 pub(crate) fn same_real_path(a: &str, b: &str) -> bool {
-    a == b
+    match (windows_form(a), windows_form(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The one spelling of a Windows-rooted path text (prefix off, `\` separators, upper-case drive
+/// letter), or `None` for a text that is not rooted the Windows way.
+fn windows_form(text: &str) -> Option<String> {
+    let plain = crate::install::plain_windows_path(text);
+    let bytes = plain.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if drive {
+        let mut folded = plain.replace('/', "\\");
+        folded[..1].make_ascii_uppercase();
+        return Some(folded);
+    }
+    if plain.starts_with(r"\\") {
+        return Some(plain.replace('/', "\\"));
+    }
+    None
 }
 
 #[cfg(test)]
