@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261221-install-ps51-menu-verbatim
 title: "install.ps1이 Windows PowerShell 5.1에서 언어 메뉴를 끝까지 보여 주고 상태 폴더를 일반 경로로 받기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-21
+approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: install-ps51-menu-verbatim rev 1 승인 (Recommended) — Concat 18곳 모두 -join, 접두어는 바이너리와 스크립트 양쪽에서 제거; USER-DECISION 노트 15929", digest: "sha256:150c1b2cd35132a2921c75cd05b5224bccec6d1c26640fc01749dae2843e8a2d"}
 ---
 
 # install.ps1이 Windows PowerShell 5.1에서 언어 메뉴를 끝까지 보여 주고 상태 폴더를 일반 경로로 받기
