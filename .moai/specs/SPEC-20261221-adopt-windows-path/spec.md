@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261221-adopt-windows-path
 title: "Windows에서 card adopt가 같은 워크트리를 다른 워크트리로 거절하지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-21
+approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: adopt-windows-path rev 1 승인 (Recommended) — 살아 있는 리더 항목은 계속 거절(D-2); USER-DECISION 노트 15930", digest: "sha256:5bed13ac91ee6a2f86164e4b50165601eced63e46e8652980e1e9a7136f642ad"}
 ---
 
 # Windows에서 card adopt가 같은 워크트리를 다른 워크트리로 거절하지 않아요
