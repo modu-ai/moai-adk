@@ -92,3 +92,13 @@ approval: {by: user, at: 2026-12-22, basis: "사용자 선택 2026-12-22 리더 
 4. Flow 8 끝에 넣어요: "Public docs: before pushing `release/…` the leader compares what a user sees change since the previous release tag with `docs-site/` and the root READMEs in en, ko, ja and zh, and builds `docs-site/` and checks its internal links; a difference, a missing language or a failed build or link check is fixed and landed first. The release pull request records the range read and what was fixed, or that nothing differed. A release is finished only when, after the merge to `main` has deployed the site, https://adk.mo.ai.kr answers and, where pages changed, shows them with links that resolve, recorded on the same pull request; a failed or unrun check leaves the release unfinished."
 5. 81행의 "protected by ruleset 26791615, which the leader moves to `main` after the user's confirmation"을 "ruleset 26791615 protected it then and targets `main` now"로 바꿔요.
 6. 커밋한 뒤 AC를 실행하고, 작성자가 아닌 세션의 리뷰를 받아요(tier 2). 이 파일을 고치기 전에 사용자 승인이 필요해요.
+
+## Result
+
+2026-12-22 구현. 커밋 `769c67527a5111e0d13f49977bc5419a0dfd31f7`.
+
+- 바뀐 파일: `CLAUDE.md` 두 줄(Flow 8, 통합 브랜치 항목). 125줄 그대로, 30218 → 30735바이트. 관리 구역은 그대로예요.
+- AC-1~AC-10: 위 verify 명령을 적힌 그대로 실행해 모두 exit 0이에요. AC-8 출력은 `main release gate refs/heads/main`이에요.
+- AC-11: 제출 head에서 한 번 실행하고, 결과 요약 줄은 카드의 제출 노트에 적어요.
+- 남은 일: Flow 8 첫 문장 "Only a real deployment reaches GitHub"은 승인된 요구사항 밖이라 고치지 않았어요. 모델·effort 문장은 기본값을 바꾸는 작업이 아직 랜딩 전이라 두었어요.
+- 아직 확인할 수 없는 것: 리더가 실제로 문서를 대조하는지는 다음 릴리스 PR의 기록으로 봐요.
