@@ -1038,9 +1038,20 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
             );
             answer["host_session"] = json!(state.word());
             if state == crate::host_wake::HostSession::Absent {
-                let hint = format!(
-                    "{name}의 레지스트리 임대는 살아 있지만 호스트에 그 세션의 프로세스가 없어요. 그 레인의 창에 아무 입력이나 주면 깨어나요"
-                );
+                // The hint follows the project's `language.user_chat` (SPEC-20261221-host-procstart-forms
+                // REQ-11, REQ-12): a code other than `ko` reads as English, no profile as Korean.
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let english = crate::ui_text::profile_chat(project, home.as_deref())
+                    .is_some_and(|code| code != "ko");
+                let hint = if english {
+                    format!(
+                        "the registry lease of {name} is alive, but the host has no process for its session. Give that lane's window any input and it wakes up"
+                    )
+                } else {
+                    format!(
+                        "{name}의 레지스트리 임대는 살아 있지만 호스트에 그 세션의 프로세스가 없어요. 그 레인의 창에 아무 입력이나 주면 깨어나요"
+                    )
+                };
                 eprintln!("moai: {hint}");
                 answer["hint"] = json!(hint);
             }
