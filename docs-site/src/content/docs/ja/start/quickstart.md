@@ -47,7 +47,7 @@ moai card check C-1 --generation 1 --path src/greeting.rs
 # ファイルを編集し、ブランチ上でコミットします
 moai card criterion C-1 1 --generation 1 --met --evidence "test run"
 moai card submit C-1 --generation 1
-# 独立したレビューが判定し、リーダーがランディングします
+# リスクの高い変更は独立レビューが判定し、リーダーがランディングします
 ```
 
 [カード](/ja/workflow/cards/) が、これらのコマンドの間にあるカードの状態を説明します。

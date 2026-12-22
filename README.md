@@ -20,9 +20,9 @@ MoAI ADK is an open-source development kit that runs one workflow (read → plan
 
 ## What it does for you
 
-MoAI chains plan → implement → real verification → independent review by another session → landing into one flow inside Claude Code, and merges parallel sessions' work safely once — NeXT-Flow: Work in parallel. Land once. The problem is familiar: verification you cannot check, authors reviewing their own work, and parallel sessions colliding.
+MoAI chains plan → implement → real verification → independent review by another session for risky changes → landing into one flow inside Claude Code, and merges parallel sessions' work safely once — NeXT-Flow: Work in parallel. Land once. The problem is familiar: verification you cannot check, authors reviewing their own work, and parallel sessions colliding.
 
-One change's journey: your session takes a card, implements it in its own worktree with a write scope that is checked before every write, and runs `moai check affected` — the checks that change can break. A session that did not write it then reviews the exact head and records the verdict; only a passing verdict lands the change, once, on the integration branch.
+One change's journey: your session takes a card, implements it in its own worktree with a write scope that is checked before every write, and runs `moai check affected` — the checks that change can break. A risky change (deletion, permissions, gates, your HOME) then lands only after a session that did not write it passes that exact head, while a low-risk one lands on its passing check — once, on the integration branch ([how review works](https://adk.mo.ai.kr/workflow/review-and-merge/)).
 
 ## Install
 
@@ -84,7 +84,7 @@ The installers are tested against a temporary home folder and a local test relea
 
 - **One card, one session.** The SPEC is the design; the card and its notes are the state.
 - **No unobserved claims.** A check counts as passed only when its command ran and its output was read.
-- **Independent review.** A session other than the author reviews the exact head commit and records a verdict. A change lands only with its check results and a passing verdict.
+- **Independent review.** A risky change lands only after a session other than the author passes the exact head commit; a low-risk change lands on its passing card check ([details](https://adk.mo.ai.kr/workflow/review-and-merge/)).
 - **GitHub for checks and releases, in NeXT-Flow itself.** NeXT-Flow opens a pull request only for a release: one release branch `release/v{head}.{yearweek}.{n}`, a release run that tests and builds on Linux, macOS and Windows, and one release pull request to `main`. Besides that, a landing can have its check run on GitHub when the project has the land gate workflow, and a card check can run there when turned on.
 
 The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
@@ -106,7 +106,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 
 - **One skill, one workflow.** A single `moai` skill covers read, plan, run, verify, audit and sync inside Claude Code; the host loads only the part a request needs, and `moai index-build` builds the code map index the skill uses to find code.
 - **Verification you can check.** `moai check affected` picks the tests, scans, formatting and lint a change can break and runs them under one resource limit; a card records each command and its exit code, and a check that did not run is reported as `not_run`, never as passed.
-- **Review by someone else.** The session that wrote a change never reviews it; another session reviews the exact head and records the verdict, and the change lands once on the local integration branch.
+- **Review by someone else.** The session that wrote a change never reviews it. A risky change lands only with another session's PASS on its exact head; a low-risk one lands on its passing card check, once, on the local integration branch.
 - **Local first.** Cards, notes and verdicts live in a local ledger (`moai card`), so work does not wait for a server: without a GitHub answer the checks run on your machine, and `moai card-import-plan` previews importing a repository's open issues as cards.
 - **Preview, then apply, with a way back.** Commands that write files come in pairs: the `-plan` command writes nothing and prints a digest, the `-apply` command refuses to run without it; hook sets, state moves, instruction-file replacements and updates each have a `-revert` or a recovery command.
 - **Parallel work without collisions.** One card is held by one session in its own worktree, with a write scope that is checked before every write.

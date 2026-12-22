@@ -47,7 +47,7 @@ moai card check C-1 --generation 1 --path src/greeting.rs
 # 编辑文件，在分支上提交
 moai card criterion C-1 1 --generation 1 --met --evidence "test run"
 moai card submit C-1 --generation 1
-# 独立评审判定，leader 负责落地
+# 高风险改动由独立评审判定，leader 负责落地
 ```
 
 [卡片](/zh/workflow/cards/)解释这些命令之间的卡片状态。

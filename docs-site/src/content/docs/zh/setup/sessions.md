@@ -6,7 +6,7 @@ sidebar:
 source_blob: "9f5649237068bf7fef646f83bdd2d2f3cfb10dc0"
 ---
 
-MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 来自另一个会话的独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 同一项改动的作者、评审者和落地者是三个不同的会话。
+MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 高风险改动由另一个会话独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 需要评审的改动，作者、评审者和落地者是三个不同的会话。
 
 ## 进入角色的两种方式
 

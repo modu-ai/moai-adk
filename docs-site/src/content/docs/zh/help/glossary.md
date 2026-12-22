@@ -24,12 +24,12 @@ source_blob: "6f01dcb7a15a3ed48897af96ea3582a0ddcc5e99"
 - **landing** — 用命令把一个完成且已评审的变更并入集成分支：一次 compare-and-swap，卡片在同一次调用中关闭。“并行工作。落地一次。”（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)）
 - **landing batch** — 由 `moai card land-batch` 一起落地的 2 到 8 个符合条件的 head：对它们的合并结果跑一次宽范围检查，每个 head 各做一次 compare-and-swap，单独失败的 head 被剔除，其余照常落地。（[评审与合并](/zh/workflow/review-and-merge/)）
 - **lane** — 在自己的工作树里一次处理一张卡片的会话，名为 `agent-<english name>`。（[Leader 与通道会话](/zh/workflow/team/)）
-- **leader** — 项目登记在案的协调窗口，会话名 `leader-<project name>`；它监督各条通道、传达决策、落地已评审的 head。（[Leader 与通道会话](/zh/workflow/team/)）
+- **leader** — 项目登记在案的协调窗口，会话名 `leader-<project name>`；它监督各条通道、传达决策、落地符合条件的已提交 head。（[Leader 与通道会话](/zh/workflow/team/)）
 - **lease** — 卡片预留持续期间的限时持有；它可能过期，所以在长时间等待之前要续期。（[卡片](/zh/workflow/cards/)）
 - **ledger** — 项目本地的卡片记录，由 `moai card` 命令读写 — 即工作台账。GitHub 承载发布、CI 和发布门禁，它不是台账。（[卡片](/zh/workflow/cards/)）
 - **line lease** — 共享文件具体行的短期租约，`moai card line-lease`；卡片写自己范围里放不进去的文件就靠它，写完立即归还。（[项目设置](/zh/workflow/project-setup/)）
 - **Pele** — 本文档站点绘制 Mermaid 栅栏所用的图表工具：一个在页面加载时于浏览器中运行的 Mermaid 到 SVG 渲染器，因此图表跟随明暗主题，无需构建期文件。（[文档](/zh/workflow/docs/)）
-- **READY note** — 通道的递交信号，首行 `LANE-READY-INTEGRATION <card> head=<40hex>`；它启动独立评审，是通知而不是台账状态 `ready`。（[卡片](/zh/workflow/cards/)）
+- **READY note** — 通道的递交信号，首行 `LANE-READY-INTEGRATION <card> head=<40hex>`；需要评审时由它启动；它是通知而不是台账状态 `ready`。（[卡片](/zh/workflow/cards/)）
 - **receipt** — 一个步骤写下的、它实际所做之事的记录：检查运行是每条命令连同退出码，apply 是每个被移动或发布的文件。revert 和评审读的是这份记录，不凭记忆。（[检查](/zh/workflow/verify/)、[Claude Code 与 git 设置](/zh/setup/host-settings/)）
 - **release branch** — 发布所用的唯一分支形式 `release/v{head}.{yearweek}.{n}`，由人从验证过的本地 tip 建出。它的推送会运行发布检查，pull request 只有一个发往 `main` 的发布 pull request，不按卡片开。（[GitHub](/zh/reference/github/)）
 - **shared file** — 不止一张卡片可能需要写的文件，在项目 profile 中点名；卡片从不把它放进自己的范围，只通过行租约写它。（[项目设置](/zh/workflow/project-setup/)）

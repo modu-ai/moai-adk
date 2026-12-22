@@ -46,7 +46,7 @@ moai card check C-1 --generation 1 --path src/greeting.rs
 # edit the file, commit on the branch
 moai card criterion C-1 1 --generation 1 --met --evidence "test run"
 moai card submit C-1 --generation 1
-# an independent review judges it; the leader lands it
+# a risky change gets an independent review; the leader lands it
 ```
 
 [Cards](/workflow/cards/) explains the card states between these commands.

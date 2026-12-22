@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-MoAI splits a project's work between two session roles. The **leader** is the project's coordination window, session `leader-<project name>`: it supervises the lanes, relays decisions and lands audited heads — it invents no work of its own. The **lanes**, sessions named `agent-<english name>` (a name no other session on the machine holds), each work one card in their own worktree. The author, the reviewer and the lander of one change are always three different sessions. One session can also run the same card flow alone, without a leader — without a registered leader the flow simply ends at the submission.
+MoAI splits a project's work between two session roles. The **leader** is the project's coordination window, session `leader-<project name>`: it supervises the lanes, relays decisions and lands the submitted heads that qualify — it invents no work of its own. The **lanes**, sessions named `agent-<english name>` (a name no other session on the machine holds), each work one card in their own worktree. When a change is reviewed, its author, reviewer and lander are three different sessions. One session can also run the same card flow alone, without a leader — without a registered leader the flow simply ends at the submission.
 
 Raise a team with two commands:
 

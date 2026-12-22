@@ -5,7 +5,7 @@ sidebar:
   order: 6
 ---
 
-Nothing lands on a say-so. After a lane submits, three things happen, each by a different session than the last:
+Nothing lands on a say-so. After a lane submits a tier 2 change, three things happen, each by a different session than the last (a tier 0 or 1 change can go straight to the third; see Review tiers below):
 
 1. **An independent review of the exact head** — by a session that did not write the change; the author never reviews, and author, reviewer and lander are three different sessions. No pull request per card: the only pull request is a release's (below).
 2. **The verdict**, recorded by the reviewer itself with `moai card verdict`.
@@ -20,6 +20,8 @@ The verdict is recorded from the reviewer's own session: `moai card verdict <car
 FAIL is for four things only: behaviour that differs from the criteria, data loss, a security problem, or a weakened gate. Every other finding is a non-blocking line, and the verdict is PASS. A second FAIL of one card goes to the leader, not to another review. A PASS is independent when its session wrote no commit of the head and never held a reservation of the card; above tier 0 it must also come from a session other than the lander and cite a receipt of that head whose every step exited 0. `moai card assign` lets the leader name the reviewer of a card in review.
 
 ## Review tiers
+
+Only tier 2 has to be reviewed to land: a tier 0 or 1 head lands on its passing card check and a clean weakened-test scan. When such a head is reviewed anyway, or is held for a review, this is how deep it goes:
 
 - **Tier 0**: documents only, and a tests-only change is tier 0 too — nothing is built for either; the reviewer records a PASS without a receipt.
 - **Tier 1, code**: a session that wrote none of it gives a light review and cites the lane's receipt instead of running the head again.
@@ -43,7 +45,7 @@ Every commit carries identity trailers: `Moai-Spec: <SPEC-ID>` when the change h
 
 ## The release pull request
 
-Only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, from the verified local tip — the only release branch form, tagged `moai-adk-v{head}.{yearweek}.{n}`. Here `{head}` is the manual generation number (`4` now) and `{yearweek}` the build's two-digit year and ISO week, so an example is `release/v4.2650.0` with tag `moai-adk-v4.2650.0`. That one push runs the release checks: the plan, the check set and the release build on Linux, macOS and Windows, and one aggregate check `ci`. It publishes nothing and uploads no release assets; the archives and their checksums stay workflow artifacts.
+Until a release, work stays on your machine apart from the `candidate/**` branches of the land gate and the card check, which are pushed only to be checked and are deleted when the run ends. For a release, a person pushes one branch, `release/v{head}.{yearweek}.{n}`, from the verified local tip — the only release branch form, tagged `moai-adk-v{head}.{yearweek}.{n}`. Here `{head}` is the manual generation number (`4` now) and `{yearweek}` the build's two-digit year and ISO week, so an example is `release/v4.2650.0` with tag `moai-adk-v4.2650.0`. That one push runs the release checks: the plan, the check set and the release build on Linux, macOS and Windows, and one aggregate check `ci`. It publishes nothing and uploads no release assets; the archives and their checksums stay workflow artifacts.
 
 One release pull request goes to `main`, and runs only two checks:
 

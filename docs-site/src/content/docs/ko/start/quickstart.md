@@ -47,7 +47,7 @@ moai card check C-1 --generation 1 --path src/greeting.rs
 # 파일을 고치고, 브랜치에서 커밋한다
 moai card criterion C-1 1 --generation 1 --met --evidence "test run"
 moai card submit C-1 --generation 1
-# 독립 리뷰가 판정하고, 리더가 랜딩한다
+# 위험한 변경은 독립 리뷰가 판정하고, 리더가 랜딩한다
 ```
 
 [카드](/ko/workflow/cards/)가 이 명령들 사이의 카드 상태를 설명한다.

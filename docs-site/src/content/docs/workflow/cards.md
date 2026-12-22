@@ -9,7 +9,7 @@ Work is tracked as **cards** in the project's **ledger** — the local record th
 
 ## The journey of one card
 
-`moai card next` names the card to work on now: the one this session already holds, else the first ready card in the ledger. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it, and you work in that worktree. When the work is done, `moai card submit <card> --generation <g>` hands the card to the independent review. A landing closes it — `moai card land <card> --head <40hex> --by leader`, or the batch forms `moai card land-batch` and `moai card land-queue` — and so do `moai card done` and `moai card finish` on a proven landing. A submission hands the card back; it does not close it.
+`moai card next` names the card to work on now: the one this session already holds, else the first ready card in the ledger. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it, and you work in that worktree. When the work is done, `moai card submit <card> --generation <g>` puts the card in review, where it waits to land. A landing closes it — `moai card land <card> --head <40hex> --by leader`, or the batch forms `moai card land-batch` and `moai card land-queue` — and so do `moai card done` and `moai card finish` on a proven landing. A submission hands the card back; it does not close it.
 
 ## Reservation and write rights
 
@@ -20,7 +20,7 @@ The **reservation** (the held claim on the card, kept in the ledger) is the owne
 `moai card note <card> --kind <kind>` appends a note, the text on standard input; the kind is `decision`, `report`, `observation` or `comment`. Notes are only added, never changed or removed, and anyone may add one — so a decision is answered by a session that does not hold the card. `moai card inbox` lists the lane notes that still wait for the leader. Three protocol lines have fixed shapes:
 
 - `LANE-BLOCKED kind=decision` — the lane records the decision it needs, its options and its default, and waits.
-- `LANE-READY-INTEGRATION <card> head=<40hex>` — the submission that starts the independent review; the note is a notice, the ledger decides.
+- `LANE-READY-INTEGRATION <card> head=<40hex>` — the submission; where a review is needed it starts it. The note is a notice, the ledger decides.
 - `LANE-DONE <card> <state> head=<10hex> (<name>)` — the lane's completion line, sent once after its note.
 
 A note whose first line hands a head back (`LANE-READY-INTEGRATION <card> head=<40hex>`, `REPAIRED`, or `READY `) is kept only when the worktree at that head holds the check receipt — `target/check-affected-<head12>/summary.txt` ending in `result=PASS` — and the body carries one `leftovers:` line naming what the lane could not remove (`leftovers: none` when nothing). The head lengths differ on purpose: a note carries the full 40-character head, the `LANE-DONE` line its 10-character short form. A criterion is marked met only by command with evidence: `moai card criterion <card> <n> --generation <g> --met --evidence <ref>`, or withdrawn instead with `--withdraw --reason <text>`; a document or another session's say-so marks nothing.

@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-MoAI ties plan → implement → real verification → independent review from another session → landing into one flow, inside Claude Code. A **session** is one Claude Code conversation in your project folder. `moai cc` starts one, and `moai glm` starts one on z.ai GLM (the same Claude Code, pointed at GLM), which needs a key in the environment or the moai vault (see [Keys and models](/setup/keys-and-models/)). Sessions take one of two roles: the **leader** supervises, relays and lands, and a **lane** works one card in its own worktree — the author, the reviewer and the lander of one change are three different sessions.
+MoAI ties plan → implement → real verification → independent review from another session for risky changes → landing into one flow, inside Claude Code. A **session** is one Claude Code conversation in your project folder. `moai cc` starts one, and `moai glm` starts one on z.ai GLM (the same Claude Code, pointed at GLM), which needs a key in the environment or the moai vault (see [Keys and models](/setup/keys-and-models/)). Sessions take one of two roles: the **leader** supervises, relays and lands, and a **lane** works one card in its own worktree — a reviewed change has three different sessions: its author, reviewer and lander.
 
 ## Two ways to reach a role
 
