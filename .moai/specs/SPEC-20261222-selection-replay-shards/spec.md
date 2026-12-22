@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261222-selection-replay-shards
 title: "과거 실패 재검사를 묶음 테스트로 나눠요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-22
 approval: {by: user, at: 2026-12-22, basis: "승인 (Recommended)", digest: "sha256:77b8612ec76eb65b0e2150144a01879bb0f0eb2990212374f4d6817372f6e1e4"}
@@ -102,6 +102,10 @@ none: 테스트 배치와 nextest 설정만 바뀌어요. 제품을 쓰는 사�
 - 묶음이 nextest에서 동시에 돌면 전체 CPU 일은 그대로예요. 줄어드는 것은 테스트 하나의 시간이고, 180초 여유는 Linux 결과(AC-7)로만 확인돼요
 - 구간 13(`eb6dd4708bf7`)과 17(`fe8f2c0e6d78`)의 head는 원격 브랜치나 태그에 없어서 GitHub 러너에서는 unreplayed일 거예요(로컬 참조로 확인했고 CI 로그로는 확인하지 않았어요). 두 구간은 묶음 5와 1에 따로 있어 그 묶음은 다른 2구간으로 통과해요
 - 0건 보호가 묶음마다라 지금보다 엄해요. 한 묶음의 3구간이 모두 없는 clone은 실패해요
+
+## Interview
+
+- none: 리더의 카드 지시가 범위를 정해 따로 물은 것이 없었어요. 사용자의 선택은 리더 창에서 받은 rev 1 승인이에요(노트 15973).
 
 ## Decisions
 
