@@ -98,10 +98,20 @@ approval: {by: user, at: 2026-12-22, basis: "2026-12-22 리더 채팅 AskUserQue
 
 ## Result
 
-2026-12-22 구현. 커밋 `769c67527a5111e0d13f49977bc5419a0dfd31f7`.
+2026-12-22 구현. 커밋 `769c67527a5111e0d13f49977bc5419a0dfd31f7`(`CLAUDE.md`), `76ae780cd73e389afcc029b69d3f39613bd10be2`(규칙 표).
 
-- 바뀐 파일: `CLAUDE.md` 두 줄(Flow 8, 통합 브랜치 항목). 125줄 그대로, 30218 → 30735바이트. 관리 구역은 그대로예요.
-- AC-1~AC-10: 위 verify 명령을 적힌 그대로 실행해 모두 exit 0이에요. AC-8 출력은 `main release gate refs/heads/main`이에요.
-- AC-11: 아직 충족하지 못했어요. head `bef2d503ae8ef8484ce4936c09cf5e644a1d5020`의 카드 체크가 `result=FAIL`이에요(1708개 중 1개 실패). `rule_table_has_a_disposition_for_every_rule_and_every_anchor_is_found`가 규칙 표 R-92의 옛 ruleset 문장을 `CLAUDE.md`에서 찾지 못해요. 개정 1을 쓸 때 "이 문장을 고정한 테스트는 없다"고 본 것이 틀렸어요. 개정 2가 승인되면 그 한 줄을 고치고 다시 실행해요.
+- 바뀐 파일: `CLAUDE.md` 두 줄(Flow 8, 통합 브랜치 항목. 125줄 그대로, 30218 → 30735바이트, 관리 구역은 그대로), 규칙 표의 R-92 한 줄.
+- AC-1: met — verify exit 0
+- AC-2: met — verify exit 0
+- AC-3: met — verify exit 0
+- AC-4: met — verify exit 0
+- AC-5: met — verify exit 0 (125줄)
+- AC-6: met — verify exit 0 (`CLAUDE.md` 2줄 추가, 2줄 삭제)
+- AC-7: met — verify exit 0
+- AC-8: met — 출력 `main release gate refs/heads/main`
+- AC-9: met — verify exit 0 (규칙 표 1줄 추가, 1줄 삭제)
+- AC-10: met — verify exit 0
+- AC-11: 제출 head에서 실행하고, 결과 요약 줄은 카드의 제출 노트에 적어요.
+- 개정 1의 구현에서 head `bef2d503ae8ef8484ce4936c09cf5e644a1d5020`의 카드 체크는 `result=FAIL`이었어요. 규칙 표 R-92가 옛 ruleset 문장을 고정하고 있었어요. 개정 1을 쓸 때 "이 문장을 고정한 테스트는 없다"고 본 것이 틀렸고, 개정 2에서 그 한 줄을 고쳤어요.
 - 남은 일: Flow 8 첫 문장 "Only a real deployment reaches GitHub"은 승인된 요구사항 밖이라 고치지 않았어요. 모델·effort 문장은 기본값을 바꾸는 작업이 아직 랜딩 전이라 두었어요.
 - 아직 확인할 수 없는 것: 리더가 실제로 문서를 대조하는지는 다음 릴리스 PR의 기록으로 봐요.
