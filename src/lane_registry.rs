@@ -1688,7 +1688,18 @@ fn reserved_by_the_lane(project: &Path, entry: &SessionEntry, running: &str) -> 
     held_worktrees(project, &sessions)
         .unwrap_or_default()
         .iter()
-        .any(|w| fs::canonicalize(w).is_ok_and(|w| w.to_str() == Some(running)))
+        .any(|w| resolves_to(w, running).unwrap_or(false))
+}
+
+/// Whether the worktree `recorded` (a path text a reservation or an entry stored) is the folder
+/// `running` names, once `recorded` is resolved. `Err` when `recorded` cannot be resolved, so a
+/// caller refuses it instead of reading it as another folder
+/// (SPEC-20261221-adopt-windows-path REQ-3 to REQ-6).
+pub(crate) fn resolves_to(recorded: &str, running: &str) -> std::io::Result<bool> {
+    let real = crate::install::canonical_plain(Path::new(recorded))?;
+    Ok(real
+        .to_str()
+        .is_some_and(|real| crate::identity::same_real_path(real, running)))
 }
 
 /// Refuses a write that would remove from the registry the id of another session whose `held`
@@ -1795,7 +1806,7 @@ fn continue_proof(
         _ if ended_agent => {}
         _ if gone_agent => {}
         None => return refuse(format!("the entry of `{name}` records no worktree")),
-        Some(w) if w != worktree => {
+        Some(w) if !crate::identity::same_real_path(w, worktree) => {
             return refuse(format!("the entry of `{name}` records another worktree"))
         }
         Some(_) => {}
@@ -1895,7 +1906,10 @@ pub fn register_with(
     // Whether the running folder is not the entry's worktree but one of the lane's held cards.
     let in_a_card_worktree = |cur: &SessionEntry| {
         running_worktree.as_deref().is_some_and(|w| {
-            cur.worktree.as_deref() != Some(w) && reserved_by_the_lane(project, cur, w)
+            !cur.worktree
+                .as_deref()
+                .is_some_and(|stored| crate::identity::same_real_path(stored, w))
+                && reserved_by_the_lane(project, cur, w)
         })
     };
     let previous = match (&current, instance) {
@@ -2664,5 +2678,66 @@ mod tests {
         ] {
             assert!(!valid_instance(&bad), "{bad}");
         }
+    }
+
+    /// `git init -q <dir>` for a fixture, on every OS. The child gets a HOME of its own, so it
+    /// reads no global git configuration of the environment.
+    fn init_repo(dir: &Path) {
+        let own_home = tempfile::tempdir().unwrap();
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
+        init.arg("init").arg("-q").arg(dir);
+        crate::identity::scrub_git_env(&mut init);
+        init.env("HOME", own_home.path())
+            .env("USERPROFILE", own_home.path())
+            .env_remove("XDG_CONFIG_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        assert!(init.status().unwrap().success(), "git init");
+    }
+
+    /// SPEC-20261221-adopt-windows-path REQ-5: a real worktree resolves to itself, as the text
+    /// `worktree_of` answers for it.
+    #[test]
+    fn resolves_to_a_real_worktree_is_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let running = worktree_of(dir.path()).expect("a git worktree");
+        assert!(
+            resolves_to(dir.path().to_str().unwrap(), &running).unwrap(),
+            "{} is the running worktree {running}",
+            dir.path().display()
+        );
+    }
+
+    /// REQ-5: the same worktree spelled with a `.` segment is still itself.
+    #[test]
+    fn resolves_to_the_same_worktree_spelled_another_way() {
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let running = worktree_of(dir.path()).expect("a git worktree");
+        let spelled = dir.path().join(".");
+        assert!(
+            resolves_to(spelled.to_str().unwrap(), &running).unwrap(),
+            "{} is the running worktree {running}",
+            spelled.display()
+        );
+    }
+
+    /// REQ-5: another folder is not the running worktree.
+    #[test]
+    fn resolves_to_another_folder_is_not_the_running_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let running = worktree_of(dir.path()).expect("a git worktree");
+        let other = tempfile::tempdir().unwrap();
+        assert!(!resolves_to(other.path().to_str().unwrap(), &running).unwrap());
+    }
+
+    /// REQ-6: a path that cannot be resolved is an error, never read as another folder that
+    /// merely differs.
+    #[test]
+    fn resolves_to_a_missing_path_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("absent");
+        assert!(resolves_to(missing.to_str().unwrap(), "/anywhere").is_err());
     }
 }

@@ -430,6 +430,159 @@ pub(crate) fn plain_of(path: &Path) -> PathBuf {
     PathBuf::from(stripped)
 }
 
+/// Whether two path texts name one folder. Every comparison of a recorded worktree with the
+/// running one goes through here (SPEC-20261221-adopt-windows-path). Pure: no file-system call.
+///
+/// A path that is rooted the Windows way (`C:\…`, `C:/…`, `\\server\share\…`, each also with the
+/// verbatim prefix `\\?\` or `\\?\UNC\`) is compared with the prefix taken off, the drive letter
+/// in one case and `/` read as `\`; two such paths that differ only so are the same folder. Any
+/// other difference is a difference, the case of a folder name included: the texts compared are
+/// the canonical paths the file system itself spelled. A pair of which one is not rooted the
+/// Windows way is compared byte for byte, so on Unix a `\` stays a name character and `Card`
+/// stays another folder than `card`.
+pub(crate) fn same_real_path(a: &str, b: &str) -> bool {
+    match (windows_form(a), windows_form(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The one spelling of a Windows-rooted path text (prefix off, `\` separators, upper-case drive
+/// letter), or `None` for a text that is not rooted the Windows way.
+fn windows_form(text: &str) -> Option<String> {
+    let plain = crate::install::plain_windows_path(text);
+    let bytes = plain.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if drive {
+        let mut folded = plain.replace('/', "\\");
+        folded[..1].make_ascii_uppercase();
+        return Some(folded);
+    }
+    if plain.starts_with(r"\\") {
+        return Some(plain.replace('/', "\\"));
+    }
+    None
+}
+
+#[cfg(test)]
+mod same_real_path_tests {
+    use super::same_real_path;
+
+    /// REQ-1: the Windows verbatim prefix alone does not make two folders different.
+    #[test]
+    fn same_real_path_ignores_the_verbatim_drive_prefix() {
+        assert!(
+            same_real_path(r"\\?\D:\work\card-1", r"D:\work\card-1"),
+            r"\\?\D:\work\card-1 and D:\work\card-1 are one folder"
+        );
+        assert!(
+            same_real_path(r"D:\work\card-1", r"\\?\D:\work\card-1"),
+            "the order of the pair does not matter"
+        );
+    }
+
+    /// REQ-1: the same for the UNC form, whose stripped spelling keeps two backslashes.
+    #[test]
+    fn same_real_path_ignores_the_verbatim_unc_prefix() {
+        assert!(
+            same_real_path(r"\\?\UNC\srv\share\card-1", r"\\srv\share\card-1"),
+            r"\\?\UNC\srv\share\card-1 and \\srv\share\card-1 are one folder"
+        );
+    }
+
+    /// REQ-1: the case of the drive letter alone does not make two folders different.
+    #[test]
+    fn same_real_path_ignores_the_drive_letter_case() {
+        assert!(
+            same_real_path(r"d:\work\card-1", r"D:\work\card-1"),
+            r"d:\work\card-1 and D:\work\card-1 are one folder"
+        );
+    }
+
+    /// REQ-1: the kind of separator alone does not make two Windows folders different.
+    #[test]
+    fn same_real_path_ignores_the_separator_kind_of_a_windows_path() {
+        assert!(
+            same_real_path("D:/work/card-1", r"D:\work\card-1"),
+            r"D:/work/card-1 and D:\work\card-1 are one folder"
+        );
+    }
+
+    /// REQ-1: the three spellings at once.
+    #[test]
+    fn same_real_path_ignores_prefix_case_and_separator_together() {
+        assert!(
+            same_real_path(r"\\?\d:\work/card-1", r"D:\work\card-1"),
+            r"\\?\d:\work/card-1 and D:\work\card-1 are one folder"
+        );
+    }
+
+    /// REQ-2: a path equal to itself stays equal.
+    #[test]
+    fn same_real_path_equal_texts_are_the_same() {
+        assert!(same_real_path(r"D:\work\card-1", r"D:\work\card-1"));
+        assert!(same_real_path("/work/card-1", "/work/card-1"));
+    }
+
+    /// REQ-2: another folder stays another folder, with or without the prefix.
+    #[test]
+    fn same_real_path_other_folders_differ() {
+        assert!(
+            !same_real_path(r"\\?\D:\work\card-1", r"D:\work\card-2"),
+            "the prefix must not hide another folder name"
+        );
+        assert!(
+            !same_real_path(r"D:\work\card-1", r"E:\work\card-1"),
+            "another drive is another folder"
+        );
+        assert!(
+            !same_real_path(r"\\?\UNC\srv\share\card-1", r"\\srv\other\card-1"),
+            "another share is another folder"
+        );
+        assert!(
+            !same_real_path(r"D:\work\card-1", r"D:\work\card-1\sub"),
+            "a folder below is another folder"
+        );
+    }
+
+    /// REQ-2: only the drive letter folds; the case of a folder name does not.
+    #[test]
+    fn same_real_path_folder_name_case_is_kept_on_windows() {
+        assert!(
+            !same_real_path(r"D:\Work\card-1", r"D:\work\card-1"),
+            "the case of a folder name is the canonical path's own, so a difference is real"
+        );
+    }
+
+    /// REQ-2: on a Unix path the case differs for real.
+    #[test]
+    fn same_real_path_unix_case_differs() {
+        assert!(
+            !same_real_path("/work/Card-1", "/work/card-1"),
+            "two Unix folders that differ in case are two folders"
+        );
+    }
+
+    /// REQ-2: a backslash in a Unix path is a name character, not a separator.
+    #[test]
+    fn same_real_path_unix_backslash_is_not_a_separator() {
+        assert!(
+            !same_real_path(r"/work/a\b", "/work/a/b"),
+            r"/work/a\b is one folder name, /work/a/b is two"
+        );
+    }
+
+    /// REQ-2: a Windows path and a Unix path are never the same folder.
+    #[test]
+    fn same_real_path_windows_and_unix_paths_differ() {
+        assert!(!same_real_path(r"D:\work", "/work"));
+        assert!(!same_real_path("d:/work", "D:/work/"));
+    }
+}
+
 #[cfg(test)]
 mod plain_of_tests {
     use super::plain_of;
