@@ -5143,7 +5143,8 @@ fn run_measured(
             && s.units.is_empty()
             && s.lib_tests.is_empty()
             && s.whole.is_empty()
-            && matches!(s.scans, Scans::None);
+            // A project with a scan table answers `listed:0` when no scan reads the range.
+            && matches!(s.scans, Scans::None | Scans::Listed(0));
         if nothing_to_run {
             if let Some(line) = docs_receipt_line(dir, &facts, &target) {
                 let _ = std::fs::create_dir_all(&out);
