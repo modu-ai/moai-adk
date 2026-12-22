@@ -113,3 +113,25 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | 같은 워크트리의 `--continue`는 지금 그대로예요. | 리더 결정 2026-12-21. | 이전 레인 SPEC을 고치는 새 SPEC이 필요해요. |
 | D-5 | `absent` 힌트는 `language.user_chat`을 따르고 프로필이 없으면 한국어예요. | 리더 결정 2026-12-21. | 힌트 문구 선택을 되돌려요. |
 | D-6 | Orca 프로그램은 한 함수에서 `MOAI_ORCA_BIN`, `ORCA_CLI_COMMAND`, `orca` 순서로 찾고, `leader_pulse`는 문자열만 내보내서 그대로 둬요. | 리더 결정 2026-12-21, `src/leader_pulse.rs`를 읽고 확인했어요. | 함수를 되돌려요. |
+
+## Result
+
+코드 head `2ed2dd729e`에서 확인한 결과예요(base `a843861f03`). "Mac"은 이 head에서 verify 명령을 적힌 그대로 돌린 결과(2026-12-22, 로그 `target/eve/verify/run.log`), "Linux"는 GitHub Actions 카드 체크 run 50937256810(`runner=actions-linux result=PASS`)의 `07-test.log`예요.
+
+- AC-1 met: Mac `numeric_start_equal_to_the_ticks_is_running` 1건 통과. Linux에서도 통과.
+- AC-2 met: Mac `numeric_start_of_an_exited_process_is_exited` 1건 통과. Linux에서도 통과.
+- AC-3 met: Mac `a_running_record_of_the_session_is_listed`, `an_exited_process_and_a_reused_pid_are_absent`, `date_form_with_a_blank_fold_still_matches` 각 1건 통과. 앞의 두 기존 테스트는 고치지 않았어요.
+- AC-4 met: Mac `an_unrecognised_start_form_is_unknown_never_exited` 1건 통과. Linux에서도 통과.
+- AC-5 met: Mac `numeric_start_without_a_readable_proc_is_unknown` 1건 통과. Linux에서도 통과.
+- AC-6 met: Mac `proc_stat_field_22_is_read_after_the_last_paren` 1건 통과. Linux에서도 통과.
+- AC-7 met: Mac `host_process_of_session_keeps_the_ledger_form_for_a_numeric_start` 1건 통과. Linux에서도 통과.
+- AC-8 met: Linux `host_session_listed_with_a_numeric_start` 1건 통과. Mac에서는 컴파일되지 않아 0건이에요.
+- AC-9 met: Mac `host_session_numeric_start_is_never_absent_off_linux` 1건 통과. Linux에서는 컴파일되지 않아요.
+- AC-10 met: Mac `host_session` 필터 10건 통과(`host_session_absent`, `host_session_listed`, `host_session_reads_the_recorded_folder`, `host_session_unknown` 포함). 이 테스트 파일에서 지운 줄은 없어요.
+- AC-11 met: Mac `session_lane_check_cli continue_` 2건, `session_registry_cli continue_` 8건 통과. Linux에서도 2건, 8건 통과.
+- AC-12 met: Linux `early_reclaim_keeps_a_live_holder_with_a_numeric_start`, `early_reclaim_takes_an_ended_holder_with_a_numeric_start` 2건 통과, `card_leader_release_cli` 40건과 `card_adopt_cli` 29건 통과(`tests/card/` 변경 없음). Mac에서는 2건 ignored예요.
+- AC-13 met: Mac `lane_check_hint_follows_the_project_language` 1건 통과. Linux에서도 통과.
+- AC-14 met: Mac `orca_program_order_is_bin_then_command_then_name` 1건 통과. Linux에서도 통과.
+- AC-15 met: Mac `host_session_unknown_when_ps_fails` 1건 통과(한 테스트 안에서 `ps` 종료 코드 2와 무출력 성공 두 경우). Linux에서도 통과.
+- AC-16 met: Mac `rg` 결과에서 `card finish`(`src/card/finish.rs:495`), 조기 회수(`src/card/early_reclaim.rs:212`, `:374`, `:390`, `:439`), 끝난 holder 증명(`src/card/ended_holders.rs:90`)이 모두 `host_wake`의 두 함수를 써요. 독립 리뷰도 이 경로를 읽었어요.
+- 알려진 한계: Claude Code가 Linux에서 `procStart`를 ticks로 기록한다는 것은 이슈 작성자의 측정이고 여기서 확인하지 않았어요. Linux 테스트의 숫자는 테스트가 `/proc`에서 읽어 만든 값이에요. `ps`가 pid를 못 보는 경우(hidepid, 다른 PID 네임스페이스)는 재현하지 않았어요. Windows에서는 새 테스트를 실행하지 않았어요(`windows_clippy`는 Mac 로컬 체크에서만 돌았어요).
