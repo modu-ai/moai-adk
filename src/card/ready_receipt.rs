@@ -417,6 +417,17 @@ mod tests {
 
     const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
+    /// SPEC-20261221-docs-only-receipt-reuse REQ-6: a line that stands on an earlier head's
+    /// result ran no step of its own, so it is no full run, with or without a `selection=` word.
+    #[test]
+    fn a_docs_reuse_line_is_no_full_run() {
+        let own = format!("check-affected base=aaaaaaaaaaaa head={} targets=1", &HEAD[..12]);
+        let full = format!("{own} fmt=0 test=0 result=PASS");
+        assert_eq!(full_run_base(&full, HEAD), Ok("aaaaaaaaaaaa".to_string()));
+        let reused = format!("{own} fmt=0 test=0 docs_receipt_of=bbbbbbbbbbbb result=PASS");
+        assert!(full_run_base(&reused, HEAD).is_err(), "{reused}");
+    }
+
     #[test]
     fn the_marker_line_is_read_or_refused() {
         let ok = |t: &str| marker_head(t, "C-1");
