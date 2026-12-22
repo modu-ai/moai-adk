@@ -4,6 +4,7 @@ title: "과거 실패 재검사를 묶음 테스트로 나눠요"
 status: draft
 revision: 1
 created: 2026-12-22
+approval: {by: user, at: 2026-12-22, basis: "승인 (Recommended)", digest: "sha256:77b8612ec76eb65b0e2150144a01879bb0f0eb2990212374f4d6817372f6e1e4"}
 ---
 
 # 과거 실패 재검사를 묶음 테스트로 나눠요
