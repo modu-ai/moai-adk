@@ -4839,6 +4839,205 @@ mod tests {
         assert_eq!(act(&preview), Ok("removed"));
     }
 
+    /// SPEC-20261222-worktree-remove-apply-recheck: a merged worktree that holds the lane notes
+    /// folders `notes` and a listed disposable file, the mix a removal entry names as
+    /// `evidence_moves` beside `disposable_rules`.
+    #[cfg(unix)]
+    fn mixed_fixture(base: &Path, notes: &[&str]) -> (PathBuf, PathBuf) {
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(
+            primary.join(".gitignore"),
+            "target/\nCLAUDE.local.md\nstray.dat\n",
+        )
+        .unwrap();
+        fs::write(primary.join("a.txt"), "a\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore", "a.txt"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let wt = base.join("wt");
+        gc_git(
+            &primary,
+            &["worktree", "add", "-q", "-b", "b", wt.to_str().unwrap()],
+        );
+        fs::write(wt.join("CLAUDE.local.md"), "mine\n").unwrap();
+        for folder in notes {
+            fs::create_dir_all(wt.join(folder)).unwrap();
+            fs::write(wt.join(folder).join("note.md"), "note\n").unwrap();
+        }
+        (primary, wt)
+    }
+
+    /// The removal preview's apply of a `remove` entry whose plan named the folders `planned` as
+    /// evidence moves into `reports`.
+    #[cfg(unix)]
+    fn apply_mixed(
+        primary: &Path,
+        wt: &Path,
+        reports: &Path,
+        planned: &[String],
+    ) -> std::result::Result<&'static str, String> {
+        let path = wt.to_string_lossy().to_string();
+        let moves: Vec<Value> = planned
+            .iter()
+            .map(|p| {
+                json!({
+                    "source": p,
+                    "destination": reports.join("worktree-evidence/wt").join(p),
+                })
+            })
+            .collect();
+        let entry = json!({
+            "path": path,
+            "action": "remove",
+            "trim_paths": [],
+            "evidence_moves": moves,
+        });
+        let preview = Pace {
+            remove_place: true,
+            ..Pace::default()
+        };
+        act_on(
+            &entry,
+            "remove",
+            &path,
+            primary,
+            primary,
+            &[primary.to_path_buf(), wt.to_path_buf()],
+            None,
+            Some("main"),
+            Some(reports),
+            &preview,
+        )
+    }
+
+    #[cfg(unix)]
+    fn still_registered(primary: &Path, wt: &Path) -> bool {
+        git_out(primary, &["worktree", "list", "--porcelain"])
+            .unwrap()
+            .lines()
+            .any(|l| l == format!("worktree {}", wt.display()))
+    }
+
+    /// SPEC-20261222-worktree-remove-apply-recheck AC-2, the direction the re-check lets through
+    /// (REQ-1): the records are the planned ones and nothing else changed, so the entry that also
+    /// holds a disposable file is removed. Without this the refusals of the next test would hold
+    /// for a re-check that refuses every mixed entry.
+    #[cfg(unix)]
+    #[test]
+    fn the_recheck_of_a_mixed_entry_passes_the_planned_record_set() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt) = mixed_fixture(&base, &["target/audit"]);
+        let reports = base.join("reports");
+        let planned = vec!["target/audit".to_string()];
+
+        assert_eq!(
+            recheck_entry(
+                &wt,
+                "remove",
+                &primary,
+                Some("main"),
+                Some(&reports),
+                &planned,
+                true
+            ),
+            None,
+            "the planned records beside a listed disposable file"
+        );
+        assert_eq!(
+            apply_mixed(&primary, &wt, &reports, &planned),
+            Ok("removed")
+        );
+        assert_eq!(
+            fs::read_to_string(reports.join("worktree-evidence/wt/target/audit/note.md")).unwrap(),
+            "note\n"
+        );
+        assert!(!wt.exists() && !still_registered(&primary, &wt));
+    }
+
+    /// SPEC-20261222-worktree-remove-apply-recheck AC-2 (REQ-2): records or files that changed
+    /// after the plan refuse the entry before any move or removal.
+    #[cfg(unix)]
+    #[test]
+    fn the_recheck_of_a_mixed_entry_refuses_a_changed_record_set() {
+        let _table = use_empty_table();
+        // (what changed, the folders the plan named, the folder removed, the file added)
+        type Case<'a> = (&'a str, &'a [&'a str], Option<&'a str>, Option<&'a str>);
+        let one: &[&str] = &["target/audit"];
+        let two: &[&str] = &["target/audit", "target/logs"];
+        let cases: [Case; 5] = [
+            (
+                "gained a notes folder",
+                one,
+                None,
+                Some("target/more/note.md"),
+            ),
+            (
+                "lost one of two planned folders",
+                two,
+                Some("target/logs"),
+                None,
+            ),
+            (
+                "lost its only planned folder",
+                one,
+                Some("target/audit"),
+                None,
+            ),
+            (
+                "one planned folder gone and another there",
+                two,
+                Some("target/logs"),
+                Some("target/more/note.md"),
+            ),
+            ("gained a human file", one, None, Some("stray.dat")),
+        ];
+        for (what, folders, lost, gained) in cases {
+            let d = tempfile::tempdir().unwrap();
+            let base = fs::canonicalize(d.path()).unwrap();
+            let (primary, wt) = mixed_fixture(&base, folders);
+            let reports = base.join("reports");
+            let planned: Vec<String> = folders.iter().map(|f| f.to_string()).collect();
+            if let Some(folder) = lost {
+                fs::remove_dir_all(wt.join(folder)).unwrap();
+            }
+            if let Some(file) = gained {
+                fs::create_dir_all(wt.join(file).parent().unwrap()).unwrap();
+                fs::write(wt.join(file), "late\n").unwrap();
+            }
+
+            assert_eq!(
+                recheck_entry(
+                    &wt,
+                    "remove",
+                    &primary,
+                    Some("main"),
+                    Some(&reports),
+                    &planned,
+                    true
+                ),
+                Some("files_outside_build_output"),
+                "{what}"
+            );
+            assert_eq!(
+                apply_mixed(&primary, &wt, &reports, &planned),
+                Err("refused: files_outside_build_output".to_string()),
+                "{what}"
+            );
+            assert!(!reports.exists(), "{what}: a file was moved");
+            for folder in folders.iter().filter(|f| Some(**f) != lost) {
+                assert!(wt.join(folder).join("note.md").is_file(), "{what}");
+            }
+            assert!(wt.join("CLAUDE.local.md").is_file(), "{what}");
+            if let Some(file) = gained {
+                assert!(wt.join(file).is_file(), "{what}");
+            }
+            assert!(still_registered(&primary, &wt), "{what}");
+        }
+    }
+
     /// The empty table of [`use_empty_table`] is the holding thread's own: another thread of the
     /// same process (another unit test under `cargo test`) reads its own table, and the holder
     /// gives the table back when it is dropped.
