@@ -1754,3 +1754,495 @@ fn the_dangerous_path_runs_for_real_and_keeps_what_the_guards_name() {
         assert!(fx.registered(wt), "{} lost its registration", wt.display());
     }
 }
+
+// ---- SPEC-20261222-worktree-remove-apply-recheck: the apply classifies as the plan did, and
+// `.` names the same project as its full path
+
+/// The words a real shell makes of the ready-made apply line of `plan`, after the leading
+/// `moai`, with the user's confirmation filled in.
+fn apply_line_words(plan: &Value) -> Vec<String> {
+    let line = plan["apply"]
+        .as_str()
+        .unwrap()
+        .replace("<the user's confirmation reference>", "fixture-approved");
+    let rest = line
+        .strip_prefix("moai ")
+        .unwrap_or_else(|| panic!("{line}"));
+    let script = format!("set -- {rest}\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done");
+    let out = Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("run sh");
+    assert!(out.status.success(), "{line}");
+    out.stdout
+        .split(|b| *b == 0)
+        .filter(|w| !w.is_empty())
+        .map(|w| String::from_utf8(w.to_vec()).unwrap())
+        .collect()
+}
+
+impl Fx {
+    /// Runs the ready-made apply line of `plan` from the temporary HOME, outside the project.
+    fn run_apply_line(&self, plan: &Value) -> Value {
+        let words = apply_line_words(plan);
+        let tokens: Vec<&str> = words.iter().map(String::as_str).collect();
+        self.moai(&tokens, "empty")
+    }
+
+    /// The removal preview of `project`, as given, with `dir` as the current directory.
+    fn plan_from(&self, dir: &Path, project: &str, now_unix: u64) -> Value {
+        let at = now_unix.to_string();
+        let out = self
+            .home
+            .command(&[
+                "worktree-remove-plan",
+                project,
+                "--integration-ref",
+                "integ",
+                "--now-unix",
+                &at,
+            ])
+            .current_dir(dir)
+            .env("CLAUDE_CODE_SESSION_ID", SESSION)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("MOAI_TEST_PROCESS_TABLE", "empty")
+            .output()
+            .expect("run moai");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "not JSON: {} / {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        assert_eq!(v["ok"], json!(true), "{v}");
+        v["result"].clone()
+    }
+
+    /// The folder an apply moves the records of the worktree `name` to, resolved the way the
+    /// product resolves the project's reports folder.
+    fn moved_records(&self, name: &str) -> PathBuf {
+        moai_cli::home_workdir::reports_dir(self.home.path(), &self.project)
+            .unwrap()
+            .join("worktree-evidence")
+            .join(name)
+    }
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck AC-1
+#[test]
+fn mixed_evidence_and_disposable_files_are_removed_by_the_ready_made_line() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let outside = outside_file(&fx, "git");
+    let wt = fx.landed_with_build("mixed");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    write(&wt.join("target/audit/sub/log.txt"), "lane log\n");
+    fs::create_dir_all(wt.join("target/.nextest-git-bin")).unwrap();
+    std::os::unix::fs::symlink(&outside, wt.join("target/.nextest-git-bin/git")).unwrap();
+    old_link(&wt.join("target/.nextest-git-bin/git"));
+    put_files(&wt, &["CLAUDE.local.md"], 30);
+    age(&wt, 30);
+
+    let plan = fx.plan();
+    let e = entry(&plan, &wt);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{e}");
+    assert_eq!(
+        e["disposable_rules"],
+        json!(["local_claude_md_copy", "nextest_git_bin"]),
+        "{e}"
+    );
+
+    let applied = fx.run_apply_line(&plan);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/mixed"],
+        "the plan says remove, so the apply removes: {applied}"
+    );
+    let moved = fx.moved_records("mixed").join("target/audit");
+    assert_eq!(
+        fs::read_to_string(moved.join("note.md")).unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "lane note\n"
+    );
+    assert_eq!(
+        fs::read_to_string(moved.join("sub/log.txt")).unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "lane log\n"
+    );
+    assert!(!wt.exists(), "the worktree stayed: {applied}");
+    assert!(!fx.registered(&wt), "{applied}");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck AC-3
+#[test]
+fn project_dot_plans_as_the_full_path_does_and_its_apply_line_removes() {
+    let fx = fixture();
+    let wt = fx.landed_with_build("dot");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    age(&wt, 30);
+
+    let at = now();
+    let full = fx.plan_from(&fx.project, fx.project.to_str().unwrap(), at);
+    let e = entry(&full, &wt);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{e}");
+
+    let dot = fx.plan_from(&fx.project, ".", at);
+    assert_eq!(dot["candidates"], full["candidates"]);
+    assert_eq!(dot["plan_digest"], full["plan_digest"], "{dot}");
+    assert_eq!(dot["apply"], full["apply"]);
+
+    // The line names the project by its absolute path, so it runs from anywhere.
+    let applied = fx.run_apply_line(&dot);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/dot"],
+        "{applied}"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.moved_records("dot").join("target/audit/note.md"))
+            .unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "lane note\n"
+    );
+    assert!(!wt.exists() && !fx.registered(&wt), "{applied}");
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck AC-4
+#[test]
+fn reports_unresolved_is_named_in_the_answer_and_the_records_keep_the_worktree() {
+    let fx = fixture();
+    let wt = fx.landed_with_build("records");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    age(&wt, 30);
+
+    // With a HOME the records are movable, so what keeps the worktree below is the HOME alone.
+    let resolved = fx.plan();
+    assert_eq!(
+        entry(&resolved, &wt)["action"],
+        json!("remove"),
+        "{resolved}"
+    );
+
+    let at = now().to_string();
+    let out = fx
+        .home
+        .command(&[
+            "worktree-remove-plan",
+            fx.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+        ])
+        .current_dir(fx.home.path())
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .env("CLAUDE_CODE_SESSION_ID", SESSION)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("MOAI_TEST_PROCESS_TABLE", "empty")
+        .output()
+        .expect("run moai");
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+        panic!(
+            "not JSON: {} / {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let plan = &answer["result"];
+    let e = entry(plan, &wt);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    // Without a HOME the claims cannot be read either, so the reason names that; the records
+    // stay kept files that no move takes.
+    assert_eq!(e["ignored_kept"], json!(["target/audit"]), "{e}");
+    assert!(e["evidence_moves"].is_null(), "{e}");
+    assert!(wt.join("target/audit/note.md").is_file(), "{e}");
+    let field = plan["evidence_reports"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no evidence_reports in the answer: {plan}"));
+    assert_eq!(field.get("folder"), Some(&Value::Null), "{plan}");
+    assert!(
+        field
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|r| !r.is_empty()),
+        "{plan}"
+    );
+
+    // The resolved answer names the folder and gives no null.
+    let folder = moai_cli::home_workdir::reports_dir(fx.home.path(), &fx.project).unwrap();
+    assert_eq!(
+        resolved["evidence_reports"],
+        json!({"folder": folder.to_str().unwrap()}),
+        "{resolved}"
+    );
+}
+
+impl Fx {
+    /// The answer of the plan `command` over `project`, run from the temporary HOME; with
+    /// `home_set` off the child has no `HOME` and no `USERPROFILE`.
+    fn plan_answer(&self, command: &str, project: &Path, home_set: bool) -> Value {
+        let at = now().to_string();
+        let mut cmd = self.home.command(&[
+            command,
+            project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+        ]);
+        cmd.current_dir(self.home.path())
+            .env("CLAUDE_CODE_SESSION_ID", SESSION)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("MOAI_TEST_PROCESS_TABLE", "empty");
+        if !home_set {
+            cmd.env_remove("HOME").env_remove("USERPROFILE");
+        }
+        let out = cmd.output().expect("run moai");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "not JSON: {} / {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        assert_eq!(v["ok"], json!(true), "{v}");
+        v["result"].clone()
+    }
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck REQ-3: a linked worktree given as the project names
+// the reports folder after the primary checkout, in the removal preview and in the trim plan.
+#[test]
+fn project_dot_or_a_linked_worktree_path_names_one_reports_folder() {
+    let fx = fixture();
+    let wt = fx.landed_with_build("records");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    age(&wt, 30);
+    let via = fx.landed_with_build("via");
+    age(&via, 30);
+    let folder = moai_cli::home_workdir::reports_dir(fx.home.path(), &fx.project).unwrap();
+
+    let removal = fx.plan_answer("worktree-remove-plan", &via, true);
+    assert_eq!(
+        entry(&removal, &wt)["evidence_moves"][0]["destination"],
+        json!(folder
+            .join("worktree-evidence/records/target/audit")
+            .to_str()
+            .unwrap()),
+        "{removal}"
+    );
+    let trim = fx.plan_answer("worktree-gc-plan", &via, true);
+    for plan in [&removal, &trim] {
+        assert_eq!(
+            plan["evidence_reports"],
+            json!({"folder": folder.to_str().unwrap()}),
+            "{plan}"
+        );
+    }
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck REQ-4: the trim plan's answer carries the field
+// too, in both forms.
+#[test]
+fn reports_unresolved_or_resolved_is_named_by_the_trim_plan_too() {
+    let fx = fixture();
+    let folder = moai_cli::home_workdir::reports_dir(fx.home.path(), &fx.project).unwrap();
+    let resolved = fx.plan_answer("worktree-gc-plan", &fx.project, true);
+    assert_eq!(
+        resolved["evidence_reports"],
+        json!({"folder": folder.to_str().unwrap()}),
+        "{resolved}"
+    );
+
+    let unresolved = fx.plan_answer("worktree-gc-plan", &fx.project, false);
+    let field = unresolved["evidence_reports"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no evidence_reports in the answer: {unresolved}"));
+    assert_eq!(field.get("folder"), Some(&Value::Null), "{unresolved}");
+    assert!(
+        field
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|r| !r.is_empty()),
+        "{unresolved}"
+    );
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck AC-6: the dangerous path for real, in a temporary
+// repository and HOME, with the machine's own process table. Every worktree is mixed (a lane-notes
+// folder beside disposable files); one is removed by the ready-made apply line and the three the
+// guards name are kept with their notes in place.
+#[test]
+fn mixed_evidence_dangerous_path_keeps_what_the_guards_name() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let outside = outside_file(&fx, "git");
+    let mixed = |name: &str| {
+        let wt = fx.landed_with_build(name);
+        write(&wt.join("target/audit/note.md"), &format!("{name} notes\n"));
+        put_files(&wt, &["target/flycheck0/stderr"], 30);
+        wt
+    };
+
+    let removed = mixed("removed");
+    fs::create_dir_all(removed.join("target/.nextest-git-bin")).unwrap();
+    std::os::unix::fs::symlink(&outside, removed.join("target/.nextest-git-bin/git")).unwrap();
+    old_link(&removed.join("target/.nextest-git-bin/git"));
+    let held = mixed("held");
+    let reserved = mixed("reserved");
+    let cwd = mixed("cwd");
+    for wt in [&removed, &held, &reserved, &cwd] {
+        age(wt, 30);
+    }
+    // A live child holds the note of `held` open, which a move would take from under it; another
+    // has `cwd` as its working directory.
+    let _opener = Child(
+        Command::new("sh")
+            .args(["-c", "exec 3<\"$1\"; exec sleep 120", "sh"])
+            .arg(held.join("target/audit/note.md"))
+            .spawn()
+            .expect("spawn the opener"),
+    );
+    let _worker = Child(
+        Command::new("sleep")
+            .arg("120")
+            .current_dir(&cwd)
+            .spawn()
+            .expect("spawn the worker"),
+    );
+    fx.take(&["--worktree", reserved.to_str().unwrap()]);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let at = now().to_string();
+    let planned = fx.moai_real(&[
+        "worktree-remove-plan",
+        fx.project.to_str().unwrap(),
+        "--integration-ref",
+        "integ",
+        "--now-unix",
+        &at,
+    ]);
+    eprintln!("plan: {planned}");
+    assert_eq!(planned["ok"], json!(true), "{planned}");
+    let plan = planned["result"].clone();
+    let e = entry(&plan, &removed);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{e}");
+    assert_eq!(
+        e["disposable_rules"],
+        json!(["flycheck_cache", "nextest_git_bin"]),
+        "{e}"
+    );
+    // Each guard's reason, and every reason its own holder can cause: a working directory is
+    // also an entry of the open-file table.
+    for (wt, why, may) in [
+        (&held, "file_open_in_use", &["file_open_in_use"][..]),
+        (&reserved, "live_claim", &["live_claim"][..]),
+        (
+            &cwd,
+            "process_in_use",
+            &["process_in_use", "file_open_in_use"][..],
+        ),
+    ] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{why}: {e}");
+        assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{why}: {e}");
+        assert_eq!(
+            e["disposable_rules"],
+            json!(["flycheck_cache"]),
+            "{why}: {e}"
+        );
+        let said = reasons(e);
+        assert!(said.contains(&why.to_string()), "{why}: {e}");
+        // Nothing but the guard says to stay.
+        assert!(said.iter().all(|r| may.contains(&r.as_str())), "{why}: {e}");
+    }
+
+    let words = apply_line_words(&plan);
+    let tokens: Vec<&str> = words.iter().map(String::as_str).collect();
+    let applied = fx.moai_real(&tokens);
+    eprintln!("apply: {applied}");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/removed"],
+        "{applied}"
+    );
+    assert!(!removed.exists() && !fx.registered(&removed), "{applied}");
+    assert_eq!(
+        fs::read_to_string(fx.moved_records("removed").join("target/audit/note.md"))
+            .unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "removed notes\n"
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+    for (name, wt) in [("held", &held), ("reserved", &reserved), ("cwd", &cwd)] {
+        assert!(fx.registered(wt), "{name} lost its registration: {applied}");
+        assert_eq!(
+            fs::read_to_string(wt.join("target/audit/note.md"))
+                .unwrap_or_else(|e| panic!("{name}: {e}: {applied}")),
+            format!("{name} notes\n")
+        );
+        assert!(wt.join("target/flycheck0/stderr").is_file(), "{name}");
+        assert!(!fx.moved_records(name).exists(), "{name}: {applied}");
+    }
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck REQ-5: the ready-made line names the primary
+// checkout, so a preview made over a linked worktree never points the apply at a folder that the
+// apply itself removes.
+#[test]
+fn project_dot_or_a_linked_path_apply_line_outlives_the_worktree_it_was_previewed_over() {
+    let fx = fixture();
+    // `a-via` sorts first, so it is already gone when `records` is acted on.
+    let via = fx.landed_with_build("a-via");
+    age(&via, 30);
+    let wt = fx.landed_with_build("records");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    age(&wt, 30);
+
+    let at = now();
+    let full = fx.plan_from(&fx.project, fx.project.to_str().unwrap(), at);
+    // `.` inside the linked worktree: the preview keeps the folder it runs in.
+    let inside = fx.plan_from(&via, ".", at);
+    assert_eq!(reasons(entry(&inside, &via)), ["current_directory"]);
+    // The worktree's own path, from outside it: that worktree is itself planned `remove`.
+    let linked = fx.plan_from(fx.home.path(), via.to_str().unwrap(), at);
+    assert_eq!(entry(&linked, &via)["action"], json!("remove"), "{linked}");
+    assert_eq!(linked["candidates"], full["candidates"]);
+    assert_eq!(linked["plan_digest"], full["plan_digest"]);
+
+    let applied = fx.run_apply_line(&linked);
+    assert_eq!(
+        applied["ok"],
+        json!(true),
+        "{applied}; a-via left: {}, records left: {}",
+        via.exists(),
+        wt.exists()
+    );
+    // Every line's digest, taken over the linked worktree, is the one the apply computes.
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/a-via", ".claude/worktrees/records"],
+        "{applied}"
+    );
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert_eq!(applied["result"]["prune"]["ran"], json!(true), "{applied}");
+    assert_eq!(applied["result"]["prune"]["ok"], json!(true), "{applied}");
+    assert!(!via.exists() && !fx.registered(&via), "{applied}");
+    assert!(!wt.exists() && !fx.registered(&wt), "{applied}");
+    assert_eq!(
+        fs::read_to_string(fx.moved_records("records").join("target/audit/note.md"))
+            .unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "lane note\n"
+    );
+    assert_eq!(linked["apply"], full["apply"]);
+    assert_eq!(
+        apply_line_words(&inside).last().map(String::as_str),
+        fx.project.to_str()
+    );
+}
