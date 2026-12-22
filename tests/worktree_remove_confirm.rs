@@ -2191,3 +2191,58 @@ fn mixed_evidence_dangerous_path_keeps_what_the_guards_name() {
         assert!(!fx.moved_records(name).exists(), "{name}: {applied}");
     }
 }
+
+// SPEC-20261222-worktree-remove-apply-recheck REQ-5: the ready-made line names the primary
+// checkout, so a preview made over a linked worktree never points the apply at a folder that the
+// apply itself removes.
+#[test]
+fn project_dot_or_a_linked_path_apply_line_outlives_the_worktree_it_was_previewed_over() {
+    let fx = fixture();
+    // `a-via` sorts first, so it is already gone when `records` is acted on.
+    let via = fx.landed_with_build("a-via");
+    age(&via, 30);
+    let wt = fx.landed_with_build("records");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    age(&wt, 30);
+
+    let at = now();
+    let full = fx.plan_from(&fx.project, fx.project.to_str().unwrap(), at);
+    // `.` inside the linked worktree: the preview keeps the folder it runs in.
+    let inside = fx.plan_from(&via, ".", at);
+    assert_eq!(reasons(entry(&inside, &via)), ["current_directory"]);
+    // The worktree's own path, from outside it: that worktree is itself planned `remove`.
+    let linked = fx.plan_from(fx.home.path(), via.to_str().unwrap(), at);
+    assert_eq!(entry(&linked, &via)["action"], json!("remove"), "{linked}");
+    assert_eq!(linked["candidates"], full["candidates"]);
+    assert_eq!(linked["plan_digest"], full["plan_digest"]);
+
+    let applied = fx.run_apply_line(&linked);
+    assert_eq!(
+        applied["ok"],
+        json!(true),
+        "{applied}; a-via left: {}, records left: {}",
+        via.exists(),
+        wt.exists()
+    );
+    // Every line's digest, taken over the linked worktree, is the one the apply computes.
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/a-via", ".claude/worktrees/records"],
+        "{applied}"
+    );
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert_eq!(applied["result"]["prune"]["ran"], json!(true), "{applied}");
+    assert_eq!(applied["result"]["prune"]["ok"], json!(true), "{applied}");
+    assert!(!via.exists() && !fx.registered(&via), "{applied}");
+    assert!(!wt.exists() && !fx.registered(&wt), "{applied}");
+    assert_eq!(
+        fs::read_to_string(fx.moved_records("records").join("target/audit/note.md"))
+            .unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "lane note\n"
+    );
+    assert_eq!(linked["apply"], full["apply"]);
+    assert_eq!(
+        apply_line_words(&inside).last().map(String::as_str),
+        fx.project.to_str()
+    );
+}

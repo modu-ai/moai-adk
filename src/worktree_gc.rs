@@ -3507,6 +3507,18 @@ fn apply_planned(
 // [`Pace::trim_place`]), so every skip rule of [`plan_settled`] and [`apply_settled`] holds
 // here too.
 
+/// The primary checkout of the repository `project` is in, as [`plan_settled`] reads it: the
+/// first entry of `git worktree list`, resolved. No apply removes it, so the ready-made apply line
+/// names it (SPEC-20261222-worktree-remove-apply-recheck REQ-5).
+pub fn primary_checkout(project: &Path) -> Result<PathBuf> {
+    let listing =
+        git_out(project, &["worktree", "list", "--porcelain"]).ok_or("git worktree list failed")?;
+    parse_worktree_list(&listing)
+        .first()
+        .map(|e| fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone()))
+        .ok_or_else(|| "no primary worktree".to_string())
+}
+
 /// The removal preview of the place (SPEC-20261201-worktree-remove-confirm REQ-1, REQ-3):
 /// [`plan_settled`] over the primary checkout's `.claude/worktrees/` folder with
 /// [`Pace::remove_place`] on, so a merged, clean, unreserved, idle, unlocked, quiet worktree
