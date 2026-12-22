@@ -18,7 +18,7 @@ NeXT-Flow is one developer's flow: parallel agent sessions, each isolated. A tea
 
 ### Alone
 
-Everything on this page is what you do alone: cards, worktrees and landings on your local integration branch. GitHub comes in only for a release.
+Everything on this page is what you do alone: cards, worktrees and landings on your local integration branch. GitHub comes in for a release, for the landing check when its workflow is there, and for the card check when you have turned it on.
 
 ### In a team
 
@@ -84,7 +84,7 @@ In NeXT-Flow itself, work stays on your machine until a release; the `candidate/
 
 That one push runs the release checks: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes nothing and uploads no release asset; it keeps the v3-format archives and their `checksums.txt` as workflow artifacts. Pushing the tag `moai-adk-v{head}.{yearweek}.{n}` and publishing the release are a person's steps.
 
-One release pull request goes to `main`. It runs only two checks, `audit-gate` and `check-guard`, plus an independent review by a session that wrote none of its commits; any pull request to `main` starts the same two checks, and a push to the integration branch runs nothing on GitHub. Besides the release, GitHub Actions in this repository runs for a release rehearsal (`candidate/release-dry-**`), the land gate (`candidate/land-**`) and, with `work_flow.card_check: actions`, a lane's card check (`candidate/**`); it also keeps a build cache warm on `main` and has a few workflows that are started by hand. The first v4 release, v4.2650.0, is published.
+One release pull request goes to `main`. It runs only two checks, `audit-gate` and `check-guard`, plus an independent review by a session that wrote none of its commits; any pull request to `main` starts the same two checks, and a push to the integration branch runs nothing on GitHub. Besides the release, GitHub Actions in this repository runs for a release rehearsal (`candidate/release-dry-**`), the land gate (`candidate/land-**`) and, with `work_flow.card_check: actions`, a lane's card check (`candidate/**`, with `candidate/os-**` for its extra Windows and macOS run); it also keeps a build cache warm on `main` and has a few workflows that are started by hand. The first v4 release, v4.2650.0, is published.
 
 ## Frequently asked questions
 

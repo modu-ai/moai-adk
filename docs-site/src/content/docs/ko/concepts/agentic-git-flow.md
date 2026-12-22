@@ -19,7 +19,7 @@ NeXT-Flow는 개발자 한 사람의 흐름이다. 각각 격리된 에이전트
 
 ### 혼자일 때
 
-이 페이지의 내용은 혼자 일할 때의 흐름이다. 카드, 워크트리, 로컬 통합 브랜치 랜딩이다. GitHub은 릴리스 때만 들어온다.
+이 페이지의 내용은 혼자 일할 때의 흐름이다. 카드, 워크트리, 로컬 통합 브랜치 랜딩이다. GitHub은 릴리스 때 쓰고, 워크플로가 있으면 랜딩 검사에, 켜 두었으면 카드 체크에도 쓴다.
 
 ### 팀일 때
 
@@ -85,7 +85,7 @@ NeXT-Flow 자체에서 작업은 릴리스 전까지 내 컴퓨터에 머문다.
 
 그 한 번의 푸시가 릴리스 검사를 돌린다. 계획, Linux·macOS·Windows의 체크 집합, 같은 세 개의 릴리스 빌드, 그리고 `ci`라는 이름의 하나로 묶인 체크. 릴리스 워크플로는 아무것도 게시하지 않고, 릴리스 자산을 올리지도 않는다. v3 형식 아카이브와 그 `checksums.txt`를 워크플로 아티팩트로 둔다. 태그 `moai-adk-v{head}.{yearweek}.{n}`를 푸시하고 릴리스를 게시하는 것은 사람의 단계다.
 
-릴리스 pull request 하나가 `main`으로 간다. 두 체크만 돈다 — `audit-gate`와 `check-guard` — 그리고 그 커밋을 하나도 쓰지 않은 세션의 독립 리뷰. `main`으로 가는 pull request는 어느 것이든 같은 두 체크를 시작하고, 통합 브랜치로의 푸시는 GitHub에서 아무것도 돌리지 않는다. 릴리스 말고 이 저장소의 GitHub Actions가 도는 때는 릴리스 리허설(`candidate/release-dry-**`), 랜딩 게이트(`candidate/land-**`), 그리고 `work_flow.card_check: actions`일 때 레인의 카드 체크(`candidate/**`)다. 이 밖에 `main`에서 빌드 캐시를 데우는 워크플로와 손으로 실행하는 워크플로 몇 개가 있다. 첫 v4 릴리스 v4.2650.0은 게시되어 있다.
+릴리스 pull request 하나가 `main`으로 간다. 두 체크만 돈다 — `audit-gate`와 `check-guard` — 그리고 그 커밋을 하나도 쓰지 않은 세션의 독립 리뷰. `main`으로 가는 pull request는 어느 것이든 같은 두 체크를 시작하고, 통합 브랜치로의 푸시는 GitHub에서 아무것도 돌리지 않는다. 릴리스 말고 이 저장소의 GitHub Actions가 도는 때는 릴리스 리허설(`candidate/release-dry-**`), 랜딩 게이트(`candidate/land-**`), 그리고 `work_flow.card_check: actions`일 때 레인의 카드 체크(`candidate/**`, Windows·macOS 보조 실행은 `candidate/os-**`)다. 이 밖에 `main`에서 빌드 캐시를 데우는 워크플로와 손으로 실행하는 워크플로 몇 개가 있다. 첫 v4 릴리스 v4.2650.0은 게시되어 있다.
 
 ## 자주 묻는 질문
 

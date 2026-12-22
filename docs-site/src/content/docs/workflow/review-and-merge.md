@@ -7,7 +7,7 @@ sidebar:
 
 Nothing lands on a say-so. After a lane submits a tier 2 change, three things happen, each by a different session than the last (a tier 0 or 1 change can go straight to the third; see Review tiers below):
 
-1. **An independent review of the exact head** — by a session that did not write the change; the author never reviews, and author, reviewer and lander are three different sessions. No pull request per card: the only pull request is a release's (below).
+1. **An independent review of the exact head** — by a session that did not write the change; the author never reviews, and for a change that is reviewed, author, reviewer and lander are three different sessions. No pull request per card: the only pull request is a release's (below).
 2. **The verdict**, recorded by the reviewer itself with `moai card verdict`.
 3. **The landing** — `moai card land <card> --head <40hex> --by leader`, which moves the integration branch once and closes the card.
 

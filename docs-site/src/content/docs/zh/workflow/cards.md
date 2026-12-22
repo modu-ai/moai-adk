@@ -10,7 +10,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 一张卡片的旅程
 
-`moai card next` 按名字报出现在该做的卡片：本会话已经持有的排前面，没有就是台账里第一张 ready 卡片。`moai card take <card> --scope <p> --worktree <w> --branch <b>` 预留它，你在那个工作树里干活。做完后 `moai card submit <card> --generation <g>` 把卡片置为评审（`review`）状态，在那里等待落地。关闭卡片的是落地（`moai card land <card> --head <40hex> --by leader`，批量时用 `moai card land-batch` 和 `moai card land-queue`），已经证明落地的卡片也可以用 `moai card done` 和 `moai card finish` 关闭。提交是把卡片交回去，不是关掉它。
+`moai card next` 按名字报出现在该做的卡片：本会话已经持有的排前面，没有就是台账里第一张 ready 卡片。`moai card take <card> --scope <p> --worktree <w> --branch <b>` 预留它，你在那个工作树里干活。做完后 `moai card submit <card> --generation <g>` 把卡片置为评审（`review`）状态，在那里等待落地。关闭卡片的是落地（`moai card land <card> --head <40hex> --by leader`，批量时用 `moai card land-batch` 和 `moai card land-queue`），已经证明落地的卡片也可以用 `moai card finish` 关闭。`moai card done` 关闭没有未完成标准的评审中卡片：在 NeXT-Flow 里要求已落地的 head 包含在集成分支中，其他流程里要求关联了已合并的 pull request。提交是把卡片交回去，不是关掉它。
 
 ## 预留与写权限
 

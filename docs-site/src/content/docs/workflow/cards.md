@@ -9,7 +9,7 @@ Work is tracked as **cards** in the project's **ledger** — the local record th
 
 ## The journey of one card
 
-`moai card next` names the card to work on now: the one this session already holds, else the first ready card in the ledger. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it, and you work in that worktree. When the work is done, `moai card submit <card> --generation <g>` puts the card in review, where it waits to land. A landing closes it — `moai card land <card> --head <40hex> --by leader`, or the batch forms `moai card land-batch` and `moai card land-queue` — and so do `moai card done` and `moai card finish` on a proven landing. A submission hands the card back; it does not close it.
+`moai card next` names the card to work on now: the one this session already holds, else the first ready card in the ledger. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it, and you work in that worktree. When the work is done, `moai card submit <card> --generation <g>` puts the card in review, where it waits to land. A landing closes it — `moai card land <card> --head <40hex> --by leader`, or the batch forms `moai card land-batch` and `moai card land-queue` — and so does `moai card finish` on a proven landing. `moai card done` closes a card in review with no criterion left open: in NeXT-Flow once the integration branch contains its landed head, and in other flows once a merged pull request is linked. A submission hands the card back; it does not close it.
 
 ## Reservation and write rights
 

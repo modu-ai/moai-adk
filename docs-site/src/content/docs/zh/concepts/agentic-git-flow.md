@@ -19,7 +19,7 @@ NeXT-Flow 是一名开发者的流程：多个代理会话彼此隔离、并行�
 
 ### 单人
 
-本页讲的就是单人工作时的流程：卡片、工作树、落地到本地集成分支。只有发布时才用到 GitHub。
+本页讲的就是单人工作时的流程：卡片、工作树、落地到本地集成分支。发布时会用到 GitHub；项目里有对应工作流时，落地检查也会用到它；开启后，卡片检查也会用到它。
 
 ### 团队
 
@@ -85,7 +85,7 @@ flowchart TD
 
 这一次推送运行发布检查：计划、Linux、macOS 和 Windows 上的检查集、同样三个平台上的发行版构建，以及一个名为 `ci` 的汇总检查。发布工作流不发布任何东西，也不上传发行版资产；它把 v3 格式的归档和它们的 `checksums.txt` 保留为工作流产物。推送标签 `moai-adk-v{head}.{yearweek}.{n}` 和发布发行版是人的步骤。
 
-一个发布 pull request 指向 `main`。它只运行两个检查 — `audit-gate` 和 `check-guard` — 外加一个由没有写过其任何提交的会话所做的独立审查。任何指向 `main` 的 pull request 都会启动同样这两个检查，推送到集成分支在 GitHub 上不运行任何东西。除发布之外，本仓库的 GitHub Actions 还用于发布演练（`candidate/release-dry-**`）、落地门禁（`candidate/land-**`），以及 `work_flow.card_check: actions` 时通道的卡片检查（`candidate/**`）；另外有一个在 `main` 上预热构建缓存的工作流和几个手动启动的工作流。首个 v4 发行版 v4.2650.0 已发布。
+一个发布 pull request 指向 `main`。它只运行两个检查 — `audit-gate` 和 `check-guard` — 外加一个由没有写过其任何提交的会话所做的独立审查。任何指向 `main` 的 pull request 都会启动同样这两个检查，推送到集成分支在 GitHub 上不运行任何东西。除发布之外，本仓库的 GitHub Actions 还用于发布演练（`candidate/release-dry-**`）、落地门禁（`candidate/land-**`），以及 `work_flow.card_check: actions` 时通道的卡片检查（`candidate/**`，Windows、macOS 的附加运行用 `candidate/os-**`）；另外有一个在 `main` 上预热构建缓存的工作流和几个手动启动的工作流。首个 v4 发行版 v4.2650.0 已发布。
 
 ## 常见问题
 

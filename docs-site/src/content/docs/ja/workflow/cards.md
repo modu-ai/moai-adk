@@ -10,7 +10,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## カード 1 枚の旅
 
-`moai card next` が、今作業すべきカードを名前で呼びます: このセッションがすでに持っているものが先、なければ台帳の最初の ready カード。`moai card take <card> --scope <p> --worktree <w> --branch <b>` で予約し、そのワークツリーで作業します。作業が終わったら `moai card submit <card> --generation <g>` がカードをレビュー(`review`)状態にし、カードはそこでランディングを待ちます。カードを閉じるのはランディング(`moai card land <card> --head <40hex> --by leader`、バッチなら `moai card land-batch` と `moai card land-queue`)で、ランディングが証明されたカードは `moai card done` と `moai card finish` でも閉じられます。提出はカードを返すことではあって、閉じることではありません。
+`moai card next` が、今作業すべきカードを名前で呼びます: このセッションがすでに持っているものが先、なければ台帳の最初の ready カード。`moai card take <card> --scope <p> --worktree <w> --branch <b>` で予約し、そのワークツリーで作業します。作業が終わったら `moai card submit <card> --generation <g>` がカードをレビュー(`review`)状態にし、カードはそこでランディングを待ちます。カードを閉じるのはランディング(`moai card land <card> --head <40hex> --by leader`、バッチなら `moai card land-batch` と `moai card land-queue`)で、ランディングが証明されたカードは `moai card finish` でも閉じられます。`moai card done` は、未達の基準がないレビュー中のカードを閉じます。NeXT-Flow ではランディングされた head が統合ブランチに含まれていること、それ以外のフローではマージ済みプルリクエストが紐づいていることが条件です。提出はカードを返すことではあって、閉じることではありません。
 
 ## 予約と書き込みの権利
 

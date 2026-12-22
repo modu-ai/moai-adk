@@ -10,7 +10,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 카드 한 장의 여정
 
-`moai card next`가 지금 일할 카드를 이름으로 불러 줍니다: 이 세션이 이미 쥔 것이 먼저, 없으면 장부의 첫 ready 카드. `moai card take <card> --scope <p> --worktree <w> --branch <b>`로 예약하고 그 워크트리에서 일합니다. 작업이 끝나면 `moai card submit <card> --generation <g>`가 카드를 리뷰(`review`) 상태로 보내고, 카드는 거기서 랜딩을 기다립니다. 카드를 닫는 것은 랜딩(`moai card land <card> --head <40hex> --by leader`, 배치로는 `moai card land-batch`와 `moai card land-queue`)이고, 랜딩이 증명된 카드는 `moai card done`과 `moai card finish`로도 닫힙니다. 제출은 카드를 돌려주는 것이지 닫는 게 아닙니다.
+`moai card next`가 지금 일할 카드를 이름으로 불러 줍니다: 이 세션이 이미 쥔 것이 먼저, 없으면 장부의 첫 ready 카드. `moai card take <card> --scope <p> --worktree <w> --branch <b>`로 예약하고 그 워크트리에서 일합니다. 작업이 끝나면 `moai card submit <card> --generation <g>`가 카드를 리뷰(`review`) 상태로 보내고, 카드는 거기서 랜딩을 기다립니다. 카드를 닫는 것은 랜딩(`moai card land <card> --head <40hex> --by leader`, 배치로는 `moai card land-batch`와 `moai card land-queue`)이고, 랜딩이 증명된 카드는 `moai card finish`로도 닫힙니다. `moai card done`은 열린 기준이 없는 리뷰 상태 카드를 닫는데, NeXT-Flow에서는 랜딩된 head가 통합 브랜치에 들어 있어야 하고, 그 밖의 흐름에서는 머지된 pull request가 연결되어 있어야 합니다. 제출은 카드를 돌려주는 것이지 닫는 게 아닙니다.
 
 ## 예약과 쓰기 자격
 
