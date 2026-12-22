@@ -803,7 +803,7 @@ fn a_saved_value_is_the_default_of_its_questions_and_enter_keeps_it() {
     let models = model_question_with("claude", Some(&saved)).unwrap();
     assert_eq!(models.options[0].value, "claude-sonnet-5-5");
     assert_eq!(models.defaults, vec![0]);
-    assert_eq!(models.options.len(), 4, "every model once: {models:?}");
+    assert_eq!(models.options.len(), 6, "every model once: {models:?}");
     let efforts = effort_question_with("claude", "claude-sonnet-5-5", Some(&saved)).unwrap();
     assert_eq!(efforts.options[efforts.defaults[0]].value, "max");
     let other = effort_question_with("claude", "claude-opus-5-5", Some(&saved)).unwrap();

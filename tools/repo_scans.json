@@ -4202,6 +4202,105 @@
         }
       ],
       "rejects": "a workflow, CLAUDE.md or flow text change that the rehearsal pin tests did not re-read at run time (SPEC-20261217-release-rehearsal)"
+    },
+    {
+      "id": "no-thinking-control-in-shipped-code",
+      "tests": [
+        "tests/claude_model_56.rs::no_shipped_code_or_configuration_names_a_thinking_control"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test claude_model_56 no_shipped_code_or_configuration_names_a_thinking_control"
+      ],
+      "rules": [
+        "tests/claude_model_56.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs",
+            ".json",
+            ".toml",
+            ".yaml",
+            ".yml",
+            ".sh",
+            ".ps1",
+            ".js",
+            ".ts"
+          ]
+        },
+        {
+          "prefix": "skills/",
+          "suffixes": [
+            ".rs",
+            ".json",
+            ".toml",
+            ".yaml",
+            ".yml",
+            ".sh",
+            ".ps1",
+            ".js",
+            ".ts"
+          ]
+        },
+        {
+          "prefix": "agents/",
+          "suffixes": [
+            ".rs",
+            ".json",
+            ".toml",
+            ".yaml",
+            ".yml",
+            ".sh",
+            ".ps1",
+            ".js",
+            ".ts"
+          ]
+        },
+        {
+          "prefix": "templates/",
+          "suffixes": [
+            ".rs",
+            ".json",
+            ".toml",
+            ".yaml",
+            ".yml",
+            ".sh",
+            ".ps1",
+            ".js",
+            ".ts"
+          ]
+        },
+        {
+          "prefix": "assets/",
+          "suffixes": [
+            ".rs",
+            ".json",
+            ".toml",
+            ".yaml",
+            ".yml",
+            ".sh",
+            ".ps1",
+            ".js",
+            ".ts"
+          ]
+        },
+        {
+          "prefix": "install/",
+          "suffixes": [
+            ".rs",
+            ".json",
+            ".toml",
+            ".yaml",
+            ".yml",
+            ".sh",
+            ".ps1",
+            ".js",
+            ".ts"
+          ]
+        }
+      ],
+      "rejects": "shipped code or configuration that switches thinking off or sends a thinking budget, which Opus 5.6 and Sonnet 5.6 refuse"
     }
   ]
 }
