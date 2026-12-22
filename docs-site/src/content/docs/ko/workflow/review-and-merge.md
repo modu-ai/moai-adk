@@ -28,11 +28,15 @@ FAIL은 네 가지뿐입니다: 기준과 다르게 도는 동작, 데이터 손
 
 READY 노트가 밝히는 tier는 그 변경 경로의 하한보다 내려가지 않습니다. `moai bundle check`가 랜딩 전에 READY 헤드들을 판정하고, 정확히 그 헤드를 이름 대는 PASS 판정이 없는 헤드를 보고합니다(`audit_missing`). `moai audit-prep`이 헤드의 카드를 위한 리뷰 워크트리를 잡고 한 번 빌드하고, `moai audit-done`이 깨끗한 슬롯을 돌려줍니다.
 
+리더를 등록하지 않고 세션 하나만 일할 때는, 그 세션이 tier 0·1 카드의 리뷰를 에이전트 팀 멤버에게 맡길 수 있습니다. `moai card review-brief <card>`가 멤버에게 줄 지시와 띄울 때 쓸 값을 출력하고, 멤버는 자기 세션 이름으로 판정을 기록합니다. Claude Code의 에이전트 팀을 켜 두어야 합니다(`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, `moai`가 대신 설정해 주지는 않습니다). tier 2 카드는 거부하므로, 리더와 리뷰 레인을 띄워서 리뷰합니다.
+
 ## 랜딩
 
-`moai card land <card> --head <40hex> --by leader`가 프로젝트의 로컬 통합 브랜치(`.moai/project.yaml`에 정하는, 기본값 `NeXT`)를 compare-and-swap 한 번으로 움직입니다 — 브랜치는 명령이 마지막으로 읽은 곳을 아직 가리킬 때만 움직입니다 — 그리고 같은 호출에서 카드를 닫습니다. 정확히 그 헤드의 독립 PASS가 없는 헤드는 거부합니다(`no_pass`). `--preflight`는 첫 쓰기까지 모든 거부를 돌려 보고 아무것도 움직이지 않습니다.
+`moai card land <card> --head <40hex> --by leader`가 프로젝트의 로컬 통합 브랜치(`.moai/project.yaml`에 정하는, 기본값 `NeXT`)를 compare-and-swap 한 번으로 움직입니다 — 브랜치는 명령이 마지막으로 읽은 곳을 아직 가리킬 때만 움직입니다 — 그리고 같은 호출에서 카드를 닫습니다. tier 2 헤드는 정확히 그 헤드의 독립 PASS가 있어야 하고, 판정이 아직 없는 tier 0·1 헤드는 자기 카드 체크 통과와 테스트 약화 검사 통과로 랜딩합니다. 그 밖에는 거부합니다(`no_pass`, `receipt_missing`, `weakened_test`). `--preflight`는 첫 쓰기까지 모든 거부를 돌려 보고 아무것도 움직이지 않습니다.
 
-움직인 팁은 랜딩에서 한 번 답합니다: 명령이 `stale_base`로 답하고 아무것도 바꾸지 않으면, 랜더가 제 워크트리에서 헤드를 팁 위에 머지하고(tip이 첫 부모) 그 머지를 랜딩합니다. `moai card land-batch C-n=<head> … --by leader`는 감사 끝난 헤드 2–4개를 그 join의 넓은 검사 한 번에 랜딩하고, join에 못 넣거나 혼자 실패한 헤드는 떨어뜨리고 나머지는 그래도 랜딩합니다. 보호 훅 — git의 `reference-transaction` 훅, `moai card guard`로 돕니다 — 가 기본 모드인 `enforce`에서는 통합 브랜치의 그 밖의 모든 변경을 거부하므로, 손으로도 리셋으로도 푸시로도 움직이는 사람은 없습니다. 다른 도구와 브랜치를 함께 쓰는 프로젝트는 `moai card guard-mode`로 `warn`이나 `allow`를 켤 수 있습니다([가드 모드](/ko/setup/host-settings/)). 원격 검사는 절대 랜딩을 막지 않습니다.
+움직인 팁은 랜딩에서 한 번 답합니다: 명령이 `stale_base`로 답하고 아무것도 바꾸지 않으면, 랜더가 제 워크트리에서 헤드를 팁 위에 머지하고(tip이 첫 부모) 그 머지를 랜딩합니다. `moai card land-batch C-n=<head> … --by leader`는 조건을 갖춘 헤드 2~8개를 합친 결과에 검사 한 번으로 랜딩하고, 합치지 못하거나 혼자 실패한 헤드는 빼고 나머지를 랜딩합니다. `moai card land-queue --by leader`는 고르는 일까지 해 줍니다. 리뷰 중인 카드에서 조건을 갖춘 헤드를 골라 2~8개씩 묶어 위의 배치로 랜딩합니다. 조건을 갖춘 헤드가 하나뿐이면 짝을 기다리고, `--preflight`는 판정만 합니다. 보호 훅 — git의 `reference-transaction` 훅, `moai card guard`로 돕니다 — 가 기본 모드인 `enforce`에서는 통합 브랜치의 그 밖의 모든 변경을 거부하므로, 손으로도 리셋으로도 푸시로도 움직이는 사람은 없습니다. 다른 도구와 브랜치를 함께 쓰는 프로젝트는 `moai card guard-mode`로 `warn`이나 `allow`를 켤 수 있습니다([가드 모드](/ko/setup/host-settings/)).
+
+브랜치를 옮기기 전에 랜딩은 새로 들어갈 내용을 검사합니다. 배치는 각 헤드의 카드 체크가 이미 덮지 않은 부분만 돌리며, 돌릴 것이 없을 때도 있습니다. 프로젝트의 `origin`이 github.com이고 `.github/workflows/land-gate.yml`이 있으면 이 검사는 GitHub에서 돕니다. `moai`가 랜딩할 커밋을 `candidate/land-<join12>-on-<tip12>`로 푸시하면 워크플로가 Linux와 Windows에서 검사하고, 실행이 끝나면 브랜치를 지웁니다. 빨간색이면 랜딩을 막습니다(배치는 실패한 헤드를 빼고 나머지를 랜딩합니다). 이 워크플로 파일은 `moai`가 만들어 주지 않습니다. 파일이 없거나 github.com `origin`이 없거나 GitHub에서 답이 오지 않으면 검사는 내 컴퓨터에서 돌립니다. `work_flow.land_gate: local`로 두면 항상 로컬에서 돌립니다.
 
 ## identity 트레일러
 
@@ -40,9 +44,9 @@ READY 노트가 밝히는 tier는 그 변경 경로의 하한보다 내려가지
 
 ## 릴리스 pull request
 
-진짜 릴리스만 GitHub에 닿습니다. 사람이 브랜치 하나, 검증된 로컬 팁에서 만든 `release/v{head}.{yearweek}.{n}`을 푸시합니다 — 이것이 릴리스 브랜치의 유일한 형태이고, 태그는 `moai-adk-v{head}.{yearweek}.{n}`입니다. `{head}`는 손으로 올리는 세대 번호(지금 `4`)이고 `{yearweek}`는 빌드 날짜의 두 자리 연도와 ISO 주이므로, 예는 태그 `moai-adk-v4.2650.0`과 함께 `release/v4.2650.0`입니다. 그 한 번의 푸시가 유일한 CI 실행입니다: Linux·macOS·Windows에서의 plan, 검사 세트, 릴리스 빌드, 그리고 하나의 aggregate 검사 `ci`. 아무것도 게시하지 않고 릴리스 자산을 올리지도 않습니다; 아카이브와 checksums는 workflow artifact로 머뭅니다.
+진짜 릴리스만 GitHub에 닿습니다. 사람이 브랜치 하나, 검증된 로컬 팁에서 만든 `release/v{head}.{yearweek}.{n}`을 푸시합니다 — 이것이 릴리스 브랜치의 유일한 형태이고, 태그는 `moai-adk-v{head}.{yearweek}.{n}`입니다. `{head}`는 손으로 올리는 세대 번호(지금 `4`)이고 `{yearweek}`는 빌드 날짜의 두 자리 연도와 ISO 주이므로, 예는 태그 `moai-adk-v4.2650.0`과 함께 `release/v4.2650.0`입니다. 그 한 번의 푸시가 릴리스 검사를 돌립니다: Linux·macOS·Windows에서의 plan, 검사 세트, 릴리스 빌드, 그리고 하나의 aggregate 검사 `ci`. 아무것도 게시하지 않고 릴리스 자산을 올리지도 않습니다; 아카이브와 checksums는 workflow artifact로 머뭅니다.
 
-릴리스 pull request 하나가 `v4`로 열리고, 두 검사만 돕니다:
+릴리스 pull request 하나가 `main`으로 열리고, 두 검사만 돕니다:
 
 - `audit-gate`가 pull request의 판정 코멘트를 읽고 `moai audit-gate`를 돌립니다: tier 1과 2는 정확히 그 헤드의 PASS, 그리고 그 PASS가 헤드 커밋들의 `Moai-Session:` 작성자가 아닌 리뷰어에서 나와야 함을 요구합니다. `moai/audit` 커밋 상태는 `audit-gate`가 같은 헤드에서 성공했고 판정이 pull request의 커밋을 하나도 쓰지 않은 세션을 가리킬 때만 게시됩니다; 실행이 시작된 뒤에 게시한 판정은 잡을 다시 돌려야 합니다.
 - `check-guard`는 pull request가 자기를 판정하는 검사를 약화시키지 않게 지킵니다: 보호된 검사 경로의 변경은 본문이 정확히 `audit-tier: 2`라고 선언할 때만 통과합니다.

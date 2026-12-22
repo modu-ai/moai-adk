@@ -24,7 +24,7 @@ source_blob: "26b45887aaa2a9b30e374fb526a801b6fd0d1a10"
 | `-l, --leader` | 조율 창을 시작한다: 세션 `leader-<project name>`, 권한 우회, 첫 입력 `/moai leader` |
 | `-a, --agent` | 레인을 시작한다: 비어 있는 `agent-<english name>` 가운데 무작위로 고른 세션, 권한 우회, 첫 입력 `/moai agent` |
 | `--name <NAME>` | 세션 이름(역할 플래그와 함께 쓰면 이 이름이 자동으로 붙은 이름을 대체한다) |
-| `--model <MODEL>` | 메인 모델(기본값 `opus`) |
+| `--model <MODEL>` | 메인 모델(기본값 `opus`. Claude Code 2.1.354 이상이면 `claude-opus-5-6`, `claude-sonnet-5-6`도 선택 가능) |
 | `--effort <EFFORT>` | Effort(기본값은 `cc`와 `glm` 모두 `medium`) |
 | `--key <NAME>` | 이번 실행에만 지정한 이름의 glm 키를 쓴다(볼트에서 읽고, 절대 출력하지 않는다) |
 | `--advisor [<MODEL>]` | Claude 호스트의 어드바이저 모델(값을 비워 두면 기본값 `opus`); 사용 크레딧에 청구될 수 있다 |

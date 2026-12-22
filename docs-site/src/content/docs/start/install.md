@@ -28,9 +28,9 @@ The scripts do this:
 - Never edit your PATH or shell profiles: when `moai` is not on PATH afterwards, they print the line to add and you add it yourself.
 - Offer to install the `moai` skill and the base agents into the Claude Code they find, showing what would be written and asking first.
 
-Options: `--version <V>` pins a version, `--install-dir <D>` sets the folder of the link, `--language <code>` sets the conversation language, `--yes` answers the questions; the full list is in `install/README.md`.
+Options: `--version <V>` pins a version, `--install-dir <D>` sets the folder of the link, `--language <code>` sets the conversation language, `--yes` answers the questions; the full list is in `install/README.md`. To go back to an older release, install it with `--version <V>`, then run `moai update --allow-older` so the skill goes back too.
 
-Targets: macOS on Apple silicon, Linux x86_64 and Windows x86_64. Intel macOS and Linux arm64 are not supported — the installer scripts stop with an "Unsupported platform" message on them before anything is downloaded or written. No end-to-end test of Claude Code loading the skill on a release has run yet (`not_run`), so treat the list as the targets, not as a guarantee.
+Targets: macOS on Apple silicon, Linux x86_64 and Windows x86_64. The Linux binary runs on glibc 2.17 or later; on Windows the installer needs Windows PowerShell 5.1 or later. Intel macOS and Linux arm64 are not supported — the installer scripts stop with an "Unsupported platform" message on them before anything is downloaded or written. No end-to-end test of Claude Code loading the skill on a release has run yet (`not_run`), so treat the list as the targets, not as a guarantee.
 
 ### Build from source
 

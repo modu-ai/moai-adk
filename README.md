@@ -14,7 +14,7 @@ MoAI ADK is an open-source development kit that runs one workflow (read → plan
 
 </div>
 
-> **Status:** This repository holds the Rust generation (v4, command `moai`) on its default branch, [`main`](https://github.com/modu-ai/moai-adk/tree/main). The first v4 release is `4.2650.0`; the Go generation (3.x) stays available as the [`v3.*` release tags](https://github.com/modu-ai/moai-adk/tags) (latest release `v3.1.2`). v4's version form is `4.<yearweek>.<n>` (HeadVer).
+> **Status:** This repository holds the Rust generation (v4, command `moai`) on its default branch, [`main`](https://github.com/modu-ai/moai-adk/tree/main). The first v4 release is `4.2650.0` and the current one is [`4.2652.0`](https://github.com/modu-ai/moai-adk/releases/tag/moai-adk-v4.2652.0); the Go generation (3.x) stays available as the [`v3.*` release tags](https://github.com/modu-ai/moai-adk/tags) (latest release `v3.1.2`). v4's version form is `4.<yearweek>.<n>` (HeadVer).
 
 > **Coming from v3?** A v3 `moai update` does not bring v4: you move by installing v4 fresh, with the one-liner under [Install](#install) (`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`, on Windows `irm https://adk.mo.ai.kr/install.ps1 | iex`). If the first `moai` on your PATH is v3, the installer shows it and asks before it stops a running v3 (SIGTERM) and renames it to `moai.v3-backup-<UTC>`, then asks again before it moves the Go-generation `~/.moai` into a backup. It deletes nothing and prints the command that undoes each step; with no terminal to ask at and no `--yes`, it moves nothing. After that, `moai update` installs the MoAI skill and agents, and the installer offers to run it for you. Details: [Migrate from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/).
 
@@ -74,6 +74,8 @@ The installer ends by printing the next steps, in this order:
 
 After that, word the first request in natural language, in the Claude Code session at your project root — for example `/moai read this project and set it up`.
 
+Claude Opus 5.6 and Sonnet 5.6 can be chosen as models (Claude Code 2.1.354 or later); the default models are unchanged.
+
 `moai --help` lists the commands you use directly. To list every command, including the building blocks the skill calls, give the `help` command the `--all` option.
 
 The installers are tested against a temporary home folder and a local test release (`tests/install_script_cli.rs`, `tests/install_archive_cli.rs`). A recorded end-to-end run of a host loading the skill has not been done yet (`not_run`), so report what you find.
@@ -83,7 +85,7 @@ The installers are tested against a temporary home folder and a local test relea
 - **One card, one session.** The SPEC is the design; the card and its notes are the state.
 - **No unobserved claims.** A check counts as passed only when its command ran and its output was read.
 - **Independent review.** A session other than the author reviews the exact head commit and records a verdict. A change lands only with its check results and a passing verdict.
-- **GitHub only for a release, in NeXT-Flow itself.** NeXT-Flow's own pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `main`.
+- **GitHub for checks and releases, in NeXT-Flow itself.** NeXT-Flow opens a pull request only for a release: one release branch `release/v{head}.{yearweek}.{n}`, a release run that tests and builds on Linux, macOS and Windows, and one release pull request to `main`. Besides that, a landing can have its check run on GitHub when the project has the land gate workflow, and a card check can run there when turned on.
 
 The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
 
@@ -105,7 +107,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 - **One skill, one workflow.** A single `moai` skill covers read, plan, run, verify, audit and sync inside Claude Code; the host loads only the part a request needs, and `moai index-build` builds the code map index the skill uses to find code.
 - **Verification you can check.** `moai check affected` picks the tests, scans, formatting and lint a change can break and runs them under one resource limit; a card records each command and its exit code, and a check that did not run is reported as `not_run`, never as passed.
 - **Review by someone else.** The session that wrote a change never reviews it; another session reviews the exact head and records the verdict, and the change lands once on the local integration branch.
-- **Local first.** Cards, notes and verdicts live in a local ledger (`moai card`), so work does not wait for a server; NeXT-Flow itself uses GitHub only for a release, and `moai card-import-plan` previews importing a repository's open issues as cards.
+- **Local first.** Cards, notes and verdicts live in a local ledger (`moai card`), so work does not wait for a server: without a GitHub answer the checks run on your machine, and `moai card-import-plan` previews importing a repository's open issues as cards.
 - **Preview, then apply, with a way back.** Commands that write files come in pairs: the `-plan` command writes nothing and prints a digest, the `-apply` command refuses to run without it; hook sets, state moves, instruction-file replacements and updates each have a `-revert` or a recovery command.
 - **Parallel work without collisions.** One card is held by one session in its own worktree, with a write scope that is checked before every write.
 - **Your language.** The conversation language is one of English, 한국어, 日本語 or 中文, chosen at install (a menu or `--language`) and asked again when a project's profile is set up; everything the commands print stays English.
@@ -124,7 +126,7 @@ The two generations do not update each other. Both can use a folder named `.moai
 
 Versions follow [HeadVer](https://github.com/line/headver). `4` is the generation and `<yearweek>` is the ISO week of the build (`2650` is week 50 of 2026). A development build is `4.<yearweek>.<serial>-dev+<build>`, where `<serial>` is the next release number of that week (0 when none was made yet), and the releases of one week are numbered from `.0`, each from a branch `release/v4.<yearweek>.<n>`. The Cargo package version is `4.0.0`; the second line of `moai --version` names it.
 
-**Supported platforms:** macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). Intel macOS and Linux arm64 are not supported, and the install scripts stop with an "Unsupported platform" message. CI runs only for a release, and then it tests and builds all three. The target host is Claude Code; that is a target, not a support guarantee.
+**Supported platforms:** macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). The Linux binary runs on glibc 2.17 or later, and the Windows installer needs Windows PowerShell 5.1 or later. Intel macOS and Linux arm64 are not supported, and the install scripts stop with an "Unsupported platform" message. A release tests and builds all three. The target host is Claude Code; that is a target, not a support guarantee.
 
 The project's documentation is the site https://adk.mo.ai.kr and its source, the Astro site in `docs-site/` in this repository; build it with `npm --prefix docs-site run build`.
 

@@ -87,6 +87,8 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `claude-md-apply` | 用新文件替换旧的指令文件 |
 | `claude-md-revert` | 撤销一次指令文件替换 |
 
+`card` 下的 `moai card pr` 记录任何代码托管平台（包括 Azure DevOps）上已合并的 pull request（`--merged-url` 加 `--merge-commit`，不调用托管平台），之后用 `moai card done` 关闭卡片（[卡片](/zh/workflow/cards/)）。
+
 ## 更新与移动
 
 | 命令 | 一行帮助 |

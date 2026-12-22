@@ -24,7 +24,7 @@ source_blob: "26b45887aaa2a9b30e374fb526a801b6fd0d1a10"
 | `-l, --leader` | 調整ウィンドウを始めます:セッション `leader-<project name>`、権限バイパス、最初の入力 `/moai leader` |
 | `-a, --agent` | レーンを始めます:空いている `agent-<english name>` から無作為に選んだセッション、権限バイパス、最初の入力 `/moai agent` |
 | `--name <NAME>` | セッション名(役割フラグと一緒に付けると、この名前が自動で付く名前の代わりになります) |
-| `--model <MODEL>` | メインモデル(既定は `opus`) |
+| `--model <MODEL>` | メインモデル(既定は `opus`。Claude Code 2.1.354 以降では `claude-opus-5-6`、`claude-sonnet-5-6` も選べます) |
 | `--effort <EFFORT>` | Effort(既定は `cc` と `glm` ともに `medium`) |
 | `--key <NAME>` | この起動だけ、指定した名前の glm キーを使います(ボールトから読み込み、決して表示しません) |
 | `--advisor [<MODEL>]` | Claude ホストのアドバイザーモデル(値を省略したときの既定は `opus`)。使用クレジットに課金されることがあります |

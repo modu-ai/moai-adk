@@ -8,7 +8,7 @@ source_blob: "90e99eae8bd00758baae4de1eef22c842a861ee7"
 
 GitHub 在 MoAI 中的职责很窄：承载发布、CI 和发布门禁。GitHub 不是工作台账。工作台账是项目的本地卡片台账（见[卡片](/zh/workflow/cards/)）。卡片的正文、标准、笔记和预留就是它的状态，通道用 `moai card take` 领取卡片。
 
-在本仓库里，只有发布才会到达 GitHub。由人推送一个从已验证的本地顶端做出的分支 `release/v{head}.{yearweek}.{n}`，这次推送是唯一的一次 CI 运行。一条发布 pull request 发往 `v4`：它启动 `audit-gate` 和 `check-guard` 两个检查，并启动一次独立评审，评审者是没写过其中任何提交的会话（见[评审与合并](/zh/workflow/review-and-merge/)）。不会按卡片或按通道提 pull request，推送到集成分支也不会在 GitHub 上运行任何东西。本页命令所处理的 pull request 就是这条发布 pull request。
+本仓库的 GitHub Actions 在这些时候运行检查：发布、发布演练（`candidate/release-dry-**`）、落地门禁（`candidate/land-**`），以及 `work_flow.card_check: actions` 时通道的卡片检查（`candidate/**`）；卡片检查和落地门禁的分支在运行结束后删除。发布时，由人推送一个从已验证的本地顶端做出的分支 `release/v{head}.{yearweek}.{n}`。一条发布 pull request 发往 `main`：它启动 `audit-gate` 和 `check-guard` 两个检查，并启动一次独立评审，评审者是没写过其中任何提交的会话（见[评审与合并](/zh/workflow/review-and-merge/)）。不会按卡片或按通道提 pull request，推送到集成分支也不会在 GitHub 上运行任何东西。本页命令所处理的 pull request 就是这条发布 pull request。
 
 本页几乎每个命令都是只读或带预览的写入。读取只用 GET。写入要么以 plan → apply 对发出（**plan** 打印预览且不写入任何东西；**apply** 只写入预览的集合，且必须带预览的 digest），要么在发送之前作为 intent 记录下来。
 

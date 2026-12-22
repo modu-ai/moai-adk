@@ -87,6 +87,8 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `claude-md-apply` | 옛 지침 파일들을 새 파일로 바꿉니다 |
 | `claude-md-revert` | 지침 파일 교체를 되돌립니다 |
 
+`card` 아래의 `moai card pr`는 Azure DevOps를 비롯해 어느 호스트든 머지된 pull request를 기록하고(`--merged-url`과 `--merge-commit`, 호스트 호출 없음), 이어서 `moai card done`이 카드를 닫습니다([카드](/ko/workflow/cards/)).
+
 ## 업데이트와 이동
 
 | 명령어 | 한 줄 도움말 |

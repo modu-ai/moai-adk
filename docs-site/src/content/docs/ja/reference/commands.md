@@ -87,6 +87,8 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `claude-md-apply` | 古い指示ファイルを新しいものに置き換えます |
 | `claude-md-revert` | 指示ファイルの置き換えを元に戻します |
 
+`card` の `moai card pr` は、Azure DevOps を含むどのホストのマージ済みプルリクエストも記録し(`--merged-url` と `--merge-commit`、ホストの呼び出しなし)、続けて `moai card done` がカードを閉じます([カード](/ja/workflow/cards/))。
+
 ## 更新と移動
 
 | コマンド | 1 行ヘルプ |

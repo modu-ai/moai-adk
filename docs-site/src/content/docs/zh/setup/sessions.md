@@ -36,6 +36,8 @@ flowchart TB
 
 在 GLM 上，别名 `opus` 和 `fable` 代表 `glm-5.4[1m]`，`sonnet` 和 `haiku` 代表 `glm-5.3-flash`；z.ai 接受 `medium` 的推理 effort，并按 `high` 运行（z.ai 的文档称之为"Auto-converted"），所以想要真正更轻量的运行时，请传入 `--effort low`。显式给出的标志胜过这张表，`moai update` 保存的选择胜过这张表，而标志又胜过保存的选择。`moai cc -a --dry-run` 把一次启动会运行的命令以 JSON 打印出来，不实际启动（`--dry-run`，别名 `--print-command`）。
 
+也可以选用 `claude-opus-5-6` 和 `claude-sonnet-5-6` 模型：用 `--model` 传入，或在 `moai update` 里选。需要 Claude Code 2.1.354 或更高版本，上面的默认值不变。
+
 ## 其他启动选项
 
 - `--name <NAME>`：会话名。默认没有；`-l` 把会话命名为 `leader-<project name>`，`-a` 从空闲的 `agent-<english name>` 中随机取一个。带角色标志时，显式给出的 `--name` 会替换这些名字，并以同样的方式在本机被持有。

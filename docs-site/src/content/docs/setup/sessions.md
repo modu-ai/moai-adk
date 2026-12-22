@@ -35,6 +35,8 @@ With nothing saved and no `--model` or `--effort` flag:
 
 On GLM the aliases `opus` and `fable` stand for `glm-5.4[1m]` and `sonnet` and `haiku` for `glm-5.3-flash`; z.ai accepts a `medium` reasoning effort and runs it as `high` ("Auto-converted", per z.ai's documentation), so pass `--effort low` when you want a genuinely lighter run. An explicit flag beats the table, a choice saved by `moai update` beats the table, and a flag beats the saved choice. `moai cc -a --dry-run` prints the command a launch would run as JSON, without starting it (`--dry-run`, alias `--print-command`).
 
+`claude-opus-5-6` and `claude-sonnet-5-6` are also model choices: pass one with `--model` or pick it in `moai update`. They need Claude Code 2.1.354 or later, and the defaults above are unchanged.
+
 ## The other launch options
 
 - `--name <NAME>`: the session name. None by default; `-l` names it `leader-<project name>`, `-a` takes a free `agent-<english name>` at random. With a role flag, an explicit `--name` replaces those names and is held on this machine the same way.

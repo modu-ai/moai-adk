@@ -12,7 +12,7 @@
 
 </div>
 
-> **상태:** 이 저장소는 Rust 세대(v4, 명령 `moai`)를 담고 있습니다. 기본 브랜치 [`main`](https://github.com/modu-ai/moai-adk/tree/main)이 v4를 담고 있고, 첫 v4 릴리스는 `4.2650.0`입니다. Go 세대(3.x)는 [`v3.*` 릴리스 태그](https://github.com/modu-ai/moai-adk/tags)로 계속 받을 수 있습니다(최신 릴리스 `v3.1.2`). v4의 버전 형식은 `4.<yearweek>.<n>`(HeadVer)입니다.
+> **상태:** 이 저장소는 Rust 세대(v4, 명령 `moai`)를 담고 있습니다. 기본 브랜치 [`main`](https://github.com/modu-ai/moai-adk/tree/main)이 v4를 담고 있고, 첫 v4 릴리스는 `4.2650.0`이고 현재 릴리스는 [`4.2652.0`](https://github.com/modu-ai/moai-adk/releases/tag/moai-adk-v4.2652.0)입니다. Go 세대(3.x)는 [`v3.*` 릴리스 태그](https://github.com/modu-ai/moai-adk/tags)로 계속 받을 수 있습니다(최신 릴리스 `v3.1.2`). v4의 버전 형식은 `4.<yearweek>.<n>`(HeadVer)입니다.
 
 > **v3에서 오시나요?** v3의 `moai update`로는 v4가 오지 않습니다. [설치](#설치) 아래의 한 줄 명령(`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`, Windows는 `irm https://adk.mo.ai.kr/install.ps1 | iex`)으로 v4를 새로 설치해 옮겨 갑니다. PATH의 첫 `moai`가 v3이면 설치기가 그 파일을 보여 주고, 실행 중인 v3를 SIGTERM으로 멈춘 뒤 `moai.v3-backup-<UTC>`로 이름을 바꿔도 되는지 먼저 묻습니다. Go 세대 `~/.moai`를 백업으로 옮기기 전에도 한 번 더 묻습니다. 아무것도 지우지 않고 각 단계를 되돌리는 명령을 보여 줍니다. 물어볼 터미널이 없고 `--yes`도 없으면 아무것도 옮기지 않습니다. 그다음 `moai update`가 MoAI 스킬과 에이전트를 설치하며, 설치기가 대신 실행할지 물어봅니다. 자세한 내용: [v3.x에서 v4.x로 옮기기](https://adk.mo.ai.kr/ko/start/migrate-from-go/).
 
@@ -72,6 +72,8 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 
 그다음에는 프로젝트 루트에서 연 Claude Code 세션에서 첫 요청을 자연어로 하면 됩니다. 예를 들어 `/moai 이 프로젝트를 읽고 설정해 줘`입니다.
 
+Claude Opus 5.6과 Sonnet 5.6도 모델로 고를 수 있습니다(Claude Code 2.1.354 이상). 기본 모델은 바뀌지 않았습니다.
+
 `moai --help`는 직접 쓰는 명령을 보여 줍니다. 스킬이 부르는 부품 명령까지 모두 보려면 `help` 명령에 `--all` 옵션을 줍니다.
 
 설치 스크립트는 임시 홈 폴더와 로컬 테스트 릴리스를 대상으로 테스트합니다(`tests/install_script_cli.rs`, `tests/install_archive_cli.rs`). 호스트가 스킬을 읽는 종단 간 실행은 아직 기록된 적이 없습니다(`not_run`), 그러니 써 보고 발견한 것을 알려 주세요.
@@ -81,7 +83,7 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 - **카드 하나에 세션 하나.** SPEC이 설계이고, 카드와 그 노트가 상태입니다.
 - **관측하지 않은 주장은 없습니다.** 명령을 실제로 실행하고 출력을 읽은 체크만 통과로 셉니다.
 - **독립 리뷰.** 작성자가 아닌 세션이 정확한 head 커밋을 리뷰하고 판정을 기록합니다. 변경은 체크 결과와 통과 판정이 있어야 랜딩됩니다.
-- **NeXT-Flow 자체는 GitHub를 릴리스에만 씁니다.** NeXT-Flow 자체의 풀 리퀘스트와 CI는 릴리스 때만 있습니다. 릴리스 브랜치 `release/v{head}.{yearweek}.{n}` 하나, Linux·macOS·Windows에서 테스트하고 빌드하는 CI 실행 한 번, `main`으로 가는 릴리스 풀 리퀘스트 하나입니다.
+- **NeXT-Flow 자체에서 GitHub는 검사와 릴리스에 씁니다.** 풀 리퀘스트는 릴리스 때만 엽니다. 릴리스 브랜치 `release/v{head}.{yearweek}.{n}` 하나, Linux·macOS·Windows에서 테스트하고 빌드하는 릴리스 실행, `main`으로 가는 릴리스 풀 리퀘스트 하나입니다. 이 밖에 프로젝트에 랜딩 게이트 워크플로가 있으면 랜딩 검사를 GitHub에서 돌릴 수 있고, 켜 두면 카드 체크도 거기서 돌 수 있습니다.
 
 호스트가 읽는 작업 흐름 원문은 [skills/moai/](skills/moai/SKILL.md)에 있습니다.
 
@@ -103,7 +105,7 @@ NeXT-Flow는 개발자 한 사람의 흐름입니다. 에이전트 세션이 각
 - **스킬 하나, 작업 흐름 하나.** `moai` 스킬 하나가 Claude Code 안에서 읽기, 계획, 실행, 검증, 리뷰, 동기화를 맡습니다. 호스트는 요청에 필요한 부분만 읽고, `moai index-build`는 스킬이 코드를 찾을 때 쓰는 코드 지도 색인을 만듭니다.
 - **확인할 수 있는 검증.** `moai check affected`는 변경이 깨뜨릴 수 있는 테스트, 스캔, 포맷, 린트를 골라 하나의 자원 제한 안에서 실행합니다. 카드에는 각 명령과 종료 코드가 기록되고, 실행하지 않은 체크는 통과가 아니라 `not_run`으로 보고합니다.
 - **다른 사람이 하는 리뷰.** 변경을 쓴 세션은 그 변경을 리뷰하지 않습니다. 다른 세션이 정확한 head를 리뷰해 판정을 기록하고, 변경은 로컬 통합 브랜치에 한 번 랜딩됩니다.
-- **로컬 우선.** 카드, 노트, 판정은 로컬 장부(`moai card`)에 있으므로 일이 서버를 기다리지 않습니다. NeXT-Flow 자체는 GitHub를 릴리스에만 쓰고, `moai card-import-plan`은 저장소의 열린 이슈를 카드로 가져오는 결과를 미리 보여 줍니다.
+- **로컬 우선.** 카드, 노트, 판정은 로컬 장부(`moai card`)에 있으므로 일이 서버를 기다리지 않습니다. GitHub에서 답이 오지 않으면 검사는 내 컴퓨터에서 돌립니다. `moai card-import-plan`은 저장소의 열린 이슈를 카드로 가져오는 결과를 미리 보여 줍니다.
 - **미리 보고, 적용하고, 되돌릴 길이 있습니다.** 파일을 쓰는 명령은 짝으로 옵니다. `-plan` 명령은 아무것도 쓰지 않고 다이제스트를 출력하고, `-apply` 명령은 그 다이제스트가 없으면 실행을 거부합니다. 훅 묶음, 상태 폴더 이동, 지침 파일 교체, 업데이트에는 각각 `-revert` 명령이나 복구 명령이 있습니다.
 - **충돌 없는 병렬 작업.** 카드 하나는 한 세션이 자기 워크트리에서 잡고, 쓰기 범위는 쓰기 전마다 확인됩니다.
 - **내 언어로.** 대화 언어는 English, 한국어, 日本語, 中文 가운데 설치할 때(메뉴 또는 `--language`) 고르고, 프로젝트 프로필을 설정할 때 다시 묻습니다. 명령이 출력하는 글은 영어로 남습니다.
@@ -122,7 +124,7 @@ NeXT-Flow는 개발자 한 사람의 흐름입니다. 에이전트 세션이 각
 
 버전은 [HeadVer](https://github.com/line/headver)를 따릅니다. `4`는 세대이고 `<yearweek>`는 빌드한 날의 ISO 주차입니다(`2650`은 2026년 50주차). 개발 빌드는 `4.<yearweek>.<serial>-dev+<빌드 번호>`이고 `<serial>`은 그 주의 다음 릴리스 번호(아직 없으면 0)이며, 한 주의 릴리스는 `.0`부터 번호를 붙이며 각각 `release/v4.<yearweek>.<n>` 브랜치에서 만듭니다. Cargo 패키지 버전은 `4.0.0`이고 `moai --version`의 둘째 줄에 나옵니다.
 
-**지원 플랫폼:** Apple silicon의 macOS(`aarch64-apple-darwin`), Linux x86_64(`x86_64-unknown-linux-gnu`), Windows x86_64(`x86_64-pc-windows-msvc`). Intel macOS와 Linux arm64는 지원하지 않으며, 설치 스크립트는 "Unsupported platform" 메시지를 내고 멈춥니다. CI는 릴리스 때만 돌고, 그때 세 플랫폼 모두에서 테스트하고 빌드합니다. 대상 호스트는 Claude Code이며, 이는 목표이지 지원 보증이 아닙니다.
+**지원 플랫폼:** Apple silicon의 macOS(`aarch64-apple-darwin`), Linux x86_64(`x86_64-unknown-linux-gnu`), Windows x86_64(`x86_64-pc-windows-msvc`). Intel macOS와 Linux arm64는 지원하지 않으며, 설치 스크립트는 "Unsupported platform" 메시지를 내고 멈춥니다. Linux 바이너리는 glibc 2.17 이상에서 돌고, Windows 설치에는 Windows PowerShell 5.1 이상이 필요합니다. 릴리스는 세 플랫폼 모두에서 테스트하고 빌드합니다. 대상 호스트는 Claude Code이며, 이는 목표이지 지원 보증이 아닙니다.
 
 이 프로젝트의 문서는 사이트 https://adk.mo.ai.kr 와 그 원본인 이 저장소 `docs-site/`의 Astro 사이트입니다. `npm --prefix docs-site run build`로 빌드합니다.
 

@@ -44,13 +44,13 @@ NeXT-Flow 是一名开发者的流程：多个代理会话彼此隔离、并行�
 
 | ref 或文件夹 | 角色 | 由谁移动 |
 | --- | --- | --- |
-| `NeXT`（本地，默认名） | 集成分支 | `moai card land` — 在 `enforce` 下受守护 |
+| `NeXT`（本地，默认名） | 集成分支 | `moai card land`、`land-batch`、`land-queue` — 在 `enforce` 下受守护 |
 | `spec/<slug>-<yyyymmdd>` | 从集成 tip 切出的工作分支，供带有 SPEC 的卡片使用（没有 SPEC 的卡片用通道自行命名的分支） | 持有该卡片预留的通道 |
 | `.claude/worktrees/<name>` | 该卡片的通道工作树 | 为预留而创建，绝不被手工删除 |
 | `release/v{head}.{yearweek}.{n}` | 唯一的发布分支形式，从验证过的本地 tip 推送 | 人，为了真实的发行版 |
-| `v4`（远程） | 发布 pull request 的 base | 集成所有者，通过合并那个 pull request |
+| `main`（远程） | 发布 pull request 的 base | 集成所有者，通过合并那个 pull request |
 
-集成分支的远程副本默认关闭。项目打开它之后，落地命令在每次落地之后推送集成分支，只做 fast-forward；分叉的远程保持原样，远程检查绝不阻止落地。
+集成分支的远程副本默认关闭。项目打开它之后，落地命令在每次落地之后推送集成分支，只做 fast-forward；分叉的远程保持原样，也不会因此阻止落地。能让落地停下的远程检查只有移动分支之前运行的落地门禁（[评审与合并](/zh/workflow/review-and-merge/)）。
 
 ## 一张卡片的路径
 
@@ -73,18 +73,18 @@ flowchart TD
 5. **验证。** `moai check affected` 挑出并运行该变更可能破坏的检查；递交带着 `moai check affected --card` 的摘要，每一步都带退出码。
 6. **递交。** `moai card submit` 交出两样东西：head 提交，以及它的检查所运行的 base；通道的备注以 `LANE-READY-INTEGRATION` 开头。**READY 备注**是启动独立审查的递交 — 不是台账状态 `ready`；备注只是通知，做决定的是台账。
 7. **审查。** 没有写过该变更的会话读取这个确切的 head，并用 `moai card verdict` 亲自记录判定 — PASS；若行为与标准不符、数据丢失、安全问题或门禁被削弱，则为 FAIL。
-8. **落地。** leader 运行 `moai card land <card> --head <40hex> --by leader`；对两到四个已审查的 head，`moai card land-batch` 在它们的合并结果上运行一次宽范围检查，再让每个 head 用各自的 compare-and-swap 落地。其间移动过的 tip 在落地时化为一次合并（见常见问题）。
+8. **落地。** leader 运行 `moai card land <card> --head <40hex> --by leader`；对 2 到 8 个符合条件的 head，`moai card land-batch` 对它们的合并结果做一次检查，再让每个 head 用各自的 compare-and-swap 落地；`moai card land-queue --by leader` 从评审中的卡片里挑出符合条件的，按这种批量方式落地。其间移动过的 tip 在落地时化为一次合并（见常见问题）。
 9. **下一张卡片。** 通道交回卡片，领取下一张；完成的卡片绝不被复用。
 
 这条路径里不打开 pull request，按卡片或按通道都不。
 
 ## 发布
 
-就 NeXT-Flow 本身而言，只有一次真实的发行版才会到达 GitHub。一个人推送一个分支 — `release/v{head}.{yearweek}.{n}`，从验证过的本地 tip 做出 — 这是唯一的发布分支形式。`{head}` 是世代号 `4`（被跟踪的 `HEADVER` 文件），`{yearweek}` 是推送当天 UTC 日期的 ISO 周，四位数字，`n` 从 0 开始数那一周的发行版。
+就 NeXT-Flow 本身而言，发行之前工作都留在本机；落地门禁和卡片检查的 `candidate/**` 分支只为检查而推送，运行结束后删除。发行时，一个人推送一个分支 — `release/v{head}.{yearweek}.{n}`，从验证过的本地 tip 做出 — 这是唯一的发布分支形式。`{head}` 是世代号 `4`（被跟踪的 `HEADVER` 文件），`{yearweek}` 是推送当天 UTC 日期的 ISO 周，四位数字，`n` 从 0 开始数那一周的发行版。
 
-这一次推送是唯一的 CI 运行：计划、Linux、macOS 和 Windows 上的检查集、同样三个平台上的发行版构建，以及一个名为 `ci` 的汇总检查。发布工作流不发布任何东西，也不上传发行版资产；它把 v3 格式的归档和它们的 `checksums.txt` 保留为工作流产物。推送标签 `moai-adk-v{head}.{yearweek}.{n}` 和发布发行版是人的步骤。
+这一次推送运行发布检查：计划、Linux、macOS 和 Windows 上的检查集、同样三个平台上的发行版构建，以及一个名为 `ci` 的汇总检查。发布工作流不发布任何东西，也不上传发行版资产；它把 v3 格式的归档和它们的 `checksums.txt` 保留为工作流产物。推送标签 `moai-adk-v{head}.{yearweek}.{n}` 和发布发行版是人的步骤。
 
-一个发布 pull request 指向 `v4`。它只运行两个检查 — `audit-gate` 和 `check-guard` — 外加一个由没有写过其任何提交的会话所做的独立审查。推送到集成分支、普通 pull request、推送到 `candidate/**` 分支，在 GitHub 上都不运行任何东西。首个 v4 发行版 v4.2650.0 已发布。
+一个发布 pull request 指向 `main`。它只运行两个检查 — `audit-gate` 和 `check-guard` — 外加一个由没有写过其任何提交的会话所做的独立审查。任何指向 `main` 的 pull request 都会启动同样这两个检查，推送到集成分支在 GitHub 上不运行任何东西。除发布之外，本仓库的 GitHub Actions 还用于发布演练（`candidate/release-dry-**`）、落地门禁（`candidate/land-**`），以及 `work_flow.card_check: actions` 时通道的卡片检查（`candidate/**`）；另外有一个在 `main` 上预热构建缓存的工作流和几个手动启动的工作流。首个 v4 发行版 v4.2650.0 已发布。
 
 ## 常见问题
 
@@ -92,7 +92,7 @@ flowchart TD
 工作期间，什么都不用做。从你的 base 继续推进；不要合并，也不要 rebase。到落地时，落地命令以 `stale_base` 拒绝，什么也不改；随后落地者在自己的一份工作树里把你的 head 合并到 tip 上 — tip 作为第一个父提交 — 并落地那次合并。这个合并就是移动过的 tip 唯一需要的接合。
 
 **谁可以移动集成分支？**
-没有人能手工移动。只有 leader 会话调用的 `moai card land`（或 `moai card land-batch`）移动 `NeXT`；在默认的 `enforce` 下，守护钩子拒绝其他一切变更，包括针对它的推送或 reset。
+没有人能手工移动。只有 leader 会话调用的落地命令（`moai card land`、`land-batch`、`land-queue`）移动 `NeXT`；在默认的 `enforce` 下，守护钩子拒绝其他一切变更，包括针对它的推送或 reset。
 
 **作者可以审查自己的变更吗？**
 不可以。作者、审查者和落地者是三个不同的会话，作者从不为自己的工作记录判定。

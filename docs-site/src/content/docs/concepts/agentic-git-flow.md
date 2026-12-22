@@ -43,13 +43,13 @@ Sessions are started with `moai cc` or `moai glm`. `-l` starts the leader window
 
 | Ref or folder | Role | Who moves it |
 | --- | --- | --- |
-| `NeXT` (local, the default name) | The integration branch | `moai card land` — guarded in `enforce` |
+| `NeXT` (local, the default name) | The integration branch | `moai card land`, `land-batch` or `land-queue` — guarded in `enforce` |
 | `spec/<slug>-<yyyymmdd>` | A work branch cut from the integration tip, for a card whose change has a SPEC (a card without one uses a branch the lane names) | The lane holding the card's reservation |
 | `.claude/worktrees/<name>` | The lane's worktree for that card | Created for the reservation, never deleted by hand |
 | `release/v{head}.{yearweek}.{n}` | The one release branch form, pushed from a verified local tip | A person, for a real release |
-| `v4` (remote) | The base of the release pull request | The integration owner, by merging that pull request |
+| `main` (remote) | The base of the release pull request | The integration owner, by merging that pull request |
 
-The integration branch's remote copy is off by default. When a project turns it on, the landing command pushes the integration branch after each landing, fast-forward only; a diverged remote is held as it is, and remote checks never block a landing.
+The integration branch's remote copy is off by default. When a project turns it on, the landing command pushes the integration branch after each landing, fast-forward only; a diverged remote is held as it is, without blocking the landing. The one remote check that can stop a landing is the land gate, which runs before the branch moves ([Review and merge](/workflow/review-and-merge/)).
 
 ## One card's path
 
@@ -72,18 +72,18 @@ flowchart TD
 5. **Verify.** `moai check affected` picks and runs the checks the change can break; the submission carries the summary of `moai check affected --card`, each step with its exit code.
 6. **Submit.** `moai card submit` hands in two things, the head commit and the base its checks ran on; the lane's note starts `LANE-READY-INTEGRATION`. A **READY note** is the submission that starts the independent review — not the ledger state `ready`; the note is a notice, and the ledger decides.
 7. **Audit.** A session that did not write the change reads that exact head and records its verdict itself with `moai card verdict` — PASS, or FAIL for behaviour that differs from the criteria, data loss, a security problem, or a weakened gate.
-8. **Land.** The leader runs `moai card land <card> --head <40hex> --by leader`; for two to four audited heads, `moai card land-batch` runs the wide check once on their join and lands each head by its own compare-and-swap. A tip that moved in between becomes one merge, at landing (see the FAQ).
+8. **Land.** The leader runs `moai card land <card> --head <40hex> --by leader`; for 2 to 8 qualifying heads, `moai card land-batch` checks their join once and lands each head by its own compare-and-swap, and `moai card land-queue --by leader` picks the qualifying cards in review and lands them in such batches. A tip that moved in between becomes one merge, at landing (see the FAQ).
 9. **Next card.** The lane hands back and takes the next card; a finished card is never reused.
 
 No pull request is opened in this path, per card or per lane.
 
 ## Releasing
 
-In NeXT-Flow itself, only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip — the only release branch form. `{head}` is the generation number `4` (the tracked `HEADVER` file), `{yearweek}` is the ISO week of the push's UTC date as four digits, and `n` counts the releases of that week from 0.
+In NeXT-Flow itself, work stays on your machine until a release; the `candidate/**` branches of the land gate and the card check are pushed only to be checked and are deleted when the run ends. For a release, a person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip — the only release branch form. `{head}` is the generation number `4` (the tracked `HEADVER` file), `{yearweek}` is the ISO week of the push's UTC date as four digits, and `n` counts the releases of that week from 0.
 
-That one push is the only CI run: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes nothing and uploads no release asset; it keeps the v3-format archives and their `checksums.txt` as workflow artifacts. Pushing the tag `moai-adk-v{head}.{yearweek}.{n}` and publishing the release are a person's steps.
+That one push runs the release checks: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes nothing and uploads no release asset; it keeps the v3-format archives and their `checksums.txt` as workflow artifacts. Pushing the tag `moai-adk-v{head}.{yearweek}.{n}` and publishing the release are a person's steps.
 
-One release pull request goes to `v4`. It runs only two checks, `audit-gate` and `check-guard`, plus an independent review by a session that wrote none of its commits. A push to the integration branch, an ordinary pull request and a push to a `candidate/**` branch run nothing on GitHub. The first v4 release, v4.2650.0, is published.
+One release pull request goes to `main`. It runs only two checks, `audit-gate` and `check-guard`, plus an independent review by a session that wrote none of its commits; any pull request to `main` starts the same two checks, and a push to the integration branch runs nothing on GitHub. Besides the release, GitHub Actions in this repository runs for a release rehearsal (`candidate/release-dry-**`), the land gate (`candidate/land-**`) and, with `work_flow.card_check: actions`, a lane's card check (`candidate/**`); it also keeps a build cache warm on `main` and has a few workflows that are started by hand. The first v4 release, v4.2650.0, is published.
 
 ## Frequently asked questions
 
@@ -91,7 +91,7 @@ One release pull request goes to `v4`. It runs only two checks, `audit-gate` and
 Nothing, while you work. Keep going from your base; do not merge or rebase. At landing, the landing command refuses with `stale_base` and changes nothing; the lander then merges your head onto the tip in a worktree of its own — tip as the first parent — and lands that merge. The merge is the only join a moved tip ever needs.
 
 **Who may move the integration branch?**
-Nobody by hand. Only `moai card land` (or `moai card land-batch`), called by the leader session, moves `NeXT`; in `enforce`, the default, the guard hook refuses every other change, including a push or a reset aimed at it.
+Nobody by hand. Only the landing commands — `moai card land`, `land-batch` and `land-queue` — called by the leader session, move `NeXT`; in `enforce`, the default, the guard hook refuses every other change, including a push or a reset aimed at it.
 
 **Can the author audit the change?**
 No. Author, auditor and lander are three different sessions, and the author never records a verdict on their own work.

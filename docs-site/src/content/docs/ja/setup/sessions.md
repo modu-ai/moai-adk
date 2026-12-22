@@ -36,6 +36,8 @@ flowchart TB
 
 GLM では別名 `opus` と `fable` は `glm-5.4[1m]` を、`sonnet` と `haiku` は `glm-5.3-flash` を指します。z.ai は `medium` の推論 effort を受け付けて `high` として実行します(z.ai のドキュメントによる「Auto-converted」)ので、本当に軽い実行にしたいときは `--effort low` を渡してください。明示的なフラグは表に勝ち、`moai update` が保存した選択も表に勝ち、フラグは保存された選択に勝ちます。`moai cc -a --dry-run` は、起動が実行するコマンドを JSON で表示します。ホストは始めません(`--dry-run`、別名 `--print-command`)。
 
+`claude-opus-5-6` と `claude-sonnet-5-6` もモデルとして選べます。`--model` で渡すか、`moai update` で選びます。Claude Code 2.1.354 以降が必要で、上の既定値は変わりません。
+
 ## そのほかの起動オプション
 
 - `--name <NAME>`: セッション名です。既定はなし。`-l` は `leader-<project name>` と名付け、`-a` は空いている `agent-<english name>` を無作為に 1 つ取ります。役割フラグと一緒に明示した `--name` はそれらの名前に代わり、同じ方法でこのマシンに保持されます。

@@ -29,9 +29,9 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 - PATH やシェルのプロファイルは決して編集しません:その後 `moai` が PATH 上に無いときは、追加すべき行を出力するので、追加は自分で行います。
 - 見つけた Claude Code に `moai` スキルとベースエージェントをインストールするか提案します。何を書き込むかを見せて、先に尋ねます。
 
-オプション:`--version <V>` はバージョンを固定し、`--install-dir <D>` はリンクのフォルダーを設定し、`--language <code>` は会話の言語を設定し、`--yes` は質問に答えます。全一覧は `install/README.md` にあります。
+オプション:`--version <V>` はバージョンを固定し、`--install-dir <D>` はリンクのフォルダーを設定し、`--language <code>` は会話の言語を設定し、`--yes` は質問に答えます。全一覧は `install/README.md` にあります。以前のリリースに戻すには、`--version <V>` でインストールしてから `moai update --allow-older` を実行し、スキルも一緒に戻します。
 
-ターゲット:Apple シリコンの macOS、Linux x86_64、Windows x86_64。Intel macOS と Linux arm64 は対応していません — インストーラースクリプトはこの 2 つのプラットフォームでは、何かをダウンロードしたり書き込んだりする前に "Unsupported platform" のメッセージで止まります。リリース上で Claude Code がスキルを読み込むエンドツーエンドのテストは、まだ一度も実行されていません(`not_run`)。ですからこの一覧は保証ではなく、ターゲットの一覧として読んでください。
+ターゲット:Apple シリコンの macOS、Linux x86_64、Windows x86_64。Linux バイナリは glibc 2.17 以降で動作し、Windows のインストーラーには Windows PowerShell 5.1 以降が必要です。Intel macOS と Linux arm64 は対応していません — インストーラースクリプトはこの 2 つのプラットフォームでは、何かをダウンロードしたり書き込んだりする前に "Unsupported platform" のメッセージで止まります。リリース上で Claude Code がスキルを読み込むエンドツーエンドのテストは、まだ一度も実行されていません(`not_run`)。ですからこの一覧は保証ではなく、ターゲットの一覧として読んでください。
 
 ### ソースからビルド
 

@@ -10,7 +10,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 카드 한 장의 여정
 
-`moai card next`가 지금 일할 카드를 이름으로 불러 줍니다: 이 세션이 이미 쥔 것이 먼저, 없으면 장부의 첫 ready 카드. `moai card take <card> --scope <p> --worktree <w> --branch <b>`로 예약하고 그 워크트리에서 일합니다. 작업이 끝나면 `moai card submit <card> --generation <g>`가 카드를 독립 리뷰로 넘기고 — 카드를 닫는 것은 `moai card land <card> --head <40hex> --by leader` 하나뿐입니다. 제출은 카드를 돌려주는 것이지 닫는 게 아닙니다.
+`moai card next`가 지금 일할 카드를 이름으로 불러 줍니다: 이 세션이 이미 쥔 것이 먼저, 없으면 장부의 첫 ready 카드. `moai card take <card> --scope <p> --worktree <w> --branch <b>`로 예약하고 그 워크트리에서 일합니다. 작업이 끝나면 `moai card submit <card> --generation <g>`가 카드를 독립 리뷰로 넘깁니다. 카드를 닫는 것은 랜딩(`moai card land <card> --head <40hex> --by leader`, 배치로는 `moai card land-batch`와 `moai card land-queue`)이고, 랜딩이 증명된 카드는 `moai card done`과 `moai card finish`로도 닫힙니다. 제출은 카드를 돌려주는 것이지 닫는 게 아닙니다.
 
 ## 예약과 쓰기 자격
 
@@ -29,6 +29,10 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 ## 카드 반납
 
 `moai card submit <card> --generation <g>`가 반납입니다. 예약된 워크트리가 깨끗하고 브랜치 꼭대기에 있으며 열린 기준이 없는지 검사하고, 빠른 게이트(`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`)를 돌린 뒤, 같은 head·base의 통과 체크 결과를 인용하거나 `moai check affected --card`를 한 번 돌립니다. READY 노트를 쓰고 카드를 리뷰로 보내며 경로를 돌려줍니다; 한 단계가 실패하면 장부는 그대로입니다. `moai card review <card> --generation <g>`는 그 장치 없이 쥔 카드를 리뷰로 보내고, `--keep`으로 이름 지은 경로는 리뷰를 위해 남겨 둡니다. 끝난 세션의 예약 정리는 리더의 몫입니다 — `moai card release <card> --generation <g> --by leader --reason <r>` — 통과 판정이 붙은 리뷰 카드는 이를 거부합니다. 랜딩돼야 하기 때문입니다. 판정 자체는 변경을 쓰지 않은 세션이 `moai card verdict`로 기록합니다; [Review and merge](/ko/workflow/review-and-merge/)가 둘 다 다룹니다.
+
+리더는 대기 중인 카드를 한 번에 랜딩할 수 있습니다. `moai card land-queue --by leader`가 리뷰 중인 카드를 읽고, 조건을 갖춘 헤드를 골라 2~8개씩 묶어 그룹마다 랜딩합니다. 조건에 못 미치는 헤드는 이유와 함께 목록에 남고 카드는 리뷰 상태 그대로입니다.
+
+pull request로 머지하는 팀은 그 머지를 카드에 기록합니다. `moai card pr`가 pull request를 연결하고 `moai card done`이 카드를 닫습니다. Azure DevOps를 비롯해 어느 호스트든 머지된 pull request는 `moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>`로 기록합니다. 호스트를 호출하지 않으며, 머지 커밋은 통합 브랜치에 들어 있는 이 저장소의 커밋이어야 합니다.
 
 ## 레인 상태
 

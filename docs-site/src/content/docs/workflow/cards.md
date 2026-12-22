@@ -9,7 +9,7 @@ Work is tracked as **cards** in the project's **ledger** — the local record th
 
 ## The journey of one card
 
-`moai card next` names the card to work on now: the one this session already holds, else the first ready card in the ledger. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it, and you work in that worktree. When the work is done, `moai card submit <card> --generation <g>` hands the card to the independent review — and only `moai card land <card> --head <40hex> --by leader` closes it. A submission hands the card back; it does not close it.
+`moai card next` names the card to work on now: the one this session already holds, else the first ready card in the ledger. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it, and you work in that worktree. When the work is done, `moai card submit <card> --generation <g>` hands the card to the independent review. A landing closes it — `moai card land <card> --head <40hex> --by leader`, or the batch forms `moai card land-batch` and `moai card land-queue` — and so do `moai card done` and `moai card finish` on a proven landing. A submission hands the card back; it does not close it.
 
 ## Reservation and write rights
 
@@ -28,6 +28,10 @@ A note whose first line hands a head back (`LANE-READY-INTEGRATION <card> head=<
 ## Handing the card back
 
 `moai card submit <card> --generation <g>` is the hand-back. It checks the reserved worktree is clean, at its branch tip, with no criterion left open, runs the fast gates (`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`), then quotes a passing check summary of the same head and base, or runs `moai check affected --card` once. It writes the READY note, sends the card to review and gives its paths back; a failing step leaves the ledger as it was. `moai card review <card> --generation <g>` sends a taken card to review without that machinery, keeping back any path named by `--keep`. A lapsed reservation is the leader's to clear — `moai card release <card> --generation <g> --by leader --reason <r>` — but a review card with a passing verdict refuses it, because it must be landed instead. The verdict itself is recorded by a session that did not write the change, with `moai card verdict`; [Review and merge](/workflow/review-and-merge/) has both.
+
+The leader can land the waiting cards in one go: `moai card land-queue --by leader` reads the cards in review, takes the heads that qualify, groups them 2 to 8 at a time and lands each group; a head that does not qualify is listed with its reason and left in review.
+
+A team that merges through pull requests records the merge on the card: `moai card pr` links the pull request and `moai card done` closes the card. A merged pull request of any code host, Azure DevOps included, is recorded with `moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>`, which calls no host: the merge commit must be a commit of this repository that the integration branch contains.
 
 ## Lane status
 
