@@ -539,3 +539,50 @@ fn every_known_lockfile_counts_only_when_tracked() {
         git(&c, &["rm", "-q", "-f", name]);
     }
 }
+
+// SPEC-20261221-gc-plan-merged-clean AC-1: the trim plan names the command that judges removal
+// for the worktrees it lists as `skip` with `no_build_output` alone, and the count moves no digest.
+#[test]
+fn removal_route_counts_the_skips_without_build_output() {
+    let fx = fixture();
+    for name in ["m1", "m2"] {
+        let wt = fx.root.join(".claude/worktrees").join(name);
+        git(
+            &fx.root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &format!("lane/{name}"),
+                wt.to_str().unwrap(),
+                "integ",
+            ],
+        );
+        fs::write(wt.join(format!("{name}.txt")), "work\n").unwrap();
+        git(&wt, &["add", &format!("{name}.txt")]);
+        git(&wt, &["commit", "-q", "-m", name]);
+        let head = git(&wt, &["rev-parse", "HEAD"]);
+        git(&fx.root, &["update-ref", "refs/heads/integ", &head]);
+    }
+    let one = plan(&fx, Some(later()));
+    for name in ["m1", "m2"] {
+        let e = entry(&one, &format!(".claude/worktrees/{name}"));
+        assert_eq!(e["action"], "skip", "{e}");
+        assert_eq!(reasons(e), ["no_build_output"], "{e}");
+    }
+    assert_eq!(
+        one["removal_route"],
+        serde_json::json!({
+            "command": "worktree-remove-plan",
+            "skipped_no_build_output": 2,
+            "note": one["removal_route"]["note"],
+        }),
+        "{one}"
+    );
+    assert!(one["removal_route"]["note"].is_string(), "{one}");
+    // The block is outside the digest: the digest binds the candidates only, so the same plan
+    // read again hashes alike.
+    let two = plan(&fx, Some(later()));
+    assert_eq!(one["plan_digest"], two["plan_digest"]);
+}
