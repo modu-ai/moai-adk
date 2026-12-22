@@ -417,6 +417,15 @@ fn tier0_safe(path: &str) -> bool {
             && name != "CLAUDE.md")
 }
 
+/// Whether a changed path is on the list of documents whose change reuses an earlier card-set
+/// receipt (SPEC-20261221-docs-only-receipt-reuse REQ-1, D-1): a root file whose name begins with
+/// `README`, or a file under `docs/`, and not on the tier 2 floor. `docs-site/` is no part of the
+/// list: the host builds it and a card check does not.
+pub fn docs_only_path(path: &str) -> bool {
+    let root_readme = !path.contains('/') && path.starts_with("README");
+    (root_readme || path.starts_with("docs/")) && !on_floor(path)
+}
+
 /// The tier a PR body declares (#2906 T): among its first 10 lines, the first that starts with
 /// `audit-tier:` or `review-tier:` decides, and it counts only as exactly `<marker>: 0`, `1` or
 /// `2` followed by the end of the line or a space (the reason). Anything else is `None`.
@@ -1819,6 +1828,42 @@ mod tests {
         parse_body_tier, parse_local_check, parse_local_check_evidence, tier0_safe, tier_of,
         tier_of_changes, ChangedFile, LocalCheckEvidence,
     };
+
+    /// SPEC-20261221-docs-only-receipt-reuse AC-1 (REQ-1): the list is the root `README*` files
+    /// and `docs/**`; rendered docs, skill text, instruction files, floor paths and every near
+    /// miss of a name stay off it.
+    #[test]
+    fn docs_only_is_the_list_and_nothing_else() {
+        use super::docs_only_path;
+        for yes in [
+            "README.md",
+            "README.ko.md",
+            "README",
+            "docs/a.md",
+            "docs/x/y.txt",
+        ] {
+            assert!(docs_only_path(yes), "{yes}");
+        }
+        for no in [
+            "docs-site/content/a.md",
+            "docs-site/package.json",
+            "skills/moai/SKILL.md",
+            "skills/moai/references/audit.md",
+            "CLAUDE.md",
+            "AGENTS.md",
+            "REVIEW.md",
+            "sub/README.md",
+            "readme.md",
+            "Readme.md",
+            "src/gate.rs",
+            "docs",
+            ".claude/docs/a.md",
+            ".moai/specs/SPEC-1/spec.md",
+            "tests/card/a.rs",
+        ] {
+            assert!(!docs_only_path(no), "{no}");
+        }
+    }
 
     /// SPEC-20261207-lean-checks-auto-landing AC-7 (REQ-10): the floor names a class for each of
     /// its entries, holds all five classes, and stands the same in both tables; a screen file

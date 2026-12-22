@@ -19,6 +19,7 @@ mod card_ci_check_cli;
 mod card_cli;
 mod card_criterion_add_cli;
 mod card_dispatch_cli;
+mod card_docs_receipt_cli;
 mod card_done_mflow_cli;
 mod card_ended_lease_renew_cli;
 mod card_export_cli;

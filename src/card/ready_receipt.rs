@@ -162,9 +162,20 @@ fn receipt_text(path: &Path) -> std::result::Result<String, String> {
     }
 }
 
-fn read_receipt(path: &Path, head: &str) -> Receipt {
+fn read_receipt(project: &Path, path: &Path, head: &str) -> Receipt {
     match receipt_text(path) {
-        Ok(text) => judge(&text, head),
+        Ok(text) => match judge(&text, head) {
+            // A line that stands on an earlier docs-only run is recomputed, never believed
+            // (SPEC-20261221-docs-only-receipt-reuse REQ-4, REQ-5).
+            Receipt::Pass(base) => match path
+                .parent()
+                .map(|folder| super::ready_receipt_docs::verify_line(project, folder, &text, head))
+            {
+                Some(Err(why)) => not(why),
+                _ => Receipt::Pass(base),
+            },
+            other => other,
+        },
         Err(why) => not(why),
     }
 }
@@ -262,7 +273,7 @@ pub fn check_note_warned(project: &Path, card: &str, text: &str) -> Result<Vec<S
             .join("target")
             .join(format!("check-affected-{}", short(&head)))
             .join(SUMMARY_FILE);
-        match read_receipt(&path, &head) {
+        match read_receipt(project, &path, &head) {
             // The range of the run began at a commit the head grew from.
             Receipt::Pass(base) => {
                 if git_text(project, &["merge-base", "--is-ancestor", &base, &head]).is_ok() {
@@ -942,6 +953,21 @@ mod tests {
         for value in ["0", "262s", "none"] {
             let unknown = line.replace(" test=0", &format!(" test=0 brand_new={value}"));
             assert!(passed_run_base(&unknown, &head, true).is_ok(), "{value}");
+        }
+    }
+
+    /// SPEC-20261221-docs-only-receipt-reuse AC-5 (REQ-6): a line that stands on an earlier run's
+    /// result is no receipt, and the docs word beside `reused_of=` or `rerun_of=` changes nothing;
+    /// the docs word alone passes this pure reader (the readers recompute it from the repository).
+    #[test]
+    fn a_reused_line_stays_no_receipt_beside_the_docs_word() {
+        let line = "check-affected base=aaaaaaaaaaaa head=0123456789ab targets=1 scans=none \
+                    selection=card card_rule=2 test-threads=4 test=0 docs_receipt_of=bbbbbbbbbbbb \
+                    result=PASS";
+        assert!(passed_run_base(line, HEAD, true).is_ok());
+        for tail in [" reused_of=/t/out", " rerun_of=/t/out"] {
+            let stood = format!("{line}{tail}");
+            assert!(passed_run_base(&stood, HEAD, true).is_err(), "{tail}");
         }
     }
 }

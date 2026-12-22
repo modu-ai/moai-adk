@@ -2,10 +2,10 @@
 id: SPEC-20261207-lean-checks-auto-landing
 title: "카드 체크는 고친 범위만, 랜딩 큐는 명령이 스스로, 리뷰는 위험한 경로에만"
 status: approved
-revision: 1
+revision: 2
 created: 2026-12-07
 branch: spec/lean-checks-auto-landing-20261207
-approval: {by: user, at: 2026-12-07, basis: "카드 노트 13483(USER-DECISION, 리더 채팅의 선택 질문)과 결정 로그 63의 2026-12-07 23:13 KST 줄: 사용자가 승인을 골랐고 D-2, D-4, D-6도 SPEC 그대로예요. 승인 대상 digest는 리더가 head 5fa39b0686의 spec.md로 `moai spec show`를 돌려 읽은 값이고 작성 레인이 같은 값을 다시 읽어 확인하고 옮겨 적었어요.", digest: "sha256:871ea65900ecb24ea241795fbba222ebe001d92c6f37d5f791758e86ceb39774"}
+approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: lean-checks-auto-landing rev 2 '승인 (Recommended)' — 묶음 크기 글(Interview·Docs·REQ-4)을 코드대로 2~8로 정정. 카드 노트 15919(USER-DECISION)의 digest를 손으로 옮겼어요.", digest: "sha256:07cd72cb2c7e164d11e5a53032252162a8cc4824f2d4bfac0323fd1e1ceab9c3"}
 ---
 
 # 카드 체크는 고친 범위만, 랜딩 큐는 명령이 스스로, 리뷰는 위험한 경로에만
@@ -22,7 +22,7 @@ approval: {by: user, at: 2026-12-07, basis: "카드 노트 13483(USER-DECISION, 
 사용자가 2026-12-07 21:58 KST에 "제안대로 모두 진행"을 골랐어요(결정 로그 60). 이 SPEC이 그 세 가지를 한 장에 담아요.
 
 1. 카드 체크는 `git diff --check`, fmt, clippy, 고친 모듈의 테스트만 돌려요. 넓은 세트는 묶음 랜딩에서만 돌아요.
-2. 랜딩 큐를 명령이 만들어요. PASS(또는 tier 0~1의 READY)가 기록된 카드를 명령이 2~4장씩 묶어 랜딩하고, 리더는 예외만 봐요.
+2. 랜딩 큐를 명령이 만들어요. PASS(또는 tier 0~1의 READY)가 기록된 카드를 명령이 2~8장씩 묶어 랜딩하고, 리더는 예외만 봐요.
 3. tier 0~1은 리뷰 없이 묶음 체크만으로 랜딩하고, tier 2 바닥은 삭제·권한·HOME 쓰기·릴리스의 경로로 좁혀요.
 
 NeXT에 들어가기 전의 넓은 체크는 그대로예요. 이 SPEC은 그 체크를 더 이른 단계에서 되풀이하지 않게 할 뿐이에요.
@@ -31,7 +31,7 @@ NeXT에 들어가기 전의 넓은 체크는 그대로예요. 이 SPEC은 그 �
 
 - `moai check affected --card`: 카드 세트(범위가 바꾸거나 이름 붙인 테스트와 고친 모듈의 테스트)만 돌려요. 의존성, 빌드 설정, 공통 설정, 레저 저장소, 권한 코드, 바닥 경로처럼 테스트를 좁힐 수 없는 경로가 있어도 전체 세트로 바꾸지 않고, 요약 줄에 "랜딩에서 넓은 체크로 미룸"과 이유를 적어요.
 - `moai card land-batch`: 마지막 합친 커밋에 넓은 체크를 한 번 돌리는 동작은 그대로예요.
-- `moai card land-queue`(새 명령): 리더 세션이 한 번 돌리면 `review` 상태 카드 중 랜딩 조건을 갖춘 head를 2~4장씩 묶어 배치 랜딩으로 보내고, 조건을 못 갖춘 카드는 이유와 함께 예외로 보여 줘요. `--preflight`는 아무것도 쓰지 않고 무엇이 랜딩될지만 보여 줘요.
+- `moai card land-queue`(새 명령): 리더 세션이 한 번 돌리면 `review` 상태 카드 중 랜딩 조건을 갖춘 head를 2~8장씩 묶어 배치 랜딩으로 보내고, 조건을 못 갖춘 카드는 이유와 함께 예외로 보여 줘요. `--preflight`는 아무것도 쓰지 않고 무엇이 랜딩될지만 보여 줘요.
 - tier: 변경 경로로 코드가 계산하고 레인의 말로 낮출 수 없어요. tier 0~1은 레인의 카드 체크가 통과한 head면 다른 세션의 verdict 없이 랜딩해요. tier 2는 지금처럼 독립 PASS가 있어야 해요.
 - tier 2 바닥 목록(`gate::TIER2_PREFIXES`, `skills/moai/references/audit.md`의 같은 글)은 삭제·이동, 권한과 비밀, HOME과 상태 쓰기, 릴리스와 설치, 그리고 다른 tier를 가르는 게이트와 리뷰 규칙의 경로만 담아요. 문구·화면처럼 쓰지 않는 파일은 정확한 경로로 바깥에 둬요.
 - 읽은 자료(2026-12-07): `src/check_affected.rs`(`wide_class`, `select_card`, `NARROWED_FLOOR`), `src/gate.rs`(`TIER2_PREFIXES`, `tier_of`, `registry_only_grew`), `src/card/land.rs`, `src/card/land/batch.rs`, `src/flow_measure.rs`, `skills/moai/references/audit.md`, `skills/moai/references/flows/next-flow.md`, `SPEC-20261124-card-select-batch-land`, `SPEC-20261125-check-affected-card-areas`, `SPEC-20261129-batch-lands-specless-heads`.
@@ -54,7 +54,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-1: When `moai check affected --card <base>..<head>` selects what to run, it shall run only `git diff --check`, `cargo fmt --check`, the ledger step, clippy on both targets and the tests of the card set · failure: none — it only narrows a list that is printed before it runs.
 - REQ-2: When the range holds a path that the selection cannot narrow (dependencies, build settings, common settings, ledger storage, permission code or a floor path), the card check shall keep the card set and name the deferral and its reason in its summary line instead of choosing the full set · failure: none — the landing check below covers the full set.
 - REQ-3: While a batch lands, `moai card land-batch` shall run the wide check once on the last join before any head lands · failure: none — the behaviour is kept as it is and a test pins it.
-- REQ-4: When the leader session runs `moai card land-queue`, the command shall pick from the cards in `review` the heads that qualify, group them 2 to 4 at a time and land each group through the batch landing path · failure: none — a run with nothing that qualifies lands nothing and says so.
+- REQ-4: When the leader session runs `moai card land-queue`, the command shall pick from the cards in `review` the heads that qualify, group them 2 to 8 at a time and land each group through the batch landing path · failure: none — a run with nothing that qualifies lands nothing and says so.
 - REQ-5 (REQ-4): IF a head does not qualify (a tier 2 head without an independent PASS of that exact head, a missing or failed check receipt of that head, a hold on the card, or a head that cannot be joined onto the tip), THEN the queue shall leave it out and print its card, its head and the reason as an exception.
 - REQ-6: The queue shall refuse every session that is not the session of a live leader entry, as `moai card land-batch` does.
 - REQ-7: The queue shall move the integration branch only through the existing `moai card land` compare-and-swap.
@@ -127,14 +127,15 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Result
 
 - AC-1: met · `check_affected::tests::a_wide_path_defers_to_the_landing_and_keeps_the_card_set`(여섯 종류가 카드 세트를 유지하고 `card_deferred=<이유>`를 적어요)와 `only_a_missing_table_keeps_the_card_pick_the_full_set`가 8d513598e8의 카드 체크에서 통과했어요(요약 줄 `targets=126 selection=card … result=PASS`, 카드 노트 13499). 넓은 경로를 전체 세트로 못 박았던 테스트도 함께 고쳤어요: `check_affected_card_select`, `check_affected_card_areas`, `check_affected_registry_add`, `check_affected_selection`, `check_affected_binary_tests`, `check_fast::tests::the_plan_of_a_wide_change_holds_every_ledger_target`, 그리고 과거 실패 재생은 지연된 범위를 넓은 세트로 판정해요.
-- AC-2: not_run · C-862(배치 랜딩의 넓은 체크를 못 박는 테스트 `card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head`가 아직 없어요)
-- AC-3: not_run · C-862
-- AC-4: not_run · C-862
-- AC-5: not_run · C-862
-- AC-6: not_run · C-862
-- AC-7: not_run · C-862
-- AC-8: not_run · C-862
-- AC-9: not_run · C-862
-- AC-10: not_run · C-862
+- AC-2: met · `card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head`(세 head 중 하나가 `Cargo.toml`을 바꿔도 넓은 체크는 한 번, 마지막 합친 커밋의 범위에서만 돌고 브랜치는 그 합친 커밋으로만 움직여요)가 C-1160에서 통과했어요
+- AC-3: met · `card_land_queue_cli::qualifying_heads_land_as_one_batch_through_card_land` 통과(C-1160, NeXT 862a5ac574 위의 작업 트리)
+- AC-4: met · `card_land_queue_cli::a_head_that_does_not_qualify_is_an_exception_and_preflight_writes_nothing` 통과(C-1160)
+- AC-5: met · `card_land_queue_cli::only_the_leader_runs_it` 통과(C-1160)
+- AC-6: met · `gate::tests::a_lane_cannot_state_a_tier_below_the_floor_of_its_paths` 통과(C-1160)
+- AC-7: met · `gate::tests::the_floor_holds_only_the_named_classes`와 `protected_paths_one_list` 통과(C-1160)
+- AC-8: met · `card_land_cli::a_tier_below_two_lands_on_its_receipt_and_tier_two_needs_a_pass` 통과(C-1160)
+- AC-9: met · `card_land_queue_cli::a_weakened_test_or_an_unreadable_scan_holds_a_low_tier_head` 통과(C-1160)
+- AC-10: met · `next_flow_skill_scan` 88개 통과(C-1160)
+- 묶음 크기 정정(SPEC-20261221-docs-only-receipt-reuse rev 2, REQ-15): Docs와 Requirements의 "2~4장"을 코드와 같은 2~8장으로 고쳤어요. `queue::group_sizes`는 `batch::MAX_HEADS`(8)를 넘지 않는 가장 적은 수의 묶음으로 나누고 한 장짜리 묶음은 만들지 않아요(C-1160이 `src/card/land/queue.rs`와 `src/card/land/batch.rs`를 읽고 확인했어요).
 - AC-11: not_run · C-862(72시간 측정은 전체 변경이 랜딩된 뒤에 해요)
 - 2026-12-08: 사용자가 개정 1을 승인했어요(노트 13483, 결정 로그 63). 랜딩 큐, tier 계산, receipt 규칙은 카드 C-862로 옮겼고 이 카드는 첫 부분인 REQ-1, REQ-2로 닫혀요.
