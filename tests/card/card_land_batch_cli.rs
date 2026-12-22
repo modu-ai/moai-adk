@@ -241,12 +241,19 @@ impl World {
     /// with its declared checks — committed, so a private worktree at the join reads the same
     /// stack the primary checkout does. `full_set_every` goes into the committed profile.
     fn with_declared_checks(full_set_every: Option<u32>) -> Self {
+        World::with_declared_check(full_set_every, "test", "echo run >> \"$DECLARED_LOG\"")
+    }
+
+    /// [`World::with_declared_checks`] with the one declared check given as `(id, command)`.
+    fn with_declared_check(full_set_every: Option<u32>, id: &str, command: &str) -> Self {
         let mut profile = String::from(
             "{\"schema_version\": 2, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
              \"tools\": [\"TypeScript\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \
-             \"checks\": [{\"id\": \"test\", \"command\": \"echo run >> \\\"$DECLARED_LOG\\\"\"}], \
-             \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"",
+             \"checks\": [",
         );
+        profile.push_str(&json!({"id": id, "command": command}).to_string());
+        profile
+            .push_str("], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"");
         if let Some(n) = full_set_every {
             profile.push_str(&format!(", \"full_set_every\": {n}"));
         }
@@ -4514,6 +4521,104 @@ impl World {
         self.pass(&c2, &h2);
         vec![(c1, h1), (c2, h2)]
     }
+}
+
+// ---- SPEC-20261221-declared-checks-with-rust AC-11 ----------------------------------------------
+
+/// The declared check of the join tests: it logs its run, then fails where the tree holds both
+/// `a.ts` and `b.ts`.
+const FAILS_TOGETHER: &str = "echo run >> \"$DECLARED_LOG\"; test ! -e a.ts || test ! -e b.ts";
+
+impl World {
+    /// Two stacked cards, the first head adding `a.ts` on the base and the second adding `second`
+    /// on the first, each with its PASS and a card-set receipt over the commit before it.
+    fn declared_pair(&self, second: &str) -> Vec<(String, String)> {
+        // Stacked so that both receipts qualify and the batch may skip its check: a second head
+        // cut from the base is joined by the batch, a join has no receipt and the check runs
+        // anyway. The second PASS is what a binary that ignored the declared checks writes.
+        let c1 = self.review_card("apps/1/");
+        let h1 = self.lane("a.ts", "export const x = 1;\n");
+        self.pass(&c1, &h1);
+        self.receipt(&h1, &World::summary(&h1, &self.c0, CARD_PART));
+        let c2 = self.review_card("apps/2/");
+        let h2 = put_on(
+            &self.project,
+            &h1,
+            second,
+            "export const x = 1;\n",
+            &signed("the lane change", S_A),
+        );
+        self.pass(&c2, &h2);
+        self.receipt(&h2, &World::summary(&h2, &h1, CARD_PART));
+        vec![(c1, h1), (c2, h2)]
+    }
+}
+
+/// AC-11 (REQ-19, REQ-20), the blocking half: two heads with a PASS receipt each, whose join breaks
+/// the declared check. The check runs on the join, the second head is dropped and its log folder
+/// stays.
+#[test]
+fn declared_checks_run_on_the_join_and_refuse_a_pair_that_breaks_together() {
+    let w = World::with_declared_check(None, "typecheck", FAILS_TOGETHER);
+    w.ignore_target();
+    w.full_set_record();
+    w.slots(2);
+    let log = w.scripts.path().join("declared.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("DECLARED_LOG", log.clone().into_os_string()));
+    let cards = w.declared_pair("b.ts");
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]), vec![cards[0].0.clone()], "{r}");
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert!(
+        reason_of(&r, &cards[1].0).starts_with("check_failed:"),
+        "{r}"
+    );
+    assert_eq!(w.state(&cards[0].0), "done", "{r}");
+    assert_eq!(w.state(&cards[1].0), "review", "{r}");
+    assert!(!w.is_ancestor(&cards[1].1, &w.integ()), "{r}");
+    assert!(
+        !fs::read_to_string(&log).unwrap_or_default().is_empty(),
+        "the declared check ran: {r}"
+    );
+    let base = w.project.join("target").join("land-batch");
+    let failed: Vec<&Value> = r["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["exit"] != json!(0))
+        .collect();
+    assert!(!failed.is_empty(), "{r}");
+    for run in failed {
+        let kept = PathBuf::from(run["logs"].as_str().unwrap_or_else(|| panic!("{run}")));
+        assert!(kept.starts_with(&base), "{}", kept.display());
+        let summary = fs::read_to_string(kept.join("summary.txt")).unwrap();
+        assert!(summary.contains("result=FAIL"), "{summary}");
+    }
+}
+
+/// AC-11 (REQ-19), the passing half: two heads that pass together run the declared check of their
+/// join once and both land.
+#[test]
+fn declared_checks_run_on_the_join_and_land_a_pair_that_passes() {
+    let w = World::with_declared_check(None, "typecheck", FAILS_TOGETHER);
+    w.ignore_target();
+    w.full_set_record();
+    w.slots(2);
+    let log = w.scripts.path().join("declared.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("DECLARED_LOG", log.clone().into_os_string()));
+    let cards = w.declared_pair("c.ts");
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let ran = fs::read_to_string(&log).unwrap_or_default().lines().count();
+    assert_eq!(ran, 1, "the declared check ran once on the join: {r}");
+    assert_eq!(w.state(&cards[0].0), "done", "{r}");
+    assert_eq!(w.state(&cards[1].0), "done", "{r}");
 }
 
 /// AC-8 (REQ-3, auditor note 14357): a head without any receipt forces its own targets even

@@ -424,3 +424,66 @@ fn each_adapter_is_named_from_its_manifest_and_runs_only_the_declared_command() 
         assert_eq!(labels(&r), ["diff_check", "check:test"], "{manifest}: {r}");
     }
 }
+
+// SPEC-20261221-declared-checks-with-rust AC-1 (REQ-4, REQ-5): a repository with no root
+// `Cargo.toml` that declares checks plans the declared steps only, whatever Rust it holds below the
+// top folder, and its summary line says that no Rust step ran (GitHub #3270).
+const NESTED_RS: (&str, &str) = ("native/src/main.rs", "fn main() {}\n");
+const NESTED_MANIFEST: (&str, &str) = ("crates/a/Cargo.toml", "[package]\nname = \"a\"\n");
+
+/// A repository with no root `Cargo.toml` that holds `nested` beside `src/a.ts`, with a profile
+/// that declares `checks`; the one change rewrites `src/a.ts`.
+fn nested_rust(nested: (&str, &str), checks: &[(&str, &str)]) -> Repo {
+    Repo::stack(
+        &[nested, ("src/a.ts", "export const a = 1;\n")],
+        "src/a.ts",
+        Some(&profile(checks)),
+    )
+}
+
+/// The plan holds the declared steps only; the run passes and its summary line says `rust=not_run`.
+#[cfg(unix)]
+fn assert_runs_declared_only(nested: (&str, &str)) {
+    let repo = nested_rust(
+        nested,
+        &[("lint", "echo lint"), ("typecheck", "echo typecheck")],
+    );
+    let planned = ["diff_check", "check:lint", "check:typecheck"];
+    let l = list(&repo);
+    assert_eq!(labels(&l), planned, "{l}");
+    let r = run(&repo);
+    assert_eq!(r["result"], "PASS", "{r}");
+    assert_eq!(labels(&r), planned, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.split(' ').any(|w| w == "rust=not_run"), "{line}");
+    assert_eq!(summary_file(&r), format!("{line}\n"));
+}
+
+#[test]
+#[cfg(unix)]
+fn nested_rs_runs_declared() {
+    assert_runs_declared_only(NESTED_RS);
+}
+
+#[test]
+#[cfg(unix)]
+fn nested_manifest_runs_declared() {
+    assert_runs_declared_only(NESTED_MANIFEST);
+}
+
+// The blocking half of the pair: a failing declared check fails the run. The plan is asserted
+// first, so a FAIL that came from a cargo step cannot stand in for the declared one.
+#[test]
+#[cfg(unix)]
+fn nested_declared_failure_fails() {
+    let repo = nested_rust(NESTED_RS, &[("lint", "echo lint"), ("typecheck", "exit 3")]);
+    let planned = ["diff_check", "check:lint", "check:typecheck"];
+    let l = list(&repo);
+    assert_eq!(labels(&l), planned, "{l}");
+    let r = run(&repo);
+    assert_eq!(r["result"], "FAIL", "{r}");
+    assert_eq!(labels(&r), planned, "{r}");
+    assert_eq!(r["steps"][2]["exit"], 3, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.ends_with(" result=FAIL"), "{line}");
+}
