@@ -2457,6 +2457,12 @@ impl Stack {
         matches!(self, Stack::Rust | Stack::RustAndDeclared(_))
     }
 
+    /// Whether the plan holds declared checks. No Rust target names them, so a caller that
+    /// narrows a run by targets has to run them anyway.
+    pub(crate) fn has_declared(&self) -> bool {
+        matches!(self, Stack::RustAndDeclared(_) | Stack::Declared(_))
+    }
+
     /// Whether the cargo steps are all the plan verifies, so a result may stand on the Rust
     /// toolchain and the tree alone (the reuse record and the docs-only receipt).
     fn is_pure_rust(&self) -> bool {
@@ -5205,7 +5211,14 @@ fn run_measured(
     // changes only documents of the list, whose selection holds no test, scan or lint target,
     // stands on the card-set receipt of the range's base: it runs no step and writes the earlier
     // line with this head's id and the `docs_receipt_of=` word. Any doubt runs the card check.
-    if chosen.card.is_some() && delta.is_none() && !opts.full && facts.stack.is_pure_rust() {
+    // A stack with a summary note (`declared=unreadable`) runs it too: the earlier line would
+    // drop the word (SPEC-20261221-declared-checks-with-rust REQ-7).
+    if chosen.card.is_some()
+        && delta.is_none()
+        && !opts.full
+        && facts.stack.is_pure_rust()
+        && facts.stack_note.is_none()
+    {
         let s = &chosen.selection;
         let nothing_to_run = s.rust.is_empty()
             && s.units.is_empty()

@@ -4443,7 +4443,9 @@ fn ac3_the_cadence_runs_the_full_set_every_nth_landing() {
 /// every landing runs the full declared checks and records the full set.
 #[test]
 fn ac6_a_non_rust_project_follows_the_same_rule_and_the_period_drives_it() {
-    // The same delta rule: qualified card receipts cover the join, so no check runs.
+    // The same delta rule, with one difference: qualified card receipts cover every Rust target of
+    // the join, and the declared checks, which no target names, still run once on it
+    // (SPEC-20261221-declared-checks-with-rust REQ-19).
     let w = World::with_declared_checks(None);
     w.full_set_record();
     w.slots(2);
@@ -4473,12 +4475,9 @@ fn ac6_a_non_rust_project_follows_the_same_rule_and_the_period_drives_it() {
     let pairs: Vec<(String, String)> = vec![(cards[0].clone(), h1), (cards[1].clone(), h2)];
     let r = w.batch_wide(&pairs);
     assert_eq!(names(&r["landed"]).len(), 2, "{r}");
-    assert_eq!(r["checks_run"], json!(0), "{r}");
-    assert!(
-        !fs::read_to_string(&log).unwrap_or_default().contains("run"),
-        "no declared check ran: {:?}",
-        fs::read_to_string(&log)
-    );
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let ran = fs::read_to_string(&log).unwrap_or_default().lines().count();
+    assert_eq!(ran, 1, "the declared check ran once on the join: {r}");
     // The period: with full_set_every 1 every landing runs the full declared checks and records
     // the full set — once per batch, however many heads it lands.
     let w = World::with_declared_checks(Some(1));
@@ -4619,6 +4618,198 @@ fn declared_checks_run_on_the_join_and_land_a_pair_that_passes() {
     assert_eq!(ran, 1, "the declared check ran once on the join: {r}");
     assert_eq!(w.state(&cards[0].0), "done", "{r}");
     assert_eq!(w.state(&cards[1].0), "done", "{r}");
+}
+
+// ---- SPEC-20261221-declared-checks-with-rust AC-8 -----------------------------------------------
+
+/// The declared check of the landing tests: it logs its run, then fails where the tree holds
+/// `bad.ts`.
+const FAILS_ON_BAD: &str = "echo run >> \"$DECLARED_LOG\"; test ! -e bad.ts";
+
+/// The two repositories that declare checks: Rust-and-declared (a root `Cargo.toml`) and
+/// declared-only.
+const DECLARING: [(&str, &[u8]); 2] = [("mixed", b"[workspace]\n"), ("declared-only", b"")];
+
+/// How often the declared check ran.
+fn runs_of(log: &Path) -> usize {
+    fs::read_to_string(log).unwrap_or_default().lines().count()
+}
+
+impl World {
+    /// A repository with `manifest` as its root `Cargo.toml` (empty: none) whose committed profile
+    /// declares the check `command` and checks a landing with the local gate, its leader
+    /// registered. With a scan table `scans` the verdict check is in enforce mode.
+    fn declaring(manifest: &[u8], command: &str, scans: Option<&str>) -> Self {
+        let mut profile = json!({
+            "schema_version": 2, "project_id": "demo", "purpose": "fixture",
+            "tools": ["TypeScript"], "development_methods": ["sdd"], "hosts": ["claude"],
+            "checks": [{"id": "typecheck", "command": command}],
+            "work_flow": {"flow": "m-flow", "integration_branch": "integ", "land_gate": "local"},
+        });
+        if scans.is_some() {
+            profile["work_flow"]["land_verdict"] = json!("enforce");
+        }
+        let w = World::bare_inner(scans, profile.to_string().as_bytes(), manifest, true);
+        w.register_leader(S_LEAD, true);
+        w
+    }
+
+    /// The fake cargo, two slots, `target/` ignored and the log of the declared check. Returns the
+    /// log of the cargo calls and that of the check.
+    fn declaring_ready(&self) -> (PathBuf, PathBuf) {
+        self.ignore_target();
+        self.slots(2);
+        let cargo = self.fake_cargo();
+        let log = self.scripts.path().join("declared.log");
+        self.extra_env
+            .borrow_mut()
+            .push(("DECLARED_LOG", log.clone().into_os_string()));
+        (cargo, log)
+    }
+
+    /// Switches on the check of a single landing, which the tests skip by default.
+    fn check_single_landings(&self) {
+        self.extra_env
+            .borrow_mut()
+            .push((common::LAND_GATE_SWITCH, "run".into()));
+    }
+
+    /// A card whose head adds `path` on the base, with its PASS.
+    fn passed_card(&self, scope: &str, path: &str) -> (String, String) {
+        let card = self.review_card(scope);
+        let head = self.lane(path, "export const x = 1;\n");
+        self.pass(&card, &head);
+        (card, head)
+    }
+
+    /// `card land` of one card by the leader.
+    fn land_one(&self, card: &(String, String)) -> Output {
+        self.card(
+            Some(S_LEAD),
+            &["land", &card.0, "--head", &card.1, "--by", "leader"],
+        )
+    }
+}
+
+/// AC-8 (REQ-13), the allowing half of a single and a join landing: a head on the tip and a head
+/// behind it are each checked by the declared check, the second on its join.
+#[test]
+fn land_mixed_single() {
+    for (stack, manifest) in DECLARING {
+        let w = World::declaring(manifest, FAILS_ON_BAD, None);
+        let (cargo, log) = w.declaring_ready();
+        w.check_single_landings();
+        let first = w.passed_card("apps/1/", "a.ts");
+        let second = w.passed_card("apps/2/", "b.ts");
+        let r = result(&w.land_one(&first));
+        assert_eq!(r["state"], json!("done"), "{stack}: {r}");
+        assert_eq!(runs_of(&log), 1, "{stack}: {r}");
+        // The tip moved, so the second head is joined and the check runs on the join.
+        let r = result(&w.land_one(&second));
+        assert_eq!(r["state"], json!("done"), "{stack}: {r}");
+        assert!(r["join"].is_string(), "{stack}: {r}");
+        assert_eq!(runs_of(&log), 2, "{stack}: {r}");
+        let calls = w.cargo_calls(&cargo);
+        assert_eq!(
+            calls.is_empty(),
+            manifest.is_empty(),
+            "{stack}: cargo runs beside the declared check exactly where a manifest is: {calls:?}"
+        );
+    }
+}
+
+/// AC-8 (REQ-13, REQ-19), the allowing half of a batch: the declared check runs once on the join,
+/// for stacked heads whose receipts cover it and for two heads the batch joins itself.
+#[test]
+fn land_mixed_batch() {
+    for (stack, manifest) in DECLARING {
+        let w = World::declaring(manifest, FAILS_ON_BAD, None);
+        let (_, log) = w.declaring_ready();
+        w.full_set_record();
+        let cards = w.declared_pair("c.ts");
+        let r = w.batch_wide(&cards);
+        assert_eq!(names(&r["landed"]).len(), 2, "{stack}: {r}");
+        assert_eq!(r["checks_run"], json!(1), "{stack}: {r}");
+        assert_eq!(runs_of(&log), 1, "{stack}: {r}");
+
+        let w = World::declaring(manifest, FAILS_ON_BAD, None);
+        let (_, log) = w.declaring_ready();
+        let cards = vec![
+            w.passed_card("apps/1/", "a.ts"),
+            w.passed_card("apps/2/", "b.ts"),
+        ];
+        let r = w.batch_wide(&cards);
+        assert_eq!(names(&r["landed"]).len(), 2, "{stack}: {r}");
+        assert_eq!(r["checks_run"], json!(1), "{stack}: {r}");
+        assert_eq!(runs_of(&log), 1, "{stack}: {r}");
+    }
+}
+
+/// AC-8 (REQ-14), the blocking half: a failing declared check refuses a head on the tip, a head
+/// that is joined and a head of a batch whose receipts cover the join, and nothing of it lands.
+#[test]
+fn land_mixed_failing_check_refuses() {
+    for (stack, manifest) in DECLARING {
+        let w = World::declaring(manifest, FAILS_ON_BAD, None);
+        let (_, log) = w.declaring_ready();
+        w.check_single_landings();
+        let bad = w.passed_card("apps/1/", "bad.ts");
+        let good = w.passed_card("apps/2/", "a.ts");
+        let refused = |on: &str, ran: usize| {
+            let tip = w.integ();
+            let out = w.land_one(&bad);
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(!out.status.success(), "{stack}: {text}");
+            assert!(text.contains("check_failed:"), "{stack}: {text}");
+            assert!(text.contains(on), "{stack}: {text}");
+            assert_eq!(runs_of(&log), ran, "{stack}: {text}");
+            assert_eq!(w.integ(), tip, "{stack}: {text}");
+            assert_eq!(w.state(&bad.0), "review", "{stack}: {text}");
+        };
+        refused("on the head", 1);
+        let r = result(&w.land_one(&good));
+        assert_eq!(r["state"], json!("done"), "{stack}: {r}");
+        refused("on the join", 3);
+
+        let w = World::declaring(manifest, FAILS_ON_BAD, None);
+        w.declaring_ready();
+        w.full_set_record();
+        let cards = w.declared_pair("bad.ts");
+        let r = w.batch_wide(&cards);
+        assert_eq!(
+            names(&r["landed"]),
+            vec![cards[0].0.clone()],
+            "{stack}: {r}"
+        );
+        assert_eq!(
+            names(&r["dropped"]),
+            vec![cards[1].0.clone()],
+            "{stack}: {r}"
+        );
+        assert!(
+            reason_of(&r, &cards[1].0).starts_with("check_failed:"),
+            "{stack}: {r}"
+        );
+        assert_eq!(w.state(&cards[1].0), "review", "{stack}: {r}");
+        assert!(!w.is_ancestor(&cards[1].1, &w.integ()), "{stack}: {r}");
+    }
+}
+
+/// The run the declared checks force where a skip would have been keeps the scan coverage the skip
+/// reported: the bare full-run receipts stand in for the scans, so in enforce mode the heads land.
+#[test]
+fn the_forced_declared_round_keeps_the_scan_coverage_of_a_skip() {
+    let w = World::declaring(b"", FAILS_ON_BAD, Some(SCAN_TABLE));
+    let (_, log) = w.declaring_ready();
+    w.full_set_record();
+    let cards = w.stack();
+    w.receipt(&cards[0].1, &World::summary(&cards[0].1, &w.c0, ""));
+    w.receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, ""));
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert_eq!(runs_of(&log), 1, "{r}");
 }
 
 /// AC-8 (REQ-3, auditor note 14357): a head without any receipt forces its own targets even

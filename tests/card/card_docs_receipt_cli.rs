@@ -472,6 +472,28 @@ fn a_mixed_repository_runs_its_declared_checks_on_a_docs_head() {
     assert!(line.ends_with(" result=PASS"), "{line}");
 }
 
+/// [`PROFILE`] in a schema this binary does not know: the profile cannot be read, and the project
+/// id is still there for the ledger.
+const UNKNOWN_SCHEMA: &str =
+    "{\"schema_version\": 9, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+     \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"]}";
+
+/// SPEC-20261221-declared-checks-with-rust REQ-7: a cargo repository whose profile cannot be read
+/// takes no docs-only shortcut, so its line says `declared=unreadable` and never copies an earlier
+/// line that does not.
+#[test]
+fn a_docs_head_with_an_unreadable_profile_says_so() {
+    let r = Repo::with_profile(UNKNOWN_SCHEMA);
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+    assert!(
+        line.split(' ').any(|w| w == "declared=unreadable"),
+        "{line}"
+    );
+    assert!(line.ends_with(" result=PASS"), "{line}");
+}
+
 /// AC-7 (a)-(f) by the real command: the reuse opens for a README-only head and for nothing
 /// else. Each case is a fresh repository with its own earlier receipt.
 #[test]
