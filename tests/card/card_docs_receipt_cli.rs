@@ -367,6 +367,27 @@ fn the_real_command_reuses_only_a_card_set_receipt_a_run_wrote() {
     assert!(opens(&line), "{line}");
 }
 
+/// REQ-2: a project with a scan table answers `listed:0` for a document no scan reads. The
+/// selection holds no test target, so the reuse opens there too.
+#[test]
+fn a_scan_table_that_picks_nothing_keeps_the_reuse_open() {
+    let r = Repo::new();
+    put(r.path(), "tests/notes.rs", "#[test]\nfn notes_rule() {}\n");
+    put(
+        r.path(),
+        "tools/repo_scans.json",
+        "{\"scans\": [{\"id\": \"notes-rule\", \"tests\": [\"tests/notes.rs::notes_rule\"], \
+         \"checks\": [\"cargo test --offline --locked --test notes notes_rule\"], \
+         \"rules\": [\"tests/notes.rs\"], \"scope\": [{\"prefix\": \"notes/\"}], \
+         \"rejects\": \"a note the rule refuses\"}]}\n",
+    );
+    let earlier = commit(r.path(), "a scan table");
+    r.ran(&earlier, &pass_line(&r.base, &earlier));
+    let head = r.docs_commit(&[("docs/a.md", "b\n")]);
+    let line = run_in(&r, &format!("{earlier}..{head}"));
+    assert!(opens(&line), "{line}");
+}
+
 // ---- the real command in a throwaway repository (SPEC AC-7, criterion 2 of the card) ---------------
 
 /// A folder of fake `cargo` and `rustfmt` that exit 0, in front of the system's `git`, and a slot
