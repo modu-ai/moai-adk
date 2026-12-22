@@ -221,6 +221,39 @@ fn unchecked_profile() -> String {
 
 const DECLARED: &[(&str, &str)] = &[("lint", "echo lint"), ("test", "echo test")];
 
+// SPEC-20261221-declared-checks-with-rust AC-10 (REQ-16): the help states the five-line rule of the
+// stack and names the two summary words for what no step verified.
+#[test]
+fn help_names_the_stack_rule() {
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(BIN)
+        .args(["check", "affected", "--help"])
+        .env("HOME", home.path())
+        .env_remove("MOAI_HOME")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for needle in [
+        "1. A `Cargo.toml` at the top folder and `checks`: the cargo steps, then the declared checks.",
+        "2. A `Cargo.toml` at the top folder and no `checks`: the cargo steps only.",
+        "3. No `Cargo.toml` at the top folder and `checks`: the declared checks only, also when a `.rs` file is tracked.",
+        "4. No `Cargo.toml` at the top folder, no `checks`, and a tracked `.rs` file or a git that cannot answer: the cargo steps only.",
+        "5. Anything else: nothing is verified and the result is `not_run`.",
+        "`rust=not_run`",
+        "`declared=unreadable`",
+    ] {
+        assert!(
+            help.contains(needle),
+            "the help does not say `{needle}`: {help}"
+        );
+    }
+}
+
 // AC-1 (REQ-1, REQ-2): no cargo step; one `sh -c` step per declared check, in the declared order.
 #[test]
 fn a_repository_without_rust_plans_no_cargo_step() {

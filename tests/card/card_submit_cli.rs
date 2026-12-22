@@ -32,6 +32,14 @@ fn profile() -> Vec<u8> {
     .into_bytes()
 }
 
+/// [`profile`] with the one declared check `command`, in the schema that holds `checks`.
+fn declaring_profile(command: &str) -> Vec<u8> {
+    let mut value: Value = serde_json::from_slice(&profile()).unwrap();
+    value["schema_version"] = json!(2);
+    value["checks"] = json!([{"id": "typecheck", "command": command}]);
+    value.to_string().into_bytes()
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let mut all = vec![
         "-c",
@@ -185,11 +193,32 @@ struct World {
     project: PathBuf,
     p: String,
     wt: PathBuf,
+    /// What every `card` call writes as the primary checkout's profile.
+    profile: Vec<u8>,
 }
 
 impl World {
     /// A repository on `integ` (target/ ignored) and the lane's linked worktree on `lane`.
     fn new() -> Self {
+        World::seeded(profile(), &[])
+    }
+
+    /// A Rust-and-declared repository: a root `Cargo.toml`, a source file and a committed profile
+    /// whose one declared check is `command`, all on `integ` before the lane's worktree.
+    fn declaring(command: &str) -> Self {
+        let profile = declaring_profile(command);
+        World::seeded(
+            profile.clone(),
+            &[
+                ("Cargo.toml", b"[package]\nname = \"demo\"\n"),
+                ("src/lib.rs", b"// a\n"),
+                (moai_cli::project_state!("project.yaml"), &profile),
+            ],
+        )
+    }
+
+    /// The repository of [`World::new`] whose first commit also holds `files`.
+    fn seeded(profile: Vec<u8>, files: &[(&str, &[u8])]) -> Self {
         let home = TempHome::new();
         let project = home.project("demo");
         ledger::register(home.path(), "demo").unwrap();
@@ -197,6 +226,12 @@ impl World {
         fs::write(project.join("a.txt"), "a\n").unwrap();
         fs::write(project.join(".gitignore"), "target/\n").unwrap();
         git(&project, &["add", "a.txt", ".gitignore"]);
+        for (rel, bytes) in files {
+            let path = project.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            git(&project, &["add", rel]);
+        }
         git(&project, &["commit", "-q", "-m", "init"]);
         let wt = home.path().join("lane-wt");
         git(
@@ -216,13 +251,14 @@ impl World {
             home,
             project,
             wt,
+            profile,
         }
     }
 
     fn card_env(&self, session: Option<&str>, args: &[&str], env: &[(&str, &Path)]) -> Output {
         let cfg = moai_cli::state_root::path(&self.project, "project.yaml");
         fs::create_dir_all(cfg.parent().unwrap()).unwrap();
-        fs::write(&cfg, profile()).unwrap();
+        fs::write(&cfg, &self.profile).unwrap();
         let mut all = vec!["card"];
         all.extend_from_slice(args);
         all.extend_from_slice(&["--project", &self.p]);
@@ -425,6 +461,50 @@ impl World {
         }
     }
 
+    /// `card submit` with no check program named, so it runs `check affected --card` itself: a
+    /// fake `cargo` first on `PATH` logs its arguments and exits 0, the declared check finds its
+    /// log in `DECLARED_LOG` and the slot folder of this HOME sets no machine limit. Returns the
+    /// answer, the log of the cargo calls and that of the declared check.
+    fn submit_real(&self, card: &str, generation: i64) -> (Output, PathBuf, PathBuf) {
+        let tools = self.home.path().join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        common::write_executable(
+            &tools.join("cargo"),
+            "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/calls.log\"\nexit 0\n",
+        );
+        let slots = self.home.path().join(".cache/moai/heavy-slots");
+        fs::create_dir_all(&slots).unwrap();
+        fs::write(
+            slots.join(moai_cli::heavy_slot::LIMITS_FILE),
+            r#"{"max":2,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+        )
+        .unwrap();
+        let git_dir = git_executable().parent().unwrap().to_path_buf();
+        let path = common::git::path_env_with(&[&tools, &git_dir]);
+        let declared = self.home.path().join("declared.log");
+        let generation = generation.to_string();
+        let out = self.card_env(
+            Some(S_A),
+            &["submit", card, "--generation", &generation],
+            &[
+                ("PATH", Path::new(&path)),
+                ("MOAI_TEST_MACHINE", Path::new("free_gb=1000,swap_pct=0")),
+                ("DECLARED_LOG", &declared),
+            ],
+        );
+        (out, tools.join("calls.log"), declared)
+    }
+
+    /// The words of the summary line that the check of the lane's head wrote.
+    fn receipt_words(&self) -> Vec<String> {
+        let path = self.wt.join(format!(
+            "target/check-affected-{}/summary.txt",
+            &self.head()[..12]
+        ));
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        text.split_whitespace().map(str::to_string).collect()
+    }
+
     fn dump(&self) -> Vec<String> {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         dump_tables(
@@ -444,6 +524,11 @@ impl World {
     /// else: the reservation's `lease_until` and `updated_at`, and the one `renew` event that
     /// names no `reason` (the extension `card review` gives names one).
     fn dump_minus_renewal(&self) -> Vec<String> {
+        self.dump_without_events("0")
+    }
+
+    /// [`World::dump_minus_renewal`] without the events that `also` (an SQL condition) matches.
+    fn dump_without_events(&self, also: &str) -> Vec<String> {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         let mut out = dump_tables(
             l.conn(),
@@ -458,8 +543,10 @@ impl World {
         out.extend(dump_rows(
             l.conn(),
             "event",
-            "SELECT * FROM event WHERE NOT (kind = 'renew' \
-             AND json_extract(payload, '$.reason') IS NULL) ORDER BY 1, 2",
+            &format!(
+                "SELECT * FROM event WHERE NOT (kind = 'renew' \
+                 AND json_extract(payload, '$.reason') IS NULL) AND NOT ({also}) ORDER BY 1, 2"
+            ),
             &[],
         ));
         out
@@ -1181,6 +1268,60 @@ fn a_line_lease_path_is_not_listed_in_outside_scope_again() {
         !outside.contains(&"tools/lock.json".to_string()),
         "the leased path is still outside: {outside:?}"
     );
+}
+
+// ---- SPEC-20261221-declared-checks-with-rust AC-9 (REQ-15) --------------------------------------
+
+/// With no check program named, the READY check result of a Rust-and-declared repository comes
+/// from the run `card submit` starts itself, whose plan holds the cargo steps and then the declared
+/// check. The fixture has no area or scan table, so this Rust change takes the full set; the
+/// refusing half below holds the narrowed `selection=card` line.
+#[test]
+fn submit_mixed() {
+    let w = World::declaring("echo run >> \"$DECLARED_LOG\"");
+    let (card, g) = w.taken_met("src/", &["one"]);
+    w.commit("src/lib.rs", "// b\n", &signed("the lane change"));
+
+    let (out, cargo, declared) = w.submit_real(&card, g);
+    let got = result(&out);
+    assert_eq!(got["state"], json!("review"), "{got}");
+    assert_eq!(got["receipt"]["reused"], json!(false), "{got}");
+    assert_eq!(fs::read_to_string(&declared).unwrap(), "run\n", "{got}");
+    let calls = fs::read_to_string(&cargo).unwrap();
+    assert!(calls.contains("clippy"), "{calls}");
+
+    let words = w.receipt_words();
+    for word in ["clippy=0", "test=0", "check=0", "result=PASS"] {
+        assert!(words.iter().any(|w| w == word), "no {word}: {words:?}");
+    }
+    let ready = ready_note(&w.shown(&card));
+    assert!(ready.contains(&words.join(" ")), "{words:?}: {ready}");
+}
+
+/// The refusing half: a documentation change narrows the `--card` run to a set with no `clippy`
+/// and no `test` step, the declared check still runs, and its failure stops the hand-in. The ledger
+/// gets the lease renewal and the run's own `check.run` record, nothing else.
+#[test]
+fn submit_mixed_failing_check_refuses() {
+    let w = World::declaring("echo run >> \"$DECLARED_LOG\"; exit 3");
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    let before = w.dump_minus_renewal();
+
+    let (out, _, declared) = w.submit_real(&card, g);
+    assert_eq!(out.status.code(), Some(1));
+    let v = envelope(&out);
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(message.contains("result=FAIL"), "{message}");
+    assert_eq!(fs::read_to_string(&declared).unwrap(), "run\n", "{message}");
+
+    let words = w.receipt_words();
+    for word in ["selection=card", "fmt=0", "check=3", "result=FAIL"] {
+        assert!(words.iter().any(|w| w == word), "no {word}: {words:?}");
+    }
+    assert_eq!(w.dump_without_events("kind = 'check.run'"), before);
+    assert_eq!(w.dump_minus_renewal().len(), before.len() + 1);
+    assert_eq!(w.renew_events(&card), 1);
 }
 
 /// The submit answer's warnings as one text block.

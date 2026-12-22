@@ -119,3 +119,4 @@ approval:
 - 첫 READY 영수증(`check affected --card`)은 `test_tables=1 stopped_at=test_tables` 로 FAIL 이었어요: 새 테스트 파일 `tests/check_affected_non_rust.rs` 가 상태 폴더 이름을 적는데 `tests/fixtures/state_folder_literals/allow.tsv` 에 행이 없었어요. 표가 알려 준 행(`0`, `3`)을 더했어요.
 - outside-scope: tests/check_affected_touch.rs 1줄 추가, tests/card/card_land_batch_cli.rs 3줄 추가, tests/fixtures/state_folder_literals/allow.tsv 1줄 추가(카드 범위를 `card scope` 로 넓혔고 이유는 카드에 있어요).
 - 돌리지 않은 것: 전체 `cargo test`(리더 몫), 다른 호스트의 실행, Windows 와 Linux. READY 영수증(`check affected --card`)은 이 Result 를 커밋한 뒤 한 번 내요.
+- 대체: 이 SPEC 의 REQ-1, REQ-5 와 D-1 은 `SPEC-20261221-declared-checks-with-rust` 가 대신해요(루트 `Cargo.toml` 과 선언한 `checks` 를 함께 보고 판정해요).
