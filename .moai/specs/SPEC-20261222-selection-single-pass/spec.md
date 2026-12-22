@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261222-selection-single-pass
 title: "테스트 선택이 테스트 본문을 한 번씩만 검색해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-22
+approval: {by: user, at: 2026-12-22, basis: "승인 (Recommended)", digest: "sha256:dcdf81f8c78f04568aeece721c97d661fb0f335fdef13897644a75df6a92ee7e"}
 ---
 
 # 테스트 선택이 테스트 본문을 한 번씩만 검색해요
