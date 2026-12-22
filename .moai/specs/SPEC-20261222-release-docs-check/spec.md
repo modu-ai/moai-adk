@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261222-release-docs-check
 title: "Public releases check the docs site and README"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-22
+approval: {by: user, at: 2026-12-22, basis: "사용자 선택 2026-12-22 리더 채팅 AskUserQuestion: SPEC 승인 (Recommended), D-1~D-7 기본안, 긴급 수정 릴리스도 같은 확인을 거침", digest: "sha256:b8f9ad07a1e54085ec09403d82853fb77a66f2d0a531fd21124d8712d24d6140"}
 ---
 
 # Public releases check the docs site and README
