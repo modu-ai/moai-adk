@@ -54,6 +54,19 @@ const CLAUDE: &[ModelRow] = &[
         id: "claude-fable-5-2",
         efforts: FIVE_EFFORTS,
     },
+    // Opus 5.6 and Sonnet 5.6 offer the five efforts and think always, so no thinking setting
+    // goes with them (https://platform.claude.com/docs/en/build-with-claude/effort, read
+    // 2026-12-22). Claude Code runs them from 2.1.354 (https://code.claude.com/docs/en/model-config,
+    // read 2026-12-22). They are listed last so a numbered answer on the question screen keeps
+    // naming the same model; no default moved.
+    ModelRow {
+        id: "claude-opus-5-6",
+        efforts: FIVE_EFFORTS,
+    },
+    ModelRow {
+        id: "claude-sonnet-5-6",
+        efforts: FIVE_EFFORTS,
+    },
 ];
 // SPEC-20261123-glm-54-followups D-1, D-2, D-4: the 5.4 id carries the `zai/` prefix and the `[1m]`
 // marker, so that the id the launcher passes (the prefix removed) is the text of its alias values;
