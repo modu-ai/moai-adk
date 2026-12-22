@@ -114,3 +114,17 @@ none: 테스트 배치와 nextest 설정만 바뀌어요. 제품을 쓰는 사�
 | D-1 | 묶음을 slow 그룹에 남겨 제한 180초를 유지해요. 선례 99812e0f5a처럼 fast로 옮기면 제한이 300초로 느슨해져서 고르지 않았어요 | 리더 요청(제한을 늘리지 않음) | 필터에서 이름을 빼요 |
 | D-2 | 묶음 8개, 묶음 안은 순서대로 한 호출씩 | 묶음 하나가 nextest 자리 하나만큼만 CPU를 써서 시간이 예측돼요. 구간 3개씩이면 unreplayed 2개가 한 묶음을 비우지 못해요 | 상수 하나와 이름 목록을 바꿔요 |
 | D-3 | 0건 보호를 묶음마다 둬요 | 테스트 프로세스끼리 상태를 나누지 않고 "모두 unreplayed"를 잡아요 | 보호 호출을 지워요 |
+
+## Result
+
+코드 head `ad91c0aeb5`(base `a843861f03`)에서 이 Mac으로 확인한 결과예요(2026-12-22, 로그 `target/daniel/verify.log`, `green.log`, `mutants.log`). Linux에서는 실행하지 않았어요.
+
+- AC-1 met: `past_failure_shards_hold_every_range_once` 1건 통과. 묶음 배정에서 구간 하나를 빼면 exit 101로 실패해요.
+- AC-2 met: `samples_a_shard_that_replays_nothing_fails` 1건 통과. 0건 보호를 지우면 exit 101로 실패해요.
+- AC-3 met: slow 프로필에서 8건 통과, 구간 기록 24줄, 묶음 8개 모두 `replayed=3 unreplayed=0`, 케이스 합 59.
+- AC-4 met: `check_affected_test_phases` 13건 통과.
+- AC-5 met: `.config/nextest.toml`은 테스트 이름 세 줄과 `success-output` 블록의 filter·주석만 바뀌었어요. `past-failures.tsv`, `src/`, `Cargo.toml`, `.github/`는 diff가 없어요.
+- AC-6 met: 나누기 전 테스트 1개 81.1초(부하 평균 38~60). 나눈 뒤 가장 느린 묶음 34.7초(slow 프로필, 부하 평균 32→62, 전체 46.2초). 다른 테스트 파일 둘과 함께 돌린 기본 프로필에서는 41.7초(부하 평균 36→69). 부하가 같지 않으니 배율은 어림이에요.
+- AC-7 not_run: Linux land gate에서 묶음별 시간은 랜딩 때 리더가 읽어요.
+- 추가: `samples_a_shard_that_misses_a_failing_test_fails_and_names_it`는 빠진 실패 테스트를 이름으로 잡아요. 그 검사를 지우면 exit 101로 실패해요.
+- 알려진 한계: 전체 CPU 일은 줄지 않았고 테스트 하나의 시간만 짧아졌어요. 구간 13·17의 head는 원격에 없어서 러너에서는 unreplayed일 것으로 봐요(CI 로그로 확인하지 않았어요). Windows에서는 실행하지 않았어요.
