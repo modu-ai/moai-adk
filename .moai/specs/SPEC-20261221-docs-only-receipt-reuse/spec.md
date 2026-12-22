@@ -4,7 +4,7 @@ title: "문서만 바뀐 head는 앞 head의 카드 체크 receipt를 그대로 
 status: approved
 revision: 2
 created: 2026-12-21
-branch: spec/docs-only-receipt-reuse-20261221
+branch: spec/docs-receipt-runner-row-20261222
 approval: {by: user, at: 2026-12-21, basis: "사용자 선택 2026-12-21 리더 채팅 AskUserQuestion: docs-only-receipt-reuse rev 2 '승인 (Recommended)' — REQ-15·AC-9·D-7 묶음 크기를 코드대로 2~8로 정정, lean-checks 본문 2~4장도 2~8", digest: "sha256:e56d9f60b3e21d7f3e9e558019b94ffdfdcc0a8350aea8cc4e9c5a9c1dd2c98e"}
 ---
 

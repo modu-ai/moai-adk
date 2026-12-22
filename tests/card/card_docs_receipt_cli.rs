@@ -1,11 +1,14 @@
 //! SPEC-20261221-docs-only-receipt-reuse: a head that changes only documents stands on the
 //! card-set receipt of an earlier head. The tests run the real binary and the readers on
-//! throwaway git repositories (no user state): the earlier receipt is a hand-written summary
-//! line in the repository's own `target/` folder, as a lane's `check affected` run leaves it.
+//! throwaway git repositories and a throwaway home (no user state): the earlier receipt is a
+//! summary line in the repository's own `target/` folder, with the ledger row of the runner when
+//! it stands for a run that happened, as a lane's `check affected` run leaves both.
 #![cfg(unix)]
 
 use crate::common::MOAI_BIN;
+use moai_cli::card::land::runner_row;
 use moai_cli::card::ready_receipt_docs::{docs_range, line_for, verify_line, MAX_HOPS};
+use moai_cli::ledger;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,10 +62,16 @@ fn write_receipt(root: &Path, head: &str, line: &str) {
     fs::write(dir.join("summary.txt"), format!("{line}\n")).unwrap();
 }
 
+/// The profile that gives the fixture a project id, so the home's ledger holds its runner rows.
+const PROFILE: &str =
+    "{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+     \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"]}";
+
 /// A repository with a base commit, a code commit `earlier` that has a card-set receipt, and the
 /// room for docs commits above it.
 struct Repo {
     dir: tempfile::TempDir,
+    home: tempfile::TempDir,
     base: String,
     earlier: String,
 }
@@ -70,8 +79,11 @@ struct Repo {
 impl Repo {
     fn new() -> Repo {
         let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
         let p = dir.path();
+        ledger::register(home.path(), "demo").unwrap();
         git(p, &["init", "-q", "-b", "main"]);
+        put(p, moai_cli::project_state!("project.yaml"), PROFILE);
         put(p, ".gitignore", "target/\n");
         put(
             p,
@@ -86,12 +98,30 @@ impl Repo {
         let base = commit(p, "base");
         put(p, "src/lib.rs", "pub fn a() { let _ = 1; }\n");
         let earlier = commit(p, "code");
-        write_receipt(p, &earlier, &pass_line(&base, &earlier));
-        Repo { dir, base, earlier }
+        let r = Repo {
+            dir,
+            home,
+            base,
+            earlier,
+        };
+        r.ran(&r.earlier, &pass_line(&r.base, &r.earlier));
+        r
     }
 
     fn path(&self) -> &Path {
         self.dir.path()
+    }
+
+    /// The receipt of a run of `head`: the summary file and the runner's ledger row.
+    fn ran(&self, head: &str, line: &str) {
+        write_receipt(self.path(), head, line);
+        let answer = runner_row::record(
+            self.path(),
+            self.home.path(),
+            &folder(self.path(), head),
+            line,
+        );
+        assert_eq!(answer["written"], Value::Bool(true), "{answer}");
     }
 
     /// A docs commit above `parent` (checked out first) that writes `files`, and the line of its
@@ -298,6 +328,37 @@ fn the_dangerous_paths_each_refuse_in_a_throwaway_repo() {
     assert!(verify_line(r.path(), &at, &line, &head).is_err());
 }
 
+/// The writer stands only on a receipt a run wrote (C-1160 repair): a hand-written line, or a
+/// line that is no card-set result, is never reused, at the first docs commit or a later one.
+#[test]
+fn the_real_command_reuses_only_a_card_set_receipt_a_run_wrote() {
+    // A card-set line by hand, with no runner row: the card check runs.
+    let r = Repo::new();
+    let base = r.base.clone();
+    let hand = r.docs_commit(&[("src/lib.rs", "pub fn c() {}\n")]);
+    write_receipt(r.path(), &hand, &pass_line(&base, &hand));
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{hand}..{head}"));
+    assert!(!opens(&line), "{line}");
+
+    // A run's line that is no card-set result (no `selection=card`): the card check runs.
+    let r = Repo::new();
+    let full = pass_line(&r.base, &r.earlier).replace(" selection=card card_rule=2", "");
+    r.ran(&r.earlier, &full);
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+
+    // The receipt of a run: reused, and again above the reused line.
+    let r = Repo::new();
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
+    assert!(opens(&line), "{line}");
+    let again = r.docs_commit(&[("docs/a.md", "b\n")]);
+    let line = run_in(&r, &format!("{head}..{again}"));
+    assert!(opens(&line), "{line}");
+}
+
 // ---- the real command in a throwaway repository (SPEC AC-7, criterion 2 of the card) ---------------
 
 /// A folder of fake `cargo` and `rustfmt` that exit 0, in front of the system's `git`, and a slot
@@ -326,14 +387,23 @@ fn fakes() -> (tempfile::TempDir, String, tempfile::TempDir) {
 
 /// `moai check affected --card <range>` in `root` with the fakes; the summary line it wrote.
 fn run_real(root: &Path, range: &str) -> String {
-    let (_tools, path, slots) = fakes();
     let home = tempfile::tempdir().unwrap();
+    run_at(home.path(), root, range)
+}
+
+/// [`run_real`] in the fixture, with the home whose ledger holds its runner rows.
+fn run_in(r: &Repo, range: &str) -> String {
+    run_at(r.home.path(), r.path(), range)
+}
+
+fn run_at(home: &Path, root: &Path, range: &str) -> String {
+    let (_tools, path, slots) = fakes();
     let out = Command::new(MOAI_BIN)
         .args(["check", "affected", "--card", range, "--slot-dir"])
         .arg(slots.path())
         .current_dir(root)
         .env("PATH", path)
-        .env("HOME", home.path())
+        .env("HOME", home)
         .env_remove("MOAI_HOME")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CLAUDE_CODE_SESSION_ID")
