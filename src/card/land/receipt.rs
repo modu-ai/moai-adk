@@ -139,7 +139,15 @@ pub(super) fn card_set_receipt(
             .join("target")
             .join(format!("check-affected-{}", short(head)))
             .join("summary.txt");
-        match receipt_text(&path).and_then(|text| judge_line(&text, head)) {
+        // A line that stands on an earlier docs-only run is recomputed from the repository, never
+        // believed (SPEC-20261221-docs-only-receipt-reuse REQ-4, REQ-5).
+        let judged = receipt_text(&path).and_then(|text| {
+            let base = judge_line(&text, head)?;
+            let folder = path.parent().unwrap_or(&path);
+            crate::card::ready_receipt_docs::verify_line(project, folder, &text, head)?;
+            Ok(base)
+        });
+        match judged {
             Ok(base) => {
                 if landcore::is_ancestor(project, &base, head).is_ok_and(|o| o.status.success()) {
                     return Ok((path, base));

@@ -138,3 +138,11 @@ After approval (the card's scope grows by these lines, recorded on the card):
 **서브에이전트 도달.** 호스트가 서브에이전트의 Bash 호출을 프로젝트 훅에 넘기는지 문서를 읽거나 실제 서브에이전트로 돌려 보지 않았어요(`not_run`). 규칙 자체는 역할을 보지 않고, 테스트는 `agent_id`가 든 입력을 덮어요.
 
 **남은 일.** 설치된 훅은 팁보다 늦어요. 그린 팁 설치 뒤 리더가 `.moai/project.yaml`에 선언을 더하고 거절 한 번을 읽어 확인해요(D-4).
+
+- AC-1: met — `profile::tests::deny_python_key_is_validated` 통과 (빈 값·201자·제어 문자 거절, 값을 메시지에 싣지 않음).
+- AC-2: met — `--test hook_no_python_cli`의 선언 없음 테스트와 인자에만 있는 낱말·이웃 도구 케이스(`NOT_RUN`)가 통과해요.
+- AC-3: met — `--test hook_no_python_cli`의 `ac3_*` 테스트가 일반·레인·`agent_id` 입력에서 거절을 보여요.
+- AC-4: met — `ac4_*` 테스트가 `moai-boundary/no-python`과 선언문 노출, 긴 값·비밀 모양 값 처리를 덮어요.
+- AC-5: met — `hook_latency_cli`를 포함한 회귀 146개 통과.
+- AC-6: met — 뮤턴트 A~F 모두 종료 코드 100으로 잡혔어요 (위 표).
+- AC-7: met — `target/c1122/` 던져 둔 프로젝트 둘에서 `moai hook bash-boundary`가 선언이 있으면 deny, 없으면 출력 0바이트를 냈어요. 선언이 켜진 실제 세션의 거절은 not_run이에요 (랜딩 뒤 리더가 재요).

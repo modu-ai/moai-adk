@@ -747,7 +747,7 @@ pub(crate) fn lane_entry_live(
 /// `WorkFlowSettings` refuses unknown fields (`deny_unknown_fields`) until the profile slice of
 /// this SPEC adds `card_check`, so a parsed read would refuse every profile that carries the
 /// key. The raw read keeps this slice working before and after that slice.
-fn card_check_setting(bytes: Option<&[u8]>) -> (bool, Option<String>) {
+pub(crate) fn card_check_setting(bytes: Option<&[u8]>) -> (bool, Option<String>) {
     let Some(value) = bytes.and_then(|b| serde_json::from_slice::<Value>(b).ok()) else {
         return (false, None);
     };
@@ -772,7 +772,7 @@ fn card_check_setting(bytes: Option<&[u8]>) -> (bool, Option<String>) {
 /// reading only that path would never see `card_check`. Only when `.moai/project.yaml` is absent
 /// does the state folder's own resolution decide, as before. The resolution itself is not changed
 /// here: other commands depend on it.
-fn profile_bytes(project: &Path) -> Option<Vec<u8>> {
+pub(crate) fn profile_bytes(project: &Path) -> Option<Vec<u8>> {
     fs::read(
         project
             .join(crate::state_root::MOAI_DIR)

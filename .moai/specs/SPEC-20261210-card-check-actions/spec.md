@@ -99,6 +99,16 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1430
 - REQ-4: run이 끝나거나 대기가 멈추면 푸시한 브랜치를 지워요. 실측 뒤 `git ls-remote --heads origin 'candidate/*'`가 비어 있어요.
 - REQ-5: 워크플로 파일이 푸시한 트리에 없거나 run이 없거나 수신증이 쓸 수 없거나 GitHub에 닿지 않거나 시간이 넘으면 이유를 말하고 로컬 `check affected --card`로 폴백해요(세션 id 제거). PASS는 수신증이 있을 때만 나가요.
 - REQ-6: CLAUDE.md Flow 5·Verify와 `next-flow.md`가 결정 199와 같게 바뀌었고 `source-manifest.json`의 sha256도 맞췄어요(텍스트 테스트 `repo_claude_md`).
-- REQ-7: `work_flow.card_check: local|actions`(기본 local)를 `src/profile.rs`가 검증해요. 이 저장소의 `.moai/project.yaml`에는 설치된 구버전이 알 수 없는 키로 프로필을 거절하므로, 새 moai 설치 뒤 한 줄로 켜요(리더 소관).
+- REQ-7: `work_flow.card_check: local|actions`(기본 local)를 `src/profile.rs`가 검증해요. 이 저장소의 `.moai/project.yaml`에는 설치된 구버전이 알 수 없는 키로 프로필을 거절하므로, 새 moai 설치 뒤 한 줄로 켜요(리더 소관). 후속 카드 C-1157: 레인의 candidate/** 푸시 예외도 이 설정을 따라요 — `lane_push_guard`가 `card_check_setting`(`src/card/ci_check.rs`)을 읽어, `actions`가 아닌 프로젝트(키 없음·`local`·프로필 없음)는 레인의 candidate/** 푸시도 이유와 함께 거절하고(`LANE_PUSH_LOCAL`), `actions`는 그대로 허용해요. 다른 푸시의 거절과 레인이 아닌 세션 판정은 무변경이에요. 테스트: `tests/hook_lane_push_cli.rs` `a_lane_candidate_push_is_allowed_only_when_card_check_is_actions`(실제 훅 실행, 세 경우)와 `src/hook_guards.rs` `lane_candidate_push_needs_the_actions_setting`. guard-mutant 2건 exit 101.
+- REQ-8: `/moai project` 질문 행(`skills/moai/references/internal/interview.md` Card check on Actions)과 호출 지점(`skills/moai/workflows/project.md`)이 SPEC-20261218-project-team-mode로 들어와 있고 `tests/project_team_mode.rs` `interview_lists_actions_row`가 고정해요.
+
+AC 결과:
+
+- AC-1: met — 실제 푸시 세 번의 run 48577420036, 48583855692, 48593161832가 candidate.yml을 시작해 카드 검사를 돌렸어요(C-960 READY 보충 노트 14392).
+- AC-2: met — `build_receipt`가 `runner=actions-linux` 수신증을 `target/check-affected-<head12>/summary.txt`에 쓰고 `card submit`이 읽어요(`tests/card/card_ci_check_cli.rs`).
+- AC-3: met — `tests/hook_lane_push_cli.rs` 4건이 통과했고(exit 0) guard-mutant 2건이 exit 101이에요(`target/c1157/mutants.txt`). 앞선 10건은 C-960 READY 노트에 있어요.
+- AC-4: met — 실행 뒤 `git ls-remote --heads origin 'candidate/*'`가 비었어요(C-960 노트 14392).
+- AC-5: met — 폴백은 `fallback_from_actions` 계열 테스트가, 옵트인은 `a_project_whose_card_check_is_not_actions_refuses_the_command`와 `lane_candidate_push_needs_the_actions_setting`·`a_lane_candidate_push_is_allowed_only_when_card_check_is_actions`가 고정해요.
+- AC-6: met — `repo_claude_md`·`next_flow_skill_scan` 텍스트 테스트와 `interview_lists_actions_row`가 통과해요(C-960 READY 노트 14391).
 
 남은 위험: git alias나 `git config`로 원격을 바꾸는 우회는 클라이언트 훅으로 완전히 막을 수 없어요. 근본 해결은 원격 쪽 규칙(브랜치 보호·rulesets)이에요.

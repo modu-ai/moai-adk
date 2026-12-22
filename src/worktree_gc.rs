@@ -940,7 +940,16 @@ const DISPOSABLE_RULES: &[(&str, Match)] = &[
         Match::Folder("target/hook-bash-boundary-tests/"),
     ),
     ("nextest_git_bin", Match::Folder("target/.nextest-git-bin/")),
+    // Stand-in tools `check affected` writes for its Windows run, and the editor's cargo check
+    // output: both are made again by the next run (SPEC-20261221-gc-plan-merged-clean REQ-6).
+    (
+        "windows_stand_ins",
+        Match::Folder("target/windows-stand-ins/"),
+    ),
+    ("flycheck_cache", Match::Folder("target/flycheck0/")),
     ("astro_cache", Match::Folder("docs-site/.astro/")),
+    // The built site: `docs-site` builds it again.
+    ("docs_site_dist", Match::Folder("docs-site/dist/")),
     (
         "check_flaky_log",
         Match::File(".moai/local/check-flaky.jsonl"),
@@ -971,6 +980,15 @@ fn disposable_rule(shown: &str) -> Option<&'static str> {
         };
         hit.then_some(*name)
     })
+}
+
+/// One entry below a disposable folder: a regular file, or — only under the rule
+/// `nextest_git_bin`, whose folder holds a link to the real `git` — a link, judged by its own
+/// metadata and never followed (SPEC-20261221-gc-plan-merged-clean REQ-2, REQ-3). A link under
+/// any other rule, and a special file under every rule, is not disposable.
+fn disposable_entry_ok(path: &Path, rule: &str) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|m| m.is_file() || (rule == "nextest_git_bin" && m.file_type().is_symlink()))
 }
 
 /// A `target/` entry that is a lane's own temporary folder: `agent-9`, `agent9`, `lane-3`.
@@ -1125,10 +1143,10 @@ pub(crate) fn ignored_split(
             let files = walk_files(dir, &mut seen, &mut inner_marks)?;
             let whole = inner_marks.is_empty()
                 && files.iter().all(|f| {
-                    fs::symlink_metadata(f).is_ok_and(|m| m.is_file())
-                        && f.strip_prefix(wt).ok().is_some_and(|rel| {
-                            disposable_rule(&rel.to_string_lossy().replace('\\', "/")).is_some()
-                        })
+                    f.strip_prefix(wt).ok().is_some_and(|rel| {
+                        disposable_rule(&rel.to_string_lossy().replace('\\', "/"))
+                            .is_some_and(|rule| disposable_entry_ok(f, rule))
+                    })
                 });
             if whole {
                 rules.push(folder_rule);
@@ -1218,7 +1236,7 @@ fn disposable_split(
     };
     let mut all = split.kept.clone();
     all.extend(split.disposed.iter().cloned());
-    if !all.is_empty() && evidence_moves(wt, &all, reports, primary, tip).is_some() {
+    if !all.is_empty() && evidence_moves(wt, &all, reports, primary, tip, true).is_some() {
         split.kept = all;
         split.disposed.clear();
         split.disposed_newest = None;
@@ -1231,7 +1249,7 @@ fn disposable_split(
     let (receipts, rest): (Vec<String>, Vec<String>) = split.kept.iter().cloned().partition(|e| {
         e.strip_prefix("target/check-affected-")
             .is_some_and(short_hash)
-            && evidence_kind(wt, e, primary, tip).is_some()
+            && evidence_kind(wt, e, primary, tip, false).is_some()
     });
     if receipts.is_empty() || !rest.is_empty() {
         return Some(split);
@@ -1309,6 +1327,33 @@ fn is_receipt_summary(text: &str, head12: &str) -> bool {
             .is_some_and(|verdict| !verdict.is_empty())
 }
 
+/// The labels a `submit-<12hex>` gate log of any generation may carry
+/// (SPEC-20261221-gc-plan-merged-clean REQ-4): read from the file names of the earlier forms,
+/// never from their contents. A label the table does not list keeps the folder a human entry.
+const SUBMIT_GATE_LABELS: &[&str] = &[
+    "diff_check",
+    "fmt",
+    "ops_rustfmt",
+    "tables",
+    "trailers",
+    "check_affected",
+];
+
+/// Files an earlier `check affected` generation left beside its step logs: the per-OS result
+/// notes of the Actions run. Real files only.
+const EARLIER_RECEIPT_FILES: &[&str] = &["os-windows.txt", "os-macos.txt", "os-linux.txt"];
+
+/// Whether `name` is `NN-<label>.log` of a listed submit gate label, `NN` two digits.
+fn is_submit_gate_log(name: &str) -> bool {
+    let Some((num, rest)) = name.split_once('-') else {
+        return false;
+    };
+    let Some(label) = rest.strip_suffix(".log") else {
+        return false;
+    };
+    num.len() == 2 && num.bytes().all(|b| b.is_ascii_digit()) && SUBMIT_GATE_LABELS.contains(&label)
+}
+
 /// One entry a genuine receipt folder may hold (REQ-1): a step log `NN-<label>.log` — the
 /// name `check affected` writes, a two-digit position and a lowercase label (letters,
 /// digits, underscores; the writer maps `:` and `/` to `_`), the `summary.txt` the word
@@ -1322,7 +1367,11 @@ fn is_receipt_child(entry: fs::DirEntry) -> bool {
     };
     let name = entry.file_name();
     let name = name.to_string_lossy();
-    if name == "summary.txt" || name == "heavy-slot.log" || name == "flaky.txt" {
+    if name == "summary.txt"
+        || name == "heavy-slot.log"
+        || name == "flaky.txt"
+        || EARLIER_RECEIPT_FILES.contains(&name.as_ref())
+    {
         return real(true);
     }
     if name == "windows-stand-ins" {
@@ -1339,7 +1388,7 @@ fn is_receipt_child(entry: fs::DirEntry) -> bool {
         && !label.is_empty()
         && label
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
         && real(true)
 }
 
@@ -1349,7 +1398,13 @@ fn is_receipt_child(entry: fs::DirEntry) -> bool {
 /// (`schema_version` 1, a `findings` array); a `submit-<12hex>` folder when its commit is an
 /// ancestor of the integration `tip` and the folder holds exactly the five gate logs.
 /// `primary` is the primary checkout, for that ancestor test ([`merged`]).
-fn evidence_kind(wt: &Path, rel: &str, primary: &Path, tip: &str) -> Option<&'static str> {
+fn evidence_kind(
+    wt: &Path,
+    rel: &str,
+    primary: &Path,
+    tip: &str,
+    notes: bool,
+) -> Option<&'static str> {
     let name = rel.strip_prefix("target/")?;
     if name.contains('/') {
         return None; // preserved `target/` entries are direct children; a deeper path is human
@@ -1365,12 +1420,16 @@ fn evidence_kind(wt: &Path, rel: &str, primary: &Path, tip: &str) -> Option<&'st
             return None;
         }
         let summary = dir.join("summary.txt");
-        if !fs::symlink_metadata(&summary).is_ok_and(|m| m.is_file()) {
-            return None;
-        }
-        let bytes = fs::read(&summary).ok()?;
-        let text = String::from_utf8_lossy(&bytes);
-        if !is_receipt_summary(&text, head12) {
+        if fs::symlink_metadata(&summary).is_ok_and(|m| m.is_file()) {
+            let bytes = fs::read(&summary).ok()?;
+            let text = String::from_utf8_lossy(&bytes);
+            if !is_receipt_summary(&text, head12) {
+                return None;
+            }
+        } else if merged(primary, head12, tip) != Some(true) {
+            // An earlier generation wrote no summary: the head the folder names must be on the
+            // integration line, where its checked work is, and no other record is read
+            // (SPEC-20261221-gc-plan-merged-clean REQ-4).
             return None;
         }
         fs::read_dir(&dir)
@@ -1391,27 +1450,40 @@ fn evidence_kind(wt: &Path, rel: &str, primary: &Path, tip: &str) -> Option<&'st
         if !short_hash(head12) || merged(primary, head12, tip) != Some(true) {
             return None;
         }
-        let gates = [
-            "01-diff_check.log",
-            "02-fmt.log",
-            "03-ops_rustfmt.log",
-            "04-tables.log",
-            "05-trailers.log",
-        ];
+        // The five gate logs of today and the earlier forms of the same record: a gate log is
+        // `NN-<label>.log` with a label the table lists, every entry a real file, at least one
+        // (SPEC-20261221-gc-plan-merged-clean REQ-4, REQ-5).
         let mut have = 0usize;
         for e in fs::read_dir(&dir).ok()?.flatten() {
             let real_file = fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_file());
-            let named = e.file_name();
-            if !real_file || !gates.iter().any(|g| named == *g) {
+            if !real_file || !is_submit_gate_log(&e.file_name().to_string_lossy()) {
                 return None;
             }
             have += 1;
         }
-        // Names in one folder are unique, so five shape-matching entries are the five gates.
-        (have == gates.len()).then_some("submit")
+        (have > 0).then_some("submit")
+    } else if notes && disposable_rule(&format!("target/{name}/x")).is_none() {
+        // SPEC-20261221-gc-plan-merged-clean REQ-9: only the removal preview of an ancestor-merged
+        // worktree asks for this class. A folder no rule names is a lane's notes and logs: moved
+        // whole to the reports folder like the other evidence, never deleted, and only when it is
+        // plain files and folders — a link, a special file or a `.git` inside keeps it human. A
+        // folder a disposable rule names is that rule's, deleted and never moved.
+        lane_notes_folder(&dir).then_some("lane_notes")
     } else {
         None
     }
+}
+
+/// Whether `dir` holds only real files and folders, no `.git` mark, and few enough of them to
+/// be walked ([`IGNORED_FILE_LIMIT`]). Nothing is followed and nothing is read.
+fn lane_notes_folder(dir: &Path) -> bool {
+    let (mut seen, mut marks) = (0usize, Vec::new());
+    walk_files(dir.to_path_buf(), &mut seen, &mut marks).is_some_and(|files| {
+        marks.is_empty()
+            && files
+                .iter()
+                .all(|f| fs::symlink_metadata(f).is_ok_and(|m| m.is_file()))
+    })
 }
 
 /// The project's reports folder, from the plan's own `home` when the caller gave one and the
@@ -1436,12 +1508,13 @@ fn evidence_moves(
     reports: Option<&Path>,
     primary: &Path,
     tip: &str,
+    notes: bool,
 ) -> Option<Vec<EvidenceMove>> {
     let reports = reports?;
     let folder = wt.file_name()?.to_str()?;
     let mut out = Vec::with_capacity(kept.len());
     for rel in kept {
-        let kind = evidence_kind(wt, rel, primary, tip)?;
+        let kind = evidence_kind(wt, rel, primary, tip, notes)?;
         let destination = reports.join("worktree-evidence").join(folder).join(rel);
         out.push(EvidenceMove {
             kind,
@@ -2337,6 +2410,7 @@ pub fn plan_settled(
                         evidence_reports.as_deref(),
                         &primary,
                         &tip,
+                        disposable,
                     )
                     .filter(|_| !ignored_kept.is_empty())
                     {
@@ -2540,7 +2614,14 @@ pub fn plan_settled(
         .iter()
         .filter_map(|c| c["trim_bytes"].as_u64())
         .sum();
-    Ok(json!({
+    // SPEC-20261221-gc-plan-merged-clean REQ-1: the trim plan only trims, so a worktree it lists as
+    // `skip` with `no_build_output` alone is not judged for removal here. The block counts them and
+    // names the command that does; it sits outside the candidates and the digest.
+    let skipped_no_build_output = candidates
+        .iter()
+        .filter(|c| c["action"] == "skip" && c["reasons"] == json!(["no_build_output"]))
+        .count();
+    let mut answer = json!({
         "schema_version": 1,
         "integration_ref": integration_ref,
         "integration_tip": tip,
@@ -2563,7 +2644,15 @@ pub fn plan_settled(
         "apply": "worktree-gc-apply with this plan_digest and a permission reference; on this machine the leader runs it only after the user confirms. card land runs the same apply for the landed card's own worktrees, without that confirmation step",
         "network": "disabled",
         "writes": false,
-    }))
+    });
+    if !pace.remove_place {
+        answer["removal_route"] = json!({
+            "command": "worktree-remove-plan",
+            "skipped_no_build_output": skipped_no_build_output,
+            "note": "this plan only trims build output; worktree-remove-plan judges a merged, clean worktree for removal",
+        });
+    }
+    Ok(answer)
 }
 
 fn validate_permission(permission: &str) -> Result<()> {
@@ -2830,12 +2919,12 @@ fn removal_file_refusal(
     // apply never takes the table, as its plan never does), a plan that named evidence moves read
     // every kept entry as evidence, so it used none, and the worktree is still an ancestor of the
     // tip.
-    let disposable = removal_preview
-        && planned.is_empty()
+    let ancestor_of_tip = removal_preview
         && primary.zip(tip).is_some_and(|(p, t)| {
             git_out(wt, &["rev-parse", "HEAD"])
                 .is_some_and(|head| merged(p, head.trim(), t) == Some(true))
         });
+    let disposable = ancestor_of_tip && planned.is_empty();
     let split = primary.and_then(|p| {
         if disposable {
             disposable_split(wt, p, &preserved, tip, reports, skip_install)
@@ -2846,7 +2935,15 @@ fn removal_file_refusal(
     match (census(wt), split) {
         (Some((0, _, _)), Some(split)) if split.kept.is_empty() => {}
         (Some((0, _, _)), Some(split))
-            if evidence_only_now(wt, &split.kept, planned, primary, tip, reports) => {}
+            if evidence_only_now(
+                wt,
+                &split.kept,
+                planned,
+                primary,
+                tip,
+                reports,
+                ancestor_of_tip,
+            ) => {}
         (Some(_), Some(_)) => return Some("files_outside_build_output"),
         _ => return Some("file_census_unknown"),
     }
@@ -2863,6 +2960,7 @@ fn evidence_only_now(
     primary: Option<&Path>,
     tip: Option<&str>,
     reports: Option<&Path>,
+    notes: bool,
 ) -> bool {
     let (Some(primary), Some(tip)) = (primary, tip) else {
         return false;
@@ -2874,7 +2972,8 @@ fn evidence_only_now(
     let mut planned_sorted: Vec<&str> = planned.iter().map(String::as_str).collect();
     kept_sorted.sort_unstable();
     planned_sorted.sort_unstable();
-    kept_sorted == planned_sorted && evidence_moves(wt, kept, reports, primary, tip).is_some()
+    kept_sorted == planned_sorted
+        && evidence_moves(wt, kept, reports, primary, tip, notes).is_some()
 }
 
 /// The re-check `apply` runs right before it acts on one entry: only a `remove` asks for the

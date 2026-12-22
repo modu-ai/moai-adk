@@ -291,12 +291,6 @@ impl Proofs {
                 "the reservation records no worktree",
             ));
         };
-        let reserved = std::fs::canonicalize(reserved).map_err(|e| {
-            refuse(
-                "other_worktree",
-                format!("the worktree the reservation records cannot be resolved: {e}"),
-            )
-        })?;
         let Some(running) = lane_registry::worktree_of(req.running_dir) else {
             return Err(refuse(
                 "other_worktree",
@@ -309,7 +303,15 @@ impl Proofs {
                 format!("the registry entry `{}` records no worktree", mine.name),
             ));
         }
-        if reserved.to_str() != Some(running.as_str()) {
+        // The recorded path is resolved and compared with the running one through the one
+        // path comparison (SPEC-20261221-adopt-windows-path REQ-3, REQ-4).
+        let same = lane_registry::resolves_to(reserved, &running).map_err(|e| {
+            refuse(
+                "other_worktree",
+                format!("the worktree the reservation records cannot be resolved: {e}"),
+            )
+        })?;
+        if !same {
             return Err(refuse(
                 "other_worktree",
                 "the reservation records another worktree than the running one",

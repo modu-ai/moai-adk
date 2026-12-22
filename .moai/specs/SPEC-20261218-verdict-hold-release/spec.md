@@ -132,3 +132,18 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - "노트가 기준 N을 이름한다"는 노트 본문에 N과 같은 숫자열이 있다는 뜻이고 `--withdraw`와 같은 규칙이에요. 그래서 노트에 든 날짜 같은 숫자도 일치할 수 있어요.
 - 답 JSON에 `released_holds` 필드가 더해졌어요.
 - 이름하지 않은 보류의 거절 메시지 끝에 `--release-hold`를 안내하는 힌트가 붙어요(REQ-12).
+
+### C-1156 후속: 같은 호출의 `--met`도 Met 증거예요 (REQ-7)
+
+사용자가 2026-12-21에 "수정 받아들이기"를 골랐고, USER-DECISION 노트 15877에 적혔어요. REQ 본문과 승인 digest는 바뀌지 않았어요. 바뀐 것은 REQ-7을 읽는 방식이에요.
+
+- REQ-7 해석: "기준 N이 `evidence_ref`와 함께 `met`이면"의 met 증거에는 레저에 이미 있는 met뿐 아니라 같은 `card finish` 호출의 비어 있지 않은 `--met N=REF`도 들어가요. 관문은 REQ-3의 USER-DECISION 노트예요. 그래서 USER-DECISION 노트와 같은 호출의 `--met`이 있으면 리뷰어 세션이 살아 있어도 보류가 풀려요.
+- 결과: 닫는 호출은 열린 기준마다 `--met`을 주어야 하므로, Ended 경로(REQ-5·6)는 닫는 호출에서 더는 쓰이지 않아요. 코드에는 남아 있고, 판정 순서는 레저의 met → 끝난 리뷰어 증명 → 같은 호출의 `--met`이라서 앞의 경우가 이름하는 경로(`met`, `ended`)는 그대로예요.
+- 이유: 예약이 끝난 review 카드는 `card criterion`을 쓸 수 없고, 옛 리뷰어 세션은 호스트 기록과 레지스트리 흔적이 지워져 끝났다는 증명이 안 돼요. 그래서 2026-12-20에 C-945·C-952·C-1081을 닫지 못했어요.
+- 고친 곳: `src/ledger/workflow.rs`의 `release_holds`가 `met: &[(i64, String)]`를 받아요. REQ-2(리더 전용), REQ-3(USER-DECISION 노트), REQ-8(증거 없음 거절), REQ-9(닫는 호출만), REQ-10(`--withdraw`와 함께 금지)은 그대로예요.
+- 새 테스트: `closes_a_review_card_without_a_reservation_on_the_same_calls_met`. 예약이 `released`인 review 카드가 한 호출로 닫히고, 그 기준의 `--met`이 없으면 "closes the card"로, USER-DECISION이 아닌 노트면 거절되며, 거절마다 레저 덤프가 그대로예요.
+- 고친 기존 테스트 두 개(삭제 없음):
+  - `refuses_without_leader_note_hold_or_evidence`(AC-4): 리뷰어가 살아 있거나 다른 PASS가 없는 보류에 `--met 2`를 같이 주고 "no release evidence" 거절을 기대했어요. 이제 그 `--met`이 증거라서 풀리는 것이 맞아요. 그래서 `--met 2` 없이 부르고 "closes the card" 거절을 기대해요.
+  - `refuses_when_git_cannot_show_containment`(AC-5): 같은 이유로 `attempt`가 `--met 2`를 빼고 "closes the card" 거절을 기대해요.
+- 남은 범위: Ended 증명(포함 관계, 다른 PASS)의 거절 검사는 이제 "아무것도 닫지 않는 호출" 거절로만 보여요.
+- 확인: `cargo test --test card card_finish_release_hold`가 7 passed(exit 0)예요.

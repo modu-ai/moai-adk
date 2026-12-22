@@ -442,7 +442,46 @@ pub fn dropped_by(
 
 /// The `Moai-Spec` trailers of the commits reachable from `tip`, newest first, in one pass: each
 /// SPEC id with the newest commit that names it, and whether the pass stopped at the limit.
+///
+/// The pass is cached by tip (C-1158, criterion 5 of C-507): the answer of one tip is kept in the
+/// project's local cache folder, and a tip that moved forward reads only the commits it added. The
+/// answer is the one a full pass would give.
 fn trailer_commits(project: &Path, tip: &str) -> Result<(BTreeMap<String, String>, bool), String> {
+    let pass = match read_trailer_cache(project) {
+        Some((cached_tip, cached)) if cached_tip == tip => cached,
+        Some((cached_tip, cached)) => {
+            let pass = match trailer_pass_since(project, tip, &cached_tip, &cached) {
+                Some(pass) => pass,
+                None => trailer_pass_full(project, tip)?,
+            };
+            write_trailer_cache(project, tip, &pass);
+            pass
+        }
+        None => {
+            let pass = trailer_pass_full(project, tip)?;
+            write_trailer_cache(project, tip, &pass);
+            pass
+        }
+    };
+    Ok((
+        pass.found
+            .into_iter()
+            .map(|(spec, (sha, _))| (spec, sha))
+            .collect(),
+        pass.commits >= COMMIT_LIMIT,
+    ))
+}
+
+/// One trailer pass: for each SPEC id the newest commit that names it and that commit's place in
+/// the pass (0 is the newest commit), and how many commits the pass read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TrailerPass {
+    found: BTreeMap<String, (String, usize)>,
+    commits: usize,
+}
+
+/// The whole pass over the last [`COMMIT_LIMIT`] commits reachable from `tip`.
+fn trailer_pass_full(project: &Path, tip: &str) -> Result<TrailerPass, String> {
     let out = landcore::log_spec_trailers(project, tip, COMMIT_LIMIT)?;
     if !out.status.success() {
         return Err(format!(
@@ -450,15 +489,71 @@ fn trailer_commits(project: &Path, tip: &str) -> Result<(BTreeMap<String, String
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(parse_trailers(&String::from_utf8_lossy(&out.stdout)))
+    Ok(parse_pass(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// The pass of `tip` from the pass of `cached_tip`, which must be an ancestor of `tip`: only the
+/// commits `cached_tip..tip` are read. `None` when the cache cannot be used (the old tip is not an
+/// ancestor or git cannot say), and the caller reads the whole pass.
+fn trailer_pass_since(
+    project: &Path,
+    tip: &str,
+    cached_tip: &str,
+    cached: &TrailerPass,
+) -> Option<TrailerPass> {
+    let inside = landcore::is_ancestor(project, cached_tip, tip).ok()?;
+    if !inside.status.success() {
+        return None;
+    }
+    // The same log as the whole pass, over the range `cached_tip..tip` in place of the tip.
+    let range = format!("{cached_tip}..{tip}");
+    let out = landcore::log_spec_trailers(project, &range, COMMIT_LIMIT).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(extend_pass(
+        parse_pass(&String::from_utf8_lossy(&out.stdout)),
+        cached,
+    ))
+}
+
+/// The pass `added` (the commits a tip gained) in front of the pass `old` of the tip before: the
+/// added commits come first, and an old commit moves back by their number and drops out once it
+/// is [`COMMIT_LIMIT`] places or more from the newest.
+fn extend_pass(added: TrailerPass, old: &TrailerPass) -> TrailerPass {
+    let shift = added.commits;
+    let mut found = added.found;
+    for (spec, (sha, place)) in &old.found {
+        let place = place + shift;
+        if place < COMMIT_LIMIT && !found.contains_key(spec) {
+            found.insert(spec.clone(), (sha.clone(), place));
+        }
+    }
+    TrailerPass {
+        found,
+        commits: (old.commits + shift).min(COMMIT_LIMIT),
+    }
 }
 
 /// The lines of one trailer pass as SPEC id to newest commit, and whether there were
 /// [`COMMIT_LIMIT`] of them.
+#[cfg(test)]
 fn parse_trailers(output: &str) -> (BTreeMap<String, String>, bool) {
-    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    let pass = parse_pass(output);
+    (
+        pass.found
+            .into_iter()
+            .map(|(spec, (sha, _))| (spec, sha))
+            .collect(),
+        pass.commits >= COMMIT_LIMIT,
+    )
+}
+
+fn parse_pass(output: &str) -> TrailerPass {
+    let mut found: BTreeMap<String, (String, usize)> = BTreeMap::new();
     let mut commits = 0;
     for line in output.lines().filter(|l| !l.is_empty()) {
+        let place = commits;
         commits += 1;
         let Some((sha, values)) = line.split_once('\x1f') else {
             continue;
@@ -470,10 +565,85 @@ fn parse_trailers(output: &str) -> (BTreeMap<String, String>, bool) {
         {
             found
                 .entry(value.to_string())
-                .or_insert_with(|| sha.to_string());
+                .or_insert_with(|| (sha.to_string(), place));
         }
     }
-    (found, commits >= COMMIT_LIMIT)
+    TrailerPass { found, commits }
+}
+
+/// The cache file of the trailer pass, in the project's local cache folder (never in git).
+const TRAILER_CACHE: &str = "spec-trailers.json";
+
+fn trailer_cache_path(project: &Path) -> std::path::PathBuf {
+    crate::state_root::write_path(project, "cache").join(TRAILER_CACHE)
+}
+
+/// The cached pass and the tip it was read at, or `None` for no file or one that does not read as
+/// a pass made by this build (another version, another limit, a value that is not a commit id).
+fn read_trailer_cache(project: &Path) -> Option<(String, TrailerPass)> {
+    let path = trailer_cache_path(project);
+    if std::fs::symlink_metadata(&path)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    if value["version"] != json!(1) || value["limit"] != json!(COMMIT_LIMIT) {
+        return None;
+    }
+    let tip = value["tip"]
+        .as_str()
+        .filter(|t| crate::gate::is_full_sha(t))?;
+    let commits = usize::try_from(value["commits"].as_u64()?).ok()?;
+    let mut found = BTreeMap::new();
+    for (spec, entry) in value["specs"].as_object()? {
+        let sha = entry
+            .get(0)?
+            .as_str()
+            .filter(|s| crate::gate::is_full_sha(s))?;
+        let place = usize::try_from(entry.get(1)?.as_u64()?).ok()?;
+        if place >= commits {
+            return None;
+        }
+        found.insert(spec.clone(), (sha.to_string(), place));
+    }
+    Some((tip.to_string(), TrailerPass { found, commits }))
+}
+
+/// Writes the cache, best effort: no state folder, a link in the way or a failed write leaves the
+/// answer as it is and the next call reads the whole pass. The file is written beside its place
+/// and renamed, so a reader never sees half of it.
+fn write_trailer_cache(project: &Path, tip: &str, pass: &TrailerPass) {
+    if !crate::state_root::path(project, "").is_dir() {
+        return;
+    }
+    let path = trailer_cache_path(project);
+    let Some(folder) = path.parent() else { return };
+    if std::fs::symlink_metadata(&path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+        || std::fs::create_dir_all(folder).is_err()
+    {
+        return;
+    }
+    let specs: serde_json::Map<String, Value> = pass
+        .found
+        .iter()
+        .map(|(spec, (sha, place))| (spec.clone(), json!([sha, place])))
+        .collect();
+    let body = json!({
+        "version": 1, "limit": COMMIT_LIMIT, "tip": tip, "commits": pass.commits, "specs": specs,
+    });
+    let Ok(bytes) = serde_json::to_vec(&body) else {
+        return;
+    };
+    let beside = folder.join(format!("{TRAILER_CACHE}.{}.tmp", std::process::id()));
+    // Nothing is deleted here: a failed write leaves the next call to write over its own file.
+    if std::fs::write(&beside, bytes).is_ok() {
+        let _ = std::fs::rename(&beside, &path);
+    }
 }
 
 // ---- card next ---------------------------------------------------------------------------------
@@ -687,6 +857,165 @@ mod tests {
         assert!(parse_trailers(&full).1);
         assert!(!parse_trailers(&short).1);
         assert!(!parse_trailers("").1);
+    }
+
+    fn sha(n: usize) -> String {
+        format!("{n:040x}")
+    }
+
+    /// The `git log` text of commits `range` (newest first), where commit `n` names the SPECs
+    /// `names(n)`.
+    fn log_text(range: std::ops::Range<usize>, names: impl Fn(usize) -> Vec<String>) -> String {
+        range
+            .rev()
+            .map(|n| format!("{}\x1f{}\n", sha(n), names(n).join("\x1e")))
+            .collect()
+    }
+
+    #[test]
+    fn a_pass_extended_by_the_new_commits_equals_the_whole_pass() {
+        let names = |n: usize| match n % 7 {
+            0 => vec![format!("SPEC-{}", n % 5)],
+            3 => vec!["SPEC-a".to_string(), format!("SPEC-{}", n % 3)],
+            _ => vec![],
+        };
+        let old = parse_pass(&log_text(0..40, names));
+        let added = parse_pass(&log_text(40..52, names));
+        assert_eq!(
+            extend_pass(added, &old),
+            parse_pass(&log_text(0..52, names))
+        );
+    }
+
+    #[test]
+    fn an_extended_pass_forgets_a_commit_the_limit_pushes_out() {
+        // The old pass is the limit long and its oldest commit alone names SPEC-old. One new
+        // commit moves it to place COMMIT_LIMIT, where a whole pass would no longer read it.
+        let old_names = |n: usize| {
+            if n == 0 {
+                vec!["SPEC-old".to_string()]
+            } else {
+                vec![]
+            }
+        };
+        let old = parse_pass(&log_text(0..COMMIT_LIMIT, old_names));
+        assert_eq!(old.found["SPEC-old"].1, COMMIT_LIMIT - 1);
+        let added = parse_pass(&log_text(COMMIT_LIMIT..COMMIT_LIMIT + 1, |_| vec![]));
+        let both = extend_pass(added, &old);
+        assert!(both.found.is_empty());
+        assert_eq!(both.commits, COMMIT_LIMIT);
+        let again = parse_pass(&log_text(1..COMMIT_LIMIT + 1, old_names));
+        assert_eq!(both, again);
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let mut cmd = std::process::Command::new("git");
+        crate::identity::scrub_git_env(&mut cmd);
+        let out = cmd
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn commit_naming(dir: &Path, spec: Option<&str>) -> String {
+        let message = match spec {
+            Some(id) => format!("change\n\nMoai-Spec: {id}\n"),
+            None => "change\n".to_string(),
+        };
+        git_in(dir, &["commit", "--allow-empty", "-m", &message]);
+        git_in(dir, &["rev-parse", "HEAD"])
+    }
+
+    fn repo_with_state_folder() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        git_in(tmp.path(), &["init", "-q", "-b", "main"]);
+        std::fs::create_dir_all(crate::state_root::path(tmp.path(), "")).unwrap();
+        tmp
+    }
+
+    #[test]
+    fn the_cached_trailer_pass_answers_like_a_whole_pass_while_the_tip_moves() {
+        let tmp = repo_with_state_folder();
+        let dir = tmp.path();
+        let first = commit_naming(dir, Some("SPEC-1"));
+        let tip1 = commit_naming(dir, None);
+        let whole = |tip: &str| trailer_commits(dir, tip).unwrap();
+        assert_eq!(whole(&tip1).0["SPEC-1"], first);
+        assert!(trailer_cache_path(dir).is_file());
+        assert_eq!(read_trailer_cache(dir).unwrap().0, tip1);
+        // A tip that moved on reads only what it added, and a newer commit of a SPEC wins.
+        let second = commit_naming(dir, Some("SPEC-1"));
+        let tip2 = commit_naming(dir, Some("SPEC-2"));
+        let moved = whole(&tip2);
+        assert_eq!(moved.0["SPEC-1"], second);
+        assert_eq!(moved.0["SPEC-2"], tip2);
+        assert!(!moved.1);
+        assert_eq!(read_trailer_cache(dir).unwrap().0, tip2);
+        let fresh = trailer_pass_full(dir, &tip2).unwrap();
+        assert_eq!(read_trailer_cache(dir).unwrap().1, fresh);
+    }
+
+    #[test]
+    fn a_cached_tip_that_is_not_an_ancestor_is_read_again_in_full() {
+        let tmp = repo_with_state_folder();
+        let dir = tmp.path();
+        commit_naming(dir, Some("SPEC-base"));
+        git_in(dir, &["checkout", "-q", "-b", "side"]);
+        let side = commit_naming(dir, Some("SPEC-side"));
+        trailer_commits(dir, &side).unwrap();
+        git_in(dir, &["checkout", "-q", "main"]);
+        let main_tip = commit_naming(dir, Some("SPEC-main"));
+        let (found, _) = trailer_commits(dir, &main_tip).unwrap();
+        assert!(found.contains_key("SPEC-main") && found.contains_key("SPEC-base"));
+        assert!(
+            !found.contains_key("SPEC-side"),
+            "a commit the tip cannot reach is no proof"
+        );
+        assert_eq!(read_trailer_cache(dir).unwrap().0, main_tip);
+    }
+
+    #[test]
+    fn a_trailer_cache_that_does_not_read_is_ignored_and_rewritten() {
+        let tmp = repo_with_state_folder();
+        let dir = tmp.path();
+        let tip = commit_naming(dir, Some("SPEC-1"));
+        let path = trailer_cache_path(dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for bad in [
+            "not json".to_string(),
+            r#"{"version":2,"limit":20000,"tip":"x","commits":1,"specs":{}}"#.to_string(),
+            format!(
+                r#"{{"version":1,"limit":20000,"tip":"{tip}","commits":1,"specs":{{"SPEC-1":["zz",0]}}}}"#
+            ),
+            format!(
+                r#"{{"version":1,"limit":20000,"tip":"{tip}","commits":1,"specs":{{"SPEC-1":["{tip}",5]}}}}"#
+            ),
+        ] {
+            std::fs::write(&path, &bad).unwrap();
+            assert!(read_trailer_cache(dir).is_none(), "{bad}");
+            let (found, _) = trailer_commits(dir, &tip).unwrap();
+            assert_eq!(found["SPEC-1"], tip);
+            assert_eq!(read_trailer_cache(dir).unwrap().0, tip);
+        }
+    }
+
+    #[test]
+    fn no_state_folder_means_no_cache_file_and_the_same_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        git_in(tmp.path(), &["init", "-q", "-b", "main"]);
+        let tip = commit_naming(tmp.path(), Some("SPEC-1"));
+        let (found, truncated) = trailer_commits(tmp.path(), &tip).unwrap();
+        assert_eq!(found["SPEC-1"], tip);
+        assert!(!truncated);
+        assert!(!crate::state_root::path(tmp.path(), "").exists());
     }
 
     fn skipped(card_id: i64, reason: SkipReason) -> workflow::Skipped {

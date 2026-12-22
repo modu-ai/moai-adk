@@ -325,8 +325,9 @@ fn first_line(text: &str) -> String {
 }
 
 impl ProcessOrca {
-    /// The `orca` program of this machine: `MOAI_ORCA_BIN` overrides the program name and
-    /// `MOAI_ORCA_TIMEOUT_SECS` (1 to 300) the [`DEFAULT_TIMEOUT_SECS`] limit per call.
+    /// The `orca` program of this machine, from `MOAI_ORCA_BIN`, else `ORCA_CLI_COMMAND`, else the
+    /// name `orca`; an unset or empty variable is skipped. `MOAI_ORCA_TIMEOUT_SECS` (1 to 300)
+    /// overrides the [`DEFAULT_TIMEOUT_SECS`] limit per call.
     pub fn from_env() -> ProcessOrca {
         let secs = std::env::var("MOAI_ORCA_TIMEOUT_SECS")
             .ok()
@@ -334,10 +335,19 @@ impl ProcessOrca {
             .filter(|s| (1..=300).contains(s))
             .unwrap_or(DEFAULT_TIMEOUT_SECS);
         ProcessOrca {
-            program: std::env::var_os("MOAI_ORCA_BIN").unwrap_or_else(|| "orca".into()),
+            program: orca_program(|name| std::env::var_os(name)),
             timeout: Duration::from_secs(secs),
         }
     }
+}
+
+/// The program name of Orca: the first of `MOAI_ORCA_BIN` and `ORCA_CLI_COMMAND` that `var`
+/// answers with a non-empty value, else `orca`. The one place the program is chosen.
+fn orca_program(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> std::ffi::OsString {
+    ["MOAI_ORCA_BIN", "ORCA_CLI_COMMAND"]
+        .into_iter()
+        .find_map(|name| var(name).filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| "orca".into())
 }
 
 impl Orca for ProcessOrca {

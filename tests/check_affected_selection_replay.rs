@@ -3,7 +3,8 @@
 //! whole (D-5), so a failing scan test counts as selected. A range that no longer exists in this
 //! clone is counted as `unreplayed` in the output and is never reported as replayed.
 //! The tests read `tests/fixtures/selection-samples/` and run `check affected --list`, which
-//! reads the repository and writes nothing.
+//! reads the repository and writes nothing. The past failures are replayed in shards, one test
+//! each (SPEC-20261222-selection-replay-shards).
 
 mod common;
 
@@ -13,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Instant;
 
 const BIN: &str = crate::common::MOAI_BIN;
 
@@ -37,6 +39,8 @@ fn rows(file: &str) -> Vec<Vec<String>> {
 struct Selected {
     targets: BTreeSet<String>,
     lib: bool,
+    /// The range was listed a second time for its wide set.
+    wide: bool,
 }
 
 /// One `check affected --list` answer of a range, asked for the card set or for the wide set.
@@ -68,7 +72,8 @@ fn select(base: &str, head: &str) -> Option<Selected> {
     // SPEC-20261207-lean-checks-auto-landing REQ-2: a range with a path the card set cannot
     // narrow (a floor path, a dependency) keeps the card set and defers that path to the
     // landing's wide check, so the failing test must be in the wide set of the same range.
-    if !answer["result"]["card_wide"].is_null() {
+    let wide = !answer["result"]["card_wide"].is_null();
+    if wide {
         answer = list(&range, false)?;
     }
     let result = &answer["result"];
@@ -94,7 +99,7 @@ fn select(base: &str, head: &str) -> Option<Selected> {
             }
         }
     }
-    Some(Selected { targets, lib })
+    Some(Selected { targets, lib, wide })
 }
 
 /// A replay that replayed no range proves no omission: it is an error that names how many ranges it
@@ -240,8 +245,16 @@ fn samples_the_committed_expectations_name_every_kind_of_sample() {
     assert!(row[3].contains("card_land_sync_cli") && row[3].contains("card_leader_release_cli"));
 }
 
-#[test]
-fn past_failures_every_replayable_range_selects_the_failing_test() {
+/// The shards of the past-failure replay (SPEC-20261222-selection-replay-shards REQ-1): range `i`
+/// of the sorted ranges is in shard `i % SHARDS`, and each shard is one test, so that no test
+/// replays more than a few ranges inside the time limit of the slow group.
+const SHARDS: usize = 8;
+
+/// One range `(base, head)` with the `(binary, test)` failures recorded on it.
+type Range = ((String, String), Vec<(String, String)>);
+
+/// Every range of `past-failures.tsv`, sorted by `(base, head)`.
+fn past_failure_ranges() -> Vec<Range> {
     let mut by_range: BTreeMap<(String, String), Vec<(String, String)>> = BTreeMap::new();
     for row in rows("past-failures.tsv") {
         by_range
@@ -249,26 +262,41 @@ fn past_failures_every_replayable_range_selects_the_failing_test() {
             .or_default()
             .push((row[2].clone(), row[3].clone()));
     }
-    // Each range is one `check affected --list` of several seconds; run a few at a time.
-    let ranges: Vec<_> = by_range.iter().collect();
-    let mut selections: Vec<Option<Selected>> = Vec::new();
-    for chunk in ranges.chunks(12) {
-        std::thread::scope(|scope| {
-            let running: Vec<_> = chunk
-                .iter()
-                .map(|((base, head), _)| scope.spawn(move || select(base, head)))
-                .collect();
-            selections.extend(running.into_iter().map(|h| h.join().unwrap()));
-        });
-    }
+    by_range.into_iter().collect()
+}
+
+/// The ranges of one shard, each with its place among all ranges.
+fn shard_ranges(all: &[Range], shard: usize) -> Vec<(usize, &Range)> {
+    all.iter()
+        .enumerate()
+        .filter(|(i, _)| i % SHARDS == shard)
+        .collect()
+}
+
+/// Replays the ranges of one shard one after another and fails when a selection lacks a recorded
+/// failure or when not one range could be replayed (REQ-2, REQ-3). Each range is logged as it
+/// ends, so a run cut at the time limit still says how far it got and what each range took
+/// (REQ-4).
+fn replay_shard(
+    shard: usize,
+    ranges: &[(usize, &Range)],
+    replay: impl Fn(&str, &str) -> Option<Selected>,
+) -> Result<(), String> {
+    let kind = format!("past failures shard {shard}");
     let (mut replayed, mut unreplayed, mut tests) = (0, 0, 0);
     let mut lacking = Vec::new();
-    for (((base, head), failures), selection) in ranges.iter().zip(selections) {
+    for (i, ((base, head), failures)) in ranges.iter().copied() {
+        let started = Instant::now();
+        let selection = replay(base, head);
+        let seconds = started.elapsed().as_secs_f64();
+        let line = format!("{kind}: range {i} {base}..{head} {seconds:.1}s");
         let Some(s) = selection else {
             unreplayed += 1;
+            eprintln!("{line} unreplayed");
             continue;
         };
         replayed += 1;
+        let mut omitted = Vec::new();
         for (binary, test) in failures.iter() {
             tests += 1;
             let selected = if binary == "lib" {
@@ -277,14 +305,104 @@ fn past_failures_every_replayable_range_selects_the_failing_test() {
                 s.targets.contains(binary) || SCAN_BINARIES.contains(&binary.as_str())
             };
             if !selected {
-                lacking.push(format!("{base}..{head}: {binary} {test}"));
+                omitted.push(format!("{base}..{head}: {binary} {test}"));
             }
         }
+        let asked = if s.wide { "card+wide" } else { "card" };
+        if omitted.is_empty() {
+            eprintln!("{line} {asked} pass");
+        } else {
+            eprintln!("{line} {asked} lacks {omitted:?}");
+            lacking.append(&mut omitted);
+        }
     }
-    eprintln!("past failures: ranges replayed={replayed} unreplayed={unreplayed} tests={tests}");
-    replayed_some("past failures", replayed, unreplayed).unwrap();
+    eprintln!("{kind}: ranges replayed={replayed} unreplayed={unreplayed} tests={tests}");
+    replayed_some(&kind, replayed, unreplayed)?;
+    if !lacking.is_empty() {
+        return Err(format!(
+            "{kind}: the selection omitted failing tests: {lacking:#?}"
+        ));
+    }
+    Ok(())
+}
+
+/// One test per shard; `SHARD_TESTS` counts them so that `SHARDS` and the list cannot drift apart.
+macro_rules! past_failure_shards {
+    ($($name:ident => $shard:expr),+ $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                let all = past_failure_ranges();
+                replay_shard($shard, &shard_ranges(&all, $shard), select)
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        )+
+        const SHARD_TESTS: usize = [$($shard),+].len();
+    };
+}
+
+past_failure_shards! {
+    past_failures_shard_0 => 0,
+    past_failures_shard_1 => 1,
+    past_failures_shard_2 => 2,
+    past_failures_shard_3 => 3,
+    past_failures_shard_4 => 4,
+    past_failures_shard_5 => 5,
+    past_failures_shard_6 => 6,
+    past_failures_shard_7 => 7,
+}
+
+/// AC-1 (REQ-1): the shard tests are as many as the shards, and the shards together hold each
+/// range and each recorded case once. Reads the sample file only.
+#[test]
+fn past_failure_shards_hold_every_range_once() {
+    assert_eq!(SHARD_TESTS, SHARDS, "one test per shard");
+    let all = past_failure_ranges();
     assert!(
-        lacking.is_empty(),
-        "the selection omitted failing tests: {lacking:#?}"
+        all.len() >= SHARDS,
+        "{} ranges cannot fill {SHARDS} shards",
+        all.len()
+    );
+    let held: Vec<(usize, &Range)> = (0..SHARDS).flat_map(|s| shard_ranges(&all, s)).collect();
+    let mut places: Vec<usize> = held.iter().map(|(i, _)| *i).collect();
+    places.sort_unstable();
+    assert_eq!(places, (0..all.len()).collect::<Vec<_>>());
+    let cases: usize = held.iter().map(|(_, (_, failures))| failures.len()).sum();
+    assert_eq!(cases, rows("past-failures.tsv").len());
+}
+
+/// AC-2 (REQ-3): a shard whose ranges are all missing from the clone proves nothing and fails.
+#[test]
+fn samples_a_shard_that_replays_nothing_fails() {
+    let all = past_failure_ranges();
+    let ranges = shard_ranges(&all, 0);
+    let err = replay_shard(0, &ranges, |_, _| None).unwrap_err();
+    assert!(
+        err.contains("shard 0") && err.contains(&format!("{} unreplayed", ranges.len())),
+        "{err}"
+    );
+}
+
+/// REQ-2: a shard whose selection lacks a recorded failure fails and names it.
+#[test]
+fn samples_a_shard_that_misses_a_failing_test_fails_and_names_it() {
+    let range: Range = (
+        ("base".to_string(), "head".to_string()),
+        vec![
+            ("card".to_string(), "kept".to_string()),
+            ("forge".to_string(), "dropped".to_string()),
+        ],
+    );
+    let err = replay_shard(3, &[(3, &range)], |_, _| {
+        Some(Selected {
+            targets: ["card".to_string()].into(),
+            lib: false,
+            wide: false,
+        })
+    })
+    .unwrap_err();
+    assert!(
+        err.contains("forge dropped") && !err.contains("card kept"),
+        "{err}"
     );
 }

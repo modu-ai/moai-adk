@@ -401,7 +401,8 @@ pub enum ProcessState {
     Running,
     /// The pid does not run, or runs with another start (the pid was reused).
     Exited,
-    /// The probe cannot tell: no `ps`, a failed `ps`, a blank start or a platform without a probe.
+    /// The probe cannot tell: no `ps`, a failed `ps`, a blank or unrecognised start, a start of
+    /// ticks with no readable `/proc` stat, or a platform without a probe.
     Unknown,
 }
 
@@ -516,37 +517,138 @@ fn start_of_process(_pid: u32) -> Result<Option<String>, String> {
     Err("no process probe on this platform".to_string())
 }
 
+/// The forms a host's `procStart` takes (SPEC-20261221-host-procstart-forms): the `ps -o lstart=`
+/// date, which this host writes on macOS, or the clock ticks of field 22 of `/proc/<pid>/stat`,
+/// which Claude Code writes on Linux; anything else cannot be compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartForm {
+    Date,
+    Ticks,
+    Other,
+}
+
+/// Whether `text` (blanks already folded) is a `ps -o lstart=` date: `Day Mon D HH:MM:SS YYYY`.
+fn is_ps_date(text: &str) -> bool {
+    let parts: Vec<&str> = text.split(' ').collect();
+    let [day, month, date, time, year] = parts.as_slice() else {
+        return false;
+    };
+    let word = |s: &str| s.len() == 3 && s.bytes().all(|b| b.is_ascii_alphabetic());
+    let digits = |s: &str, lo: usize, hi: usize| {
+        (lo..=hi).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+    };
+    let clock = time.len() == 8
+        && time.bytes().enumerate().all(|(i, b)| {
+            if i == 2 || i == 5 {
+                b == b':'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    word(day) && word(month) && digits(date, 1, 2) && clock && digits(year, 4, 4)
+}
+
+fn start_form(start: &str) -> StartForm {
+    let text = folded(start);
+    if text.is_empty() {
+        StartForm::Other
+    } else if text.bytes().all(|b| b.is_ascii_digit()) {
+        StartForm::Ticks
+    } else if is_ps_date(&text) {
+        StartForm::Date
+    } else {
+        StartForm::Other
+    }
+}
+
+/// Field 22 of the text of a `/proc/<pid>/stat` (the start time in clock ticks), read after the
+/// last `)` because the command name in the second field may hold blanks and `)`. The field is
+/// the 20th word after that `)`, and it must be a number.
+fn proc_stat_ticks(stat: &str) -> Option<String> {
+    let after = stat.rsplit_once(')')?.1;
+    let field = after.split_whitespace().nth(19)?;
+    field
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| field.to_string())
+}
+
+/// The ticks of process `pid` in `proc_root`, when its `stat` can be read and holds field 22.
+fn proc_ticks_of(proc_root: &std::path::Path, pid: u32) -> Option<String> {
+    let text = std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
+    proc_stat_ticks(&text)
+}
+
+/// Two tick counts are equal when their numbers are, whatever leading zeros either carries.
+fn same_ticks(a: &str, b: &str) -> bool {
+    a.trim_start_matches('0') == b.trim_start_matches('0')
+}
+
 /// Whether the process `pid` that was recorded with `start` still runs, the way
 /// `handoff::probe_liveness_with` reads it: a pid with another start is a reused pid, so the
 /// recorded process has exited; anything the probe cannot answer is [`ProcessState::Unknown`].
 pub fn process_state(pid: u32, start: &str) -> ProcessState {
-    if folded(start).is_empty() {
+    process_state_in(std::path::Path::new("/proc"), pid, start)
+}
+
+/// [`process_state`] with the `/proc` folder as an argument, so a test can read a made-up one.
+/// The product call passes `/proc`; nothing in the environment changes it. That the process
+/// exists is `ps`'s answer; the ticks are compared only for a pid `ps` finds, and a `stat` that
+/// cannot be read is `Unknown`, never `Exited`.
+fn process_state_in(proc_root: &std::path::Path, pid: u32, start: &str) -> ProcessState {
+    let form = start_form(start);
+    if form == StartForm::Other {
         return ProcessState::Unknown;
     }
     match start_of_process(pid) {
         Ok(None) => ProcessState::Exited,
-        Ok(Some(now)) if folded(&now) == folded(start) => ProcessState::Running,
-        Ok(Some(_)) => ProcessState::Exited,
         Err(_) => ProcessState::Unknown,
+        Ok(Some(now)) => match form {
+            StartForm::Date if folded(&now) == folded(start) => ProcessState::Running,
+            StartForm::Date => ProcessState::Exited,
+            StartForm::Ticks => match proc_ticks_of(proc_root, pid) {
+                Some(ticks) if same_ticks(&ticks, &folded(start)) => ProcessState::Running,
+                Some(_) => ProcessState::Exited,
+                None => ProcessState::Unknown,
+            },
+            StartForm::Other => ProcessState::Unknown,
+        },
     }
 }
 
 /// The host process whose session record in `config_dir` names `session`, as it runs now: the
-/// record's pid must run, and when the record has a `procStart` it must be that process's start.
-/// `None` when nothing can be read or compared; with several matches the highest pid answers.
+/// record's pid must run, and when the record has a `procStart` it must be that process's start,
+/// as a date or as ticks. `start` of the answer is always the `ps` date, the form the ledger
+/// keeps. `None` when nothing can be read or compared; with several matches the highest pid
+/// answers.
 pub fn host_process_of_session(config_dir: &std::path::Path, session: &str) -> Option<HostProcess> {
+    host_process_of_session_in(std::path::Path::new("/proc"), config_dir, session)
+}
+
+/// [`host_process_of_session`] with the `/proc` folder as an argument.
+fn host_process_of_session_in(
+    proc_root: &std::path::Path,
+    config_dir: &std::path::Path,
+    session: &str,
+) -> Option<HostProcess> {
     let records = host_records_of(config_dir, session).ok()?;
     records.iter().rev().find_map(|record| {
         let Ok(Some(now)) = start_of_process(record.pid) else {
             return None;
         };
-        match &record.start {
-            Some(recorded) if folded(recorded) != folded(&now) => None,
-            _ => Some(HostProcess {
-                pid: record.pid,
-                start: now,
-            }),
-        }
+        let matches = match &record.start {
+            None => true,
+            Some(recorded) => match start_form(recorded) {
+                StartForm::Date => folded(recorded) == folded(&now),
+                StartForm::Ticks => proc_ticks_of(proc_root, record.pid)
+                    .is_some_and(|ticks| same_ticks(&ticks, &folded(recorded))),
+                StartForm::Other => false,
+            },
+        };
+        matches.then_some(HostProcess {
+            pid: record.pid,
+            start: now,
+        })
     })
 }
 
@@ -1058,6 +1160,145 @@ mod tests {
             .send_once(&fake);
             assert!(answer.is_err(), "{why} must be refused");
             assert!(fake.sends.borrow().is_empty(), "{why} reached no transport");
+        }
+    }
+
+    /// SPEC-20261221-host-procstart-forms: the probe reads a `procStart` of clock ticks (the form
+    /// the host writes on Linux) and of a `ps` date, on a made-up `/proc` folder and a child of
+    /// the test.
+    #[cfg(unix)]
+    mod procstart_forms {
+        use super::*;
+
+        const MINE: &str = "00000001-0000-4000-8000-000000000001";
+
+        fn child() -> std::process::Child {
+            std::process::Command::new("sleep")
+                .arg("600")
+                .spawn()
+                .unwrap()
+        }
+
+        fn end(mut c: std::process::Child) {
+            c.kill().unwrap();
+            c.wait().unwrap();
+        }
+
+        /// A `stat` text whose field 22 is `ticks`: fields 3 to 21 are the state and 18 ones.
+        fn stat_text(pid: u32, comm: &str, ticks: &str) -> String {
+            format!("{pid} ({comm}) S {} {ticks} 0 0\n", ["1"; 18].join(" "))
+        }
+
+        /// A made-up `/proc` folder holding `<pid>/stat` with the given text.
+        fn proc_with(pid: u32, text: &str) -> tempfile::TempDir {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(root.path().join(pid.to_string())).unwrap();
+            std::fs::write(root.path().join(pid.to_string()).join("stat"), text).unwrap();
+            root
+        }
+
+        #[test]
+        fn numeric_start_equal_to_the_ticks_is_running() {
+            let c = child();
+            let root = proc_with(c.id(), &stat_text(c.id(), "sleep", "27455721"));
+            let same = process_state_in(root.path(), c.id(), "27455721");
+            let off_by_one = process_state_in(root.path(), c.id(), "27455722");
+            end(c);
+            assert_eq!(same, ProcessState::Running);
+            assert_eq!(off_by_one, ProcessState::Exited);
+        }
+
+        #[test]
+        fn numeric_start_of_an_exited_process_is_exited() {
+            let gone = child();
+            let pid = gone.id();
+            end(gone);
+            let root = proc_with(pid, &stat_text(pid, "sleep", "27455721"));
+            assert_eq!(
+                process_state_in(root.path(), pid, "27455721"),
+                ProcessState::Exited
+            );
+        }
+
+        #[test]
+        fn date_form_with_a_blank_fold_still_matches() {
+            let c = child();
+            let now = start_of_process(c.id()).unwrap().unwrap();
+            let padded = now.replace(' ', "   ");
+            let empty = tempfile::tempdir().unwrap();
+            let folded_match = process_state_in(empty.path(), c.id(), &padded);
+            // A valid date of another time is a reused pid; a one-digit day with two blanks parses.
+            let other = process_state_in(empty.path(), c.id(), "Mon Jan  1 00:00:00 2001");
+            end(c);
+            assert_eq!(folded_match, ProcessState::Running);
+            assert_eq!(other, ProcessState::Exited);
+        }
+
+        #[test]
+        fn an_unrecognised_start_form_is_unknown_never_exited() {
+            let c = child();
+            let empty = tempfile::tempdir().unwrap();
+            for form in ["garbage", "1.5", "12ab", "-5", "   ", ""] {
+                assert_eq!(
+                    process_state_in(empty.path(), c.id(), form),
+                    ProcessState::Unknown,
+                    "form {form:?}"
+                );
+            }
+            end(c);
+        }
+
+        #[test]
+        fn numeric_start_without_a_readable_proc_is_unknown() {
+            let c = child();
+            let missing = tempfile::tempdir().unwrap();
+            let no_paren = proc_with(
+                c.id(),
+                "4242 sleep S 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 5\n",
+            );
+            let too_few = proc_with(c.id(), &format!("{} (sleep) S 1 1 1\n", c.id()));
+            let states = [
+                process_state_in(missing.path(), c.id(), "27455721"),
+                process_state_in(no_paren.path(), c.id(), "27455721"),
+                process_state_in(too_few.path(), c.id(), "27455721"),
+            ];
+            end(c);
+            assert_eq!(states, [ProcessState::Unknown; 3]);
+        }
+
+        #[test]
+        fn proc_stat_field_22_is_read_after_the_last_paren() {
+            let text = stat_text(4242, "a b) c", "27455721");
+            assert_eq!(proc_stat_ticks(&text).as_deref(), Some("27455721"));
+            assert_ne!(proc_stat_ticks(&text).as_deref(), Some("27455722"));
+        }
+
+        #[test]
+        fn host_process_of_session_keeps_the_ledger_form_for_a_numeric_start() {
+            let config = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(config.path().join("sessions")).unwrap();
+            let c = child();
+            let write = |ticks: &str| {
+                let body =
+                    serde_json::json!({"sessionId": MINE, "pid": c.id(), "procStart": ticks});
+                std::fs::write(
+                    config
+                        .path()
+                        .join("sessions")
+                        .join(format!("{}.json", c.id())),
+                    serde_json::to_vec(&body).unwrap(),
+                )
+                .unwrap();
+            };
+            let root = proc_with(c.id(), &stat_text(c.id(), "sleep", "27455721"));
+            write("27455721");
+            let same = host_process_of_session_in(root.path(), config.path(), MINE);
+            write("27455722");
+            let other = host_process_of_session_in(root.path(), config.path(), MINE);
+            let now = start_of_process(c.id()).unwrap().unwrap();
+            end(c);
+            assert_eq!(same.as_ref().map(|p| p.start.as_str()), Some(now.as_str()));
+            assert_eq!(other, None);
         }
     }
 

@@ -2088,6 +2088,7 @@ fn release_holds(
     releases: &[HoldRelease],
     contains: &[(String, String)],
     holds: &[(i64, VerdictEvent)],
+    met: &[(i64, String)],
 ) -> Result<Result<Lifted, WorkflowError>, LedgerError> {
     let refused = |why: String| Ok(Err(WorkflowError::FinishRefused(why)));
     if by != LEADER_BY {
@@ -2119,6 +2120,12 @@ fn release_holds(
             )
             .optional()?
             .flatten();
+        // The same call's `--met N=REF` is the Met proof too (REQ-7): a card whose reservation
+        // ended cannot take `card criterion`, so the close writes the evidence itself. It is
+        // tried after the ended-reviewer proof, which keeps the route a release names.
+        let called = met
+            .iter()
+            .any(|(s, text)| *s == seq && !text.trim().is_empty());
         let route = if evidence.is_some_and(|text| !text.trim().is_empty()) {
             Some(ReleaseRoute::Met)
         } else if standing.iter().all(|(_, held)| {
@@ -2139,6 +2146,8 @@ fn release_holds(
                 })
         }) {
             Some(ReleaseRoute::Ended)
+        } else if called {
+            Some(ReleaseRoute::Met)
         } else {
             None
         };
@@ -3411,7 +3420,7 @@ fn finish_writing(
         if let (false, Some(contains)) = (landing_only, holds_contains) {
             let holds = verdict_holds(tx, card_id, contains, false)?;
             if !releases.is_empty() {
-                match release_holds(tx, card_id, by, releases, contains, &holds)? {
+                match release_holds(tx, card_id, by, releases, contains, &holds, met)? {
                     Ok(done) => lifted = done,
                     Err(e) => return Ok(Err(e)),
                 }

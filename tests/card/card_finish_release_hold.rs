@@ -595,26 +595,21 @@ fn refuses_without_leader_note_hold_or_evidence() {
         "USER-DECISION only criterion 1 is decided",
     );
     let plain = w.note(&card, "plain-two", "NOTE criterion 2 is fine");
-    let call = |w: &World, by: &str, release: &str| -> String {
+    // `met_two` gives the same call's `--met 2=REF`, which is a Met proof (C-1156); without it a
+    // criterion that is open closes nothing.
+    let call_with = |w: &World, by: &str, release: &str, met_two: bool| -> String {
         let before = w.dump();
-        let why = refusal(&w.finish_by(
-            &card,
-            by,
-            &[
-                "--head",
-                &w.head,
-                "--met",
-                "1=first is proven",
-                "--met",
-                "2=second is proven",
-                "--release-hold",
-                release,
-            ],
-        ));
+        let mut args = vec!["--head", &w.head, "--met", "1=first is proven"];
+        if met_two {
+            args.extend_from_slice(&["--met", "2=second is proven"]);
+        }
+        args.extend_from_slice(&["--release-hold", release]);
+        let why = refusal(&w.finish_by(&card, by, &args));
         assert_eq!(w.dump(), before, "a refusal changes nothing: {why}");
         assert_eq!(w.state_of(&card), "review");
         why
     };
+    let call = |w: &World, by: &str, release: &str| -> String { call_with(w, by, release, true) };
 
     // REQ-2: only the leader word.
     let why = call(&w, "agent-martha", &format!("2={n2}"));
@@ -629,13 +624,13 @@ fn refuses_without_leader_note_hold_or_evidence() {
     // REQ-4: criterion 1 has no hold.
     let why = call(&w, "leader", &format!("1={n1}"));
     assert!(why.contains("no standing verdict hold"), "{why}");
-    // REQ-8: the reviewer is alive and criterion 2 is not met.
-    let why = call(&w, "leader", &format!("2={n2}"));
-    assert!(why.contains("no release evidence"), "{why}");
-    // Another PASS does not release a hold whose reviewer is alive.
+    // REQ-8 (C-1156): criterion 2 has no evidence in the call, so the call closes nothing; the
+    // reviewer is alive and another PASS does not release a hold whose reviewer is alive.
+    let why = call_with(&w, "leader", &format!("2={n2}"), false);
+    assert!(why.contains("closes the card"), "{why}");
     w.verdict(&card, &w.tip, &w.head, S_V2, true, &[]);
-    let why = call(&w, "leader", &format!("2={n2}"));
-    assert!(why.contains("no release evidence"), "{why}");
+    let why = call_with(&w, "leader", &format!("2={n2}"), false);
+    assert!(why.contains("closes the card"), "{why}");
 
     // A reviewer that is gone, with no other PASS on the card.
     let second = w.card_named(&["first", "second"]);
@@ -656,13 +651,11 @@ fn refuses_without_leader_note_hold_or_evidence() {
             &w.head,
             "--met",
             "1=first is proven",
-            "--met",
-            "2=second is proven",
             "--release-hold",
             &format!("2={n2b}"),
         ],
     ));
-    assert!(why.contains("no release evidence"), "{why}");
+    assert!(why.contains("closes the card"), "{why}");
     assert_eq!(w.dump(), before);
     assert_eq!(w.state_of(&second), "review");
     assert!(w.released(&second).0.is_empty());
@@ -683,6 +676,8 @@ fn refuses_when_git_cannot_show_containment() {
         "USER-DECISION the hold on criterion 2 is released",
     );
     let note_arg = format!("2={note}");
+    // The call gives no `--met 2` (C-1156: a `--met` of the same call is a Met proof of its own),
+    // so only the ended-reviewer proof could release the hold; the call closes nothing.
     let attempt = |w: &World| -> String {
         let before = w.dump();
         let why = refusal(&w.finish_by(
@@ -693,8 +688,6 @@ fn refuses_when_git_cannot_show_containment() {
                 &w.head,
                 "--met",
                 "1=first is proven",
-                "--met",
-                "2=second is proven",
                 "--release-hold",
                 &note_arg,
             ],
@@ -707,12 +700,12 @@ fn refuses_when_git_cannot_show_containment() {
     // The base commit is an ancestor of the held head, not a descendant.
     w.verdict(&card, &w.base, &w.base, S_V2, true, &[]);
     let why = attempt(&w);
-    assert!(why.contains("no release evidence"), "{why}");
+    assert!(why.contains("closes the card"), "{why}");
     // A head that is no commit of this repository.
     let missing = "f".repeat(40);
     w.verdict(&card, &missing, &w.base, S_V3, true, &[]);
     let why = attempt(&w);
-    assert!(why.contains("no release evidence"), "{why}");
+    assert!(why.contains("closes the card"), "{why}");
     assert!(w.released(&card).0.is_empty());
 }
 
@@ -761,4 +754,92 @@ fn refuses_a_call_that_closes_nothing_and_a_withdraw_mix() {
     assert_eq!(w.dump(), before);
     assert_eq!(w.state_of(&card), "review");
     assert!(w.released(&card).0.is_empty());
+}
+
+/// C-1156 (REQ-7, REQ-8): a review card whose reservation is gone (the lane released it) cannot
+/// take `card criterion`, so the same call's `--met N=REF` is the Met proof: one call with a
+/// USER-DECISION note closes it, and a held criterion with no evidence in the call is refused.
+#[test]
+fn closes_a_review_card_without_a_reservation_on_the_same_calls_met() {
+    let w = World::new();
+    let card = w.card_named(&["first", "second"]);
+    w.verdict(&card, &w.head, &w.base, S_V, true, &[2]);
+    w.land(&card, &w.head, &[]);
+    // `card release` refuses a review card, so the reservation is ended the way the ledger of the
+    // 2026-12-20 cases shows it: `released`, with the card still in `review`.
+    {
+        let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+        let n = conn
+            .execute("UPDATE reservation SET status = 'released'", [])
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+    assert_eq!(w.state_of(&card), "review");
+    let note = w.note(
+        &card,
+        "decision-no-reservation",
+        "USER-DECISION the hold on criterion 2 is released",
+    );
+    let note_arg = format!("2={note}");
+
+    // No `--met` for the held criterion: refused, and the ledger is as it was.
+    let before = w.dump();
+    let why = refusal(&w.finish_by(
+        &card,
+        "leader",
+        &[
+            "--head",
+            &w.head,
+            "--met",
+            "1=first is proven",
+            "--release-hold",
+            &note_arg,
+        ],
+    ));
+    assert!(why.contains("closes the card"), "{why}");
+    assert_eq!(w.dump(), before);
+
+    // A note that is no USER-DECISION: refused with its `--met`, ledger unchanged.
+    let plain = w.note(&card, "plain-no-reservation", "NOTE criterion 2 is fine");
+    let before = w.dump();
+    let why = refusal(&w.finish_by(
+        &card,
+        "leader",
+        &[
+            "--head",
+            &w.head,
+            "--met",
+            "1=first is proven",
+            "--met",
+            "2=second is proven",
+            "--release-hold",
+            &format!("2={plain}"),
+        ],
+    ));
+    assert!(why.contains("USER-DECISION"), "{why}");
+    assert_eq!(w.dump(), before);
+    assert_eq!(w.state_of(&card), "review");
+
+    // One call with the evidence and the decision note closes the card.
+    let done = result(&w.finish_by(
+        &card,
+        "leader",
+        &[
+            "--head",
+            &w.head,
+            "--met",
+            "1=first is proven",
+            "--met",
+            "2=second is proven",
+            "--release-hold",
+            &note_arg,
+        ],
+    ));
+    assert_eq!(done["closed"], json!(true), "{done}");
+    assert_eq!(w.state_of(&card), "done");
+    let (released, finishes) = w.released(&card);
+    assert_eq!(finishes, 1);
+    assert_eq!(released.len(), 1, "{released:?}");
+    assert_eq!(released[0]["route"], json!("met"));
+    assert_eq!(released[0]["note"], json!(note));
 }

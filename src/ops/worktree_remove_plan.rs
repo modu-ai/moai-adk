@@ -63,7 +63,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let cursor_part = args
         .cursor
         .as_deref()
-        .map(|c| format!("--cursor {c} "))
+        // One shell word, as the `--line` words below: a cursor is a worktree path, which may
+        // hold a space, a quote or `$` (SPEC-20261221-gc-plan-merged-clean REQ-8).
+        .map(|c| format!("--cursor {} ", moai_cli::leader_pulse::shell_word(c)))
         .unwrap_or_default();
     // SPEC-20261213-worktree-remove-confirmed-lines REQ-3, REQ-4: one `--line` for each remove
     // candidate (the list the user confirms) and the options the preview ran with when they are
