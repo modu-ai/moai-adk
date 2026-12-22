@@ -146,4 +146,56 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 채워요. 지금은 초안이에요.)
+2026-12-23에 구현했어요. 로그는 워크트리의 `target/c1165/`에 있고 git이 트래킹하지 않아요. 카드 세트 체크는 이 Result를 커밋한 뒤에 돌려서 READY 노트에 적어요.
+
+커밋(`afd202e6ba` 위, 이 Result를 커밋하기 전까지, 오래된 것부터):
+
+- `efee0b350c` SPEC 초안
+- `ce406d558e` 리비전 1 승인 기록
+- `f9092ab80d` 더 새로운 끝에서 만든 브랜치로 SPEC 이동
+- `247e50a749` 실패하는 선언 체크 테스트 추가
+- `ad47e85a15` cargo가 있을 때도 없을 때도 선언한 체크 실행
+- `2d6f85234e` 배치 조인에서 선언한 체크 실행, 프로필을 읽지 못하면 문서 receipt 지름길 끄기
+- `5744935d96` 도움말의 다섯 줄 규칙, submit 테스트, SPEC-20261125-check-affected-non-rust의 Result 한 줄
+
+수정 전후의 증거:
+
+- 수정 전(`before.log`): AC-1 테스트 3건과 AC-11 테스트 2건이 단언에서 실패했어요. `nested_rs_runs_declared`와 `nested_declared_failure_fails`는 계획이 `diff_check`, `fmt`, `clippy`, `test`여서, `nested_manifest_runs_declared`는 선언한 체크만 돌았지만 요약에 `rust=not_run`이 없어서 실패했어요. AC-11의 막을 경우는 head 둘이 모두 랜딩돼서, 허용할 경우는 `checks_run`이 1이 아니라 0이어서 실패했어요.
+- 수정 후: AC-1 테스트 3건 통과(`after.log`), `final.log` 19/19, `final-part3-non-rust.log` 18/18, `final-part3-submit.log` 31/31, `final-part3-card-areas.log` 13/13 통과.
+
+수락 기준:
+
+- AC-1: met — `nested_rs_runs_declared`, `nested_manifest_runs_declared`, `nested_declared_failure_fails` (`final-part3-non-rust.log`).
+- AC-2: met — `root_manifest_runs_both` (`final-part3-non-rust.log`).
+- AC-3: met — `a_rust_repository_keeps_its_steps`(`final-part3-non-rust.log`), `check_affected_cli` 24건 통과(`targets.log`, Windows 전용 1건은 `not_run`). 이 저장소에서 `check affected afd202e6ba..247e50a749 --list`(그때의 HEAD)를 변경 전 바이너리와 새 바이너리로 돌린 출력이 바이트까지 같아요(`list-before.json`, `list-after.json`).
+- AC-4: met — `an_unreadable_profile_keeps_cargo_and_says_so` (`final-part3-non-rust.log`), `card_docs_receipt_cli::a_docs_head_with_an_unreadable_profile_says_so` (`final.log`).
+- AC-5: met — `deleted_manifest_keeps_cargo`, `never_a_manifest_runs_declared_only` (`final-part3-non-rust.log`).
+- AC-6: met — `a_mixed_run_is_never_reused`(`final-part3-non-rust.log`), `card_docs_receipt_cli::a_mixed_repository_runs_its_declared_checks_on_a_docs_head`(`final.log`).
+- AC-7: met — `a_mixed_repository_plans_cargo_and_no_declared_check`, `a_declared_only_repository_keeps_its_fast_plan` (`targets.log`).
+- AC-8: met — `land_mixed_single`, `land_mixed_batch`, `land_mixed_failing_check_refuses` (`final.log`).
+- AC-9: met — `submit_mixed`, `submit_mixed_failing_check_refuses`(`final-part3-submit.log`). 대역 `MOAI_TEST_SUBMIT_CHECK` 없이 가짜 `cargo`를 둔 저장소에서 `check affected --card`가 실제로 돌아요. 통과 쪽은 픽스처에 area 표가 없어 전체 세트이고, `selection=card` 줄은 거절 쪽이 고정해요.
+- AC-10: met — `help_names_the_stack_rule`(`final-part3-non-rust.log`), 두 SPEC의 `moai spec check` errors 0.
+- AC-11: met — `declared_checks_run_on_the_join_and_refuse_a_pair_that_breaks_together`, `declared_checks_run_on_the_join_and_land_a_pair_that_passes`, `ac1_receipts_covering_the_join_run_nothing_and_the_answer_counts_it` (`final.log`).
+
+AC-11 픽스처가 본문과 다른 점: head 둘을 stacked로 만들었어요. stacked가 아닌 쌍은 배치가 조인 커밋을 만들고, 조인 커밋에는 receipt가 없어서 원래도 체크를 돌려요. `Round::Skip`에 닿는 것은 stacked 쌍뿐이에요. 그래서 Docs가 적은 위험은 실제로는 더 좁고, 현실의 경우는 선언한 체크를 무시한 바이너리가 쓴 receipt예요. 픽스처의 둘째 receipt가 그 경우를 흉내 내요.
+
+SPEC 안에서 고른 것:
+
+- 혼합 저장소의 stack 낱말은 `rust+declared`예요.
+- REQ-8의 base는 merge base에서 읽어요.
+- 선언한 체크 때문에 배치가 생략 대신 체크를 돌릴 때, 혼합 저장소는 cargo 단계도 돌려요.
+- 그 실행은 생략했다면 인정됐을 scan coverage를 exit 0일 때만 유지해요(`the_forced_declared_round_keeps_the_scan_coverage_of_a_skip`).
+- 문서 receipt 지름길은 프로필을 읽지 못할 때도 꺼져요(REQ-7).
+
+동작 변화: 선언 전용 저장소가 중첩 `.rs` 파일을 트래킹하면 `moai check fast`는 이제 cargo 단계를 계획하지 않아요(코드 읽기로 확인, 이 입력의 테스트는 없어요).
+
+남은 빈틈:
+
+- 프로필이 트래킹되지 않았거나 다른 바이너리가 기록을 쓴 경우, 재사용한 reuse 기록의 줄에는 `declared=unreadable`이 없을 수 있어요. 코드 읽기로만 확인했고 테스트하지 않았어요.
+- 생략 대신 돌린 배치 체크가 0이 아닌 코드로 끝날 때의 coverage를 보는 테스트가 없어요.
+- base 끝에는 매니페스트가 있고 분기점에는 없는 경우의 테스트가 없어요.
+- `check_affected_cli` 전체 실행은 `2d6f85234e` 커밋 전의 것이에요.
+- docs-site `workflow/verify.md`(4개 언어)의 선언 체크 문장은 이 카드의 범위 밖이라 고치지 않았어요.
+- Windows, Linux: `not_verified`.
+
+guard mutant: 새 테스트와 바꾼 테스트 23건이 각각 뮤턴트에서 실패했어요(exit 100). 줄은 `mutants.txt`에 있어요.
