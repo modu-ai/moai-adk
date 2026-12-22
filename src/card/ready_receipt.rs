@@ -327,7 +327,8 @@ fn fail_diagnosis(project: &Path, summary: &Path) -> String {
 /// whole (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16): the line is a PASS of `head` (what
 /// [`judge`] reads) and
 /// - has no `selection=` word, so it is no `--card` or `--lane` run that checked a part;
-/// - has no `reused_of=` or `rerun_of=` word, so no step stands on an earlier run's result;
+/// - has no `reused_of=`, `rerun_of=` or `docs_receipt_of=` word, so no step stands on an earlier
+///   run's result;
 /// - has no `stopped_at=` word and every step word (`<key>=<exit code>`) is 0.
 ///
 /// `Err` says in words which of these the line breaks.
@@ -348,7 +349,12 @@ pub(crate) fn passed_run_base(text: &str, head: &str, part_ok: bool) -> Result<S
         if word.starts_with("selection=") && !(part_ok && word == "selection=card") {
             return Err(format!("a part run ({word}), not a full run"));
         }
-        if word.starts_with("reused_of=") || word.starts_with("rerun_of=") {
+        // A docs-only reuse ran no step: only the card route, which recomputes it
+        // ([`super::ready_receipt_docs::verify_line`]), may stand on one.
+        if word.starts_with("reused_of=")
+            || word.starts_with("rerun_of=")
+            || (!part_ok && word.starts_with("docs_receipt_of="))
+        {
             return Err("a run that stands on an earlier run's result".to_string());
         }
         if word.starts_with("stopped_at=") {
@@ -421,7 +427,10 @@ mod tests {
     /// result ran no step of its own, so it is no full run, with or without a `selection=` word.
     #[test]
     fn a_docs_reuse_line_is_no_full_run() {
-        let own = format!("check-affected base=aaaaaaaaaaaa head={} targets=1", &HEAD[..12]);
+        let own = format!(
+            "check-affected base=aaaaaaaaaaaa head={} targets=1",
+            &HEAD[..12]
+        );
         let full = format!("{own} fmt=0 test=0 result=PASS");
         assert_eq!(full_run_base(&full, HEAD), Ok("aaaaaaaaaaaa".to_string()));
         let reused = format!("{own} fmt=0 test=0 docs_receipt_of=bbbbbbbbbbbb result=PASS");
