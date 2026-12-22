@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261222-release-docs-check
 title: "Public releases check the docs site and README"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-22
+approval: {by: user, at: 2026-12-22, basis: "2026-12-22 리더 채팅 AskUserQuestion 선택: 개정 2 승인 (Recommended), 규칙 표 R-92 한 줄을 새 ruleset 문장에 맞춤", digest: "sha256:5a108c60c9ebdff54497830fdc796eef083b05f40d72bf8a92938c346e1792c7"}
 ---
 
 # Public releases check the docs site and README
@@ -72,7 +73,7 @@ created: 2026-12-22
 ## Interview
 
 - Q1: 릴리스 절차에 문서 확인을 넣을까요? → A: 넣기 (사용자 선택 2026-12-22)
-- Q2: 개정 1(digest `sha256:b8f9ad07a1e54085ec09403d82853fb77a66f2d0a531fd21124d8712d24d6140`)은 2026-12-22에 승인됐어요. 구현 뒤 카드 체크가 규칙 표의 옛 문장 때문에 실패해서, 개정 2(AC-9, D-8, 쓰기 범위 한 줄)를 승인할까요? → A: 아직 답이 없어요.
+- Q2: 개정 1(digest `sha256:b8f9ad07a1e54085ec09403d82853fb77a66f2d0a531fd21124d8712d24d6140`)은 2026-12-22에 승인됐어요. 구현 뒤 카드 체크가 규칙 표의 옛 문장 때문에 실패해서, 개정 2(AC-9, D-8, 쓰기 범위 한 줄)를 승인할까요? → A: 개정 2 승인 (사용자 선택 2026-12-22)
 
 ## Risks
 
