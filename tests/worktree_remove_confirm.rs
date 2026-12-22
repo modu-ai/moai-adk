@@ -2072,3 +2072,122 @@ fn reports_unresolved_or_resolved_is_named_by_the_trim_plan_too() {
         "{unresolved}"
     );
 }
+
+// SPEC-20261222-worktree-remove-apply-recheck AC-6: the dangerous path for real, in a temporary
+// repository and HOME, with the machine's own process table. Every worktree is mixed (a lane-notes
+// folder beside disposable files); one is removed by the ready-made apply line and the three the
+// guards name are kept with their notes in place.
+#[test]
+fn mixed_evidence_dangerous_path_keeps_what_the_guards_name() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let outside = outside_file(&fx, "git");
+    let mixed = |name: &str| {
+        let wt = fx.landed_with_build(name);
+        write(&wt.join("target/audit/note.md"), &format!("{name} notes\n"));
+        put_files(&wt, &["target/flycheck0/stderr"], 30);
+        wt
+    };
+
+    let removed = mixed("removed");
+    fs::create_dir_all(removed.join("target/.nextest-git-bin")).unwrap();
+    std::os::unix::fs::symlink(&outside, removed.join("target/.nextest-git-bin/git")).unwrap();
+    old_link(&removed.join("target/.nextest-git-bin/git"));
+    let held = mixed("held");
+    let reserved = mixed("reserved");
+    let cwd = mixed("cwd");
+    for wt in [&removed, &held, &reserved, &cwd] {
+        age(wt, 30);
+    }
+    // A live child holds the note of `held` open, which a move would take from under it; another
+    // has `cwd` as its working directory.
+    let _opener = Child(
+        Command::new("sh")
+            .args(["-c", "exec 3<\"$1\"; exec sleep 120", "sh"])
+            .arg(held.join("target/audit/note.md"))
+            .spawn()
+            .expect("spawn the opener"),
+    );
+    let _worker = Child(
+        Command::new("sleep")
+            .arg("120")
+            .current_dir(&cwd)
+            .spawn()
+            .expect("spawn the worker"),
+    );
+    fx.take(&["--worktree", reserved.to_str().unwrap()]);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let at = now().to_string();
+    let planned = fx.moai_real(&[
+        "worktree-remove-plan",
+        fx.project.to_str().unwrap(),
+        "--integration-ref",
+        "integ",
+        "--now-unix",
+        &at,
+    ]);
+    eprintln!("plan: {planned}");
+    assert_eq!(planned["ok"], json!(true), "{planned}");
+    let plan = planned["result"].clone();
+    let e = entry(&plan, &removed);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{e}");
+    assert_eq!(
+        e["disposable_rules"],
+        json!(["flycheck_cache", "nextest_git_bin"]),
+        "{e}"
+    );
+    // Each guard's reason, and every reason its own holder can cause: a working directory is
+    // also an entry of the open-file table.
+    for (wt, why, may) in [
+        (&held, "file_open_in_use", &["file_open_in_use"][..]),
+        (&reserved, "live_claim", &["live_claim"][..]),
+        (
+            &cwd,
+            "process_in_use",
+            &["process_in_use", "file_open_in_use"][..],
+        ),
+    ] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{why}: {e}");
+        assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{why}: {e}");
+        assert_eq!(
+            e["disposable_rules"],
+            json!(["flycheck_cache"]),
+            "{why}: {e}"
+        );
+        let said = reasons(e);
+        assert!(said.contains(&why.to_string()), "{why}: {e}");
+        // Nothing but the guard says to stay.
+        assert!(said.iter().all(|r| may.contains(&r.as_str())), "{why}: {e}");
+    }
+
+    let words = apply_line_words(&plan);
+    let tokens: Vec<&str> = words.iter().map(String::as_str).collect();
+    let applied = fx.moai_real(&tokens);
+    eprintln!("apply: {applied}");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/removed"],
+        "{applied}"
+    );
+    assert!(!removed.exists() && !fx.registered(&removed), "{applied}");
+    assert_eq!(
+        fs::read_to_string(fx.moved_records("removed").join("target/audit/note.md"))
+            .unwrap_or_else(|e| panic!("{e}: {applied}")),
+        "removed notes\n"
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+    for (name, wt) in [("held", &held), ("reserved", &reserved), ("cwd", &cwd)] {
+        assert!(fx.registered(wt), "{name} lost its registration: {applied}");
+        assert_eq!(
+            fs::read_to_string(wt.join("target/audit/note.md"))
+                .unwrap_or_else(|e| panic!("{name}: {e}: {applied}")),
+            format!("{name} notes\n")
+        );
+        assert!(wt.join("target/flycheck0/stderr").is_file(), "{name}");
+        assert!(!fx.moved_records(name).exists(), "{name}: {applied}");
+    }
+}
