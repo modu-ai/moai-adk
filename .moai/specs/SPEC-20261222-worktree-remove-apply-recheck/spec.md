@@ -87,4 +87,26 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-not_run: 아직 구현하지 않았어요.
+범위는 `c518df6d4f9d..bfb73871eb`예요. 실패하는 테스트를 먼저 커밋했고(`5846c3e7d0`, 새 테스트 5개 중 4개 실패, 다섯째는 원래 되던 거절을 고정해요) 수정은 `bc44dd4e5c`, 섞인 위험 경로 테스트는 `594a5e672c`, apply 줄 수정은 `bfb73871eb`예요. AC-1~AC-5의 verify 명령은 적힌 그대로 `bc44dd4e5c`에서 실행했고 로그는 `target/daniel/ac/summary.txt`예요.
+
+- AC-1: met — exit 0, 1 passed
+- AC-2: met — exit 0, `--lib worktree_gc` 38 passed
+- AC-3: met — exit 0, `project_dot` 2 passed
+- AC-4: met — exit 0, `reports_unresolved` 2 passed
+- AC-5: met — exit 0, 8개 모듈 128 passed (`worktree_landing_remove`와 `worktree_cleanup_triggers`도 64 passed)
+- AC-6: met — `cargo nextest run --locked --offline --no-capture --test worktree_remove_confirm mixed_evidence_dangerous_path`를 임시 저장소와 HOME, 이 머신의 프로세스 표로 실행해 exit 0, 로그는 `target/daniel/ac6/run.log`예요. 첫 실행은 테스트의 기대가 틀려 실패했어요(워크트리 안에서 도는 프로세스는 이유가 두 개예요).
+- AC-7: not_run — 랜딩 뒤에 해요.
+
+뒤 커밋을 넣은 다음 `--test worktree_remove_confirm`(32 passed), `--lib worktree_gc`(38 passed), clippy가 exit 0이었어요. 최종 head의 카드 검사는 READY 노트에 적어요. 새 테스트는 모두 뮤턴트에서 실패했어요(READY 노트).
+
+구현하다가 REQ-5 안에서 하나 더 고쳤어요(새 요구사항은 아니에요). 연결된 워크트리 경로로 미리보면 apply 줄이 그 워크트리를 가리켰고, 그 워크트리가 `remove`면 적용이 지운 뒤 "not inside a git work tree"라고 답했어요(수정 전에 실패로 재현). 이제 줄은 primary 체크아웃을 가리켜요.
+
+두 결함 밖에서 달라진 동작:
+- 계획한 기록이 재확인 때 모두 없으면 거절해요(`card land`의 적용도 같아요).
+- 프로젝트 인자의 형태와 상관없이 보고 폴더 이름은 primary 체크아웃을 따라요.
+- `worktree-gc-plan`과 `worktree-remove-plan`의 답에 `evidence_reports`가 있어요.
+
+하지 않은 것:
+- 연결된 워크트리 경로를 `worktree-remove-apply`에 손으로 넣는 경우는 예전 동작 그대로예요. 그 워크트리를 지운 뒤 오류를 답하고 뒤 항목을 남길 수 있어요.
+- `worktree-gc-apply`는 같은 루프를 쓰지만 이 경우를 실행해 보지 않았어요.
+- Windows와 Linux는 실행하지 않았어요.
