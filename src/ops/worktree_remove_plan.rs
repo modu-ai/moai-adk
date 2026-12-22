@@ -97,6 +97,10 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             ))
         })
         .collect();
+    // SPEC-20261222-worktree-remove-apply-recheck REQ-5: the line runs wherever the user is, so
+    // it names the project by its absolute path (`.` would name whatever folder that is).
+    let project = std::path::absolute(&args.project)
+        .map_err(|e| format!("cannot resolve the project path: {e}"))?;
     answer["apply"] = serde_json::Value::String(format!(
         "moai worktree-remove-apply --integration-ref {} {}{}{}--plan-digest {} \
          --permission-reference <the user's confirmation reference> {}",
@@ -105,7 +109,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         cursor_part,
         lines,
         answer["plan_digest"].as_str().unwrap_or_default(),
-        moai_cli::leader_pulse::shell_word(&args.project.display().to_string()),
+        moai_cli::leader_pulse::shell_word(&project.display().to_string()),
     ));
     Ok(answer)
 }

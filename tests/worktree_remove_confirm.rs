@@ -1981,3 +1981,94 @@ fn reports_unresolved_is_named_in_the_answer_and_the_records_keep_the_worktree()
         "{resolved}"
     );
 }
+
+impl Fx {
+    /// The answer of the plan `command` over `project`, run from the temporary HOME; with
+    /// `home_set` off the child has no `HOME` and no `USERPROFILE`.
+    fn plan_answer(&self, command: &str, project: &Path, home_set: bool) -> Value {
+        let at = now().to_string();
+        let mut cmd = self.home.command(&[
+            command,
+            project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+        ]);
+        cmd.current_dir(self.home.path())
+            .env("CLAUDE_CODE_SESSION_ID", SESSION)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("MOAI_TEST_PROCESS_TABLE", "empty");
+        if !home_set {
+            cmd.env_remove("HOME").env_remove("USERPROFILE");
+        }
+        let out = cmd.output().expect("run moai");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "not JSON: {} / {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        assert_eq!(v["ok"], json!(true), "{v}");
+        v["result"].clone()
+    }
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck REQ-3: a linked worktree given as the project names
+// the reports folder after the primary checkout, in the removal preview and in the trim plan.
+#[test]
+fn project_dot_or_a_linked_worktree_path_names_one_reports_folder() {
+    let fx = fixture();
+    let wt = fx.landed_with_build("records");
+    write(&wt.join("target/audit/note.md"), "lane note\n");
+    age(&wt, 30);
+    let via = fx.landed_with_build("via");
+    age(&via, 30);
+    let folder = moai_cli::home_workdir::reports_dir(fx.home.path(), &fx.project).unwrap();
+
+    let removal = fx.plan_answer("worktree-remove-plan", &via, true);
+    assert_eq!(
+        entry(&removal, &wt)["evidence_moves"][0]["destination"],
+        json!(folder
+            .join("worktree-evidence/records/target/audit")
+            .to_str()
+            .unwrap()),
+        "{removal}"
+    );
+    let trim = fx.plan_answer("worktree-gc-plan", &via, true);
+    for plan in [&removal, &trim] {
+        assert_eq!(
+            plan["evidence_reports"],
+            json!({"folder": folder.to_str().unwrap()}),
+            "{plan}"
+        );
+    }
+}
+
+// SPEC-20261222-worktree-remove-apply-recheck REQ-4: the trim plan's answer carries the field
+// too, in both forms.
+#[test]
+fn reports_unresolved_or_resolved_is_named_by_the_trim_plan_too() {
+    let fx = fixture();
+    let folder = moai_cli::home_workdir::reports_dir(fx.home.path(), &fx.project).unwrap();
+    let resolved = fx.plan_answer("worktree-gc-plan", &fx.project, true);
+    assert_eq!(
+        resolved["evidence_reports"],
+        json!({"folder": folder.to_str().unwrap()}),
+        "{resolved}"
+    );
+
+    let unresolved = fx.plan_answer("worktree-gc-plan", &fx.project, false);
+    let field = unresolved["evidence_reports"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no evidence_reports in the answer: {unresolved}"));
+    assert_eq!(field.get("folder"), Some(&Value::Null), "{unresolved}");
+    assert!(
+        field
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|r| !r.is_empty()),
+        "{unresolved}"
+    );
+}
