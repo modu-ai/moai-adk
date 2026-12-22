@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261221-declared-checks-with-rust
 title: "선언한 체크는 .rs 파일이 있어도 돌아요: 루트 Cargo.toml이 없으면 선언한 체크만, 둘 다 있으면 둘 다"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-21
 branch: spec/declared-checks-with-rust-20261221
+approval: {by: user, at: 2026-12-21, basis: "승인 (Recommended)", digest: "sha256:1d4f1e764e0d4687c166d0dcbeede0838deca651fc7b2a5ad61274119c91d9d5"}
 ---
 
 # 선언한 체크는 .rs 파일이 있어도 돌아요
