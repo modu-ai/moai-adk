@@ -5,7 +5,7 @@
 
 use crate::check_affected::{
     judged_test_paths, read_facts, scan_violations, step, table_violations_judging, trailers_step,
-    Facts, Runner, Stack, Step, TestFile,
+    Facts, Runner, Step, TestFile,
 };
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -482,10 +482,11 @@ fn table_step(facts: &Facts) -> Option<Step> {
 }
 
 /// The steps of `check fast`, in the order they run: the cheap ones, then the ledger. A repository
-/// without Rust code gets the two checks that need no toolchain.
+/// without cargo gets the checks that need no toolchain. A declared check is never planned here
+/// (SPEC-20261221-declared-checks-with-rust REQ-11, REQ-12).
 pub fn plan(facts: &Facts, runner: Runner) -> Vec<Step> {
     let range = format!("{}...{}", facts.base, facts.head);
-    let rust = facts.stack == Stack::Rust;
+    let rust = facts.stack.has_cargo();
     let mut out = vec![step(
         "diff_check",
         "git",
@@ -983,6 +984,7 @@ mod tests {
             tracked: None,
             moved: Vec::new(),
             stack: Stack::Rust,
+            stack_note: None,
             detected: Vec::new(),
         }
     }

@@ -67,6 +67,12 @@ const PROFILE: &str =
     "{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
      \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"]}";
 
+/// [`PROFILE`] that also declares one check beside the fixture's cargo.
+const DECLARING: &str =
+    "{\"schema_version\": 2, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+     \"tools\": [\"rust\"], \"development_methods\": [\"TDD\"], \"hosts\": [\"claude\"], \
+     \"checks\": [{\"id\": \"lint\", \"command\": \"echo lint\"}]}";
+
 /// A repository with a base commit, a code commit `earlier` that has a card-set receipt, and the
 /// room for docs commits above it.
 struct Repo {
@@ -78,12 +84,17 @@ struct Repo {
 
 impl Repo {
     fn new() -> Repo {
+        Repo::with_profile(PROFILE)
+    }
+
+    /// The fixture with `profile` as its project profile.
+    fn with_profile(profile: &str) -> Repo {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let p = dir.path();
         ledger::register(home.path(), "demo").unwrap();
         git(p, &["init", "-q", "-b", "main"]);
-        put(p, moai_cli::project_state!("project.yaml"), PROFILE);
+        put(p, moai_cli::project_state!("project.yaml"), profile);
         put(p, ".gitignore", "target/\n");
         put(
             p,
@@ -446,6 +457,19 @@ fn run_in(r: &Repo, range: &str) -> String {
 
 fn opens(line: &str) -> bool {
     line.split(' ').any(|w| w.starts_with("docs_receipt_of="))
+}
+
+/// SPEC-20261221-declared-checks-with-rust AC-6 (REQ-10): a repository with cargo and declared
+/// checks takes no docs-only shortcut. A README-only head runs its card check, the declared check
+/// included.
+#[test]
+fn a_mixed_repository_runs_its_declared_checks_on_a_docs_head() {
+    let r = Repo::with_profile(DECLARING);
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+    assert!(line.split(' ').any(|w| w == "check=0"), "{line}");
+    assert!(line.ends_with(" result=PASS"), "{line}");
 }
 
 /// AC-7 (a)-(f) by the real command: the reuse opens for a README-only head and for nothing
