@@ -6,6 +6,7 @@
 
 use crate::common;
 use common::home::TempHome;
+use moai_cli::card::ready_receipt_docs::line_for;
 use moai_cli::ledger;
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -30,6 +31,8 @@ const PROFILE: &[u8] = b"{\"schema_version\": 1, \"project_id\": \"demo\", \"pur
 /// A script that logs the range it was given and fails (exit 3) where the checkout holds
 /// `notes/poison.md`.
 pub(crate) const CHECK: &str ="#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\nif [ -e notes/poison.md ]; then exit 3; fi\nexit 0\n";
+/// The words of a card-set run on a summary line.
+const CARD_PART: &str = " selection=card card_rule=2";
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let mut all = vec![
@@ -3013,6 +3016,60 @@ impl World {
         vec![(c1, h1), (c2, h2)]
     }
 
+    /// Two cards whose heads are docs commits in a row above a code commit: the first head is one
+    /// docs commit over the code, the second one more over the first. Each head's lane worktree
+    /// holds the code commit's card-set line and the reused lines up to its own, each reused line
+    /// with the runner row the command appends for it. `ran`: whether the code commit's line has a
+    /// runner row, as a run that happened leaves it. `part`: the words that say which run it was.
+    fn docs_over_code(&self, ran: bool, part: &str) -> Vec<(String, String)> {
+        let first_card = self.review_card("docs/1/");
+        let second_card = self.review_card("docs/2/");
+        let code = self.lane("notes/1.md", "ok\n");
+        let d1 = put_on(
+            &self.project,
+            &code,
+            "docs/one.md",
+            "1\n",
+            &signed("the docs change", S_A),
+        );
+        let d2 = put_on(
+            &self.project,
+            &d1,
+            "docs/two.md",
+            "2\n",
+            &signed("the docs change", S_A),
+        );
+        self.pass(&first_card, &d1);
+        self.pass(&second_card, &d2);
+        let code_line = format!(
+            "check-affected base={} head={} targets=1 scans=none{part} \
+             test-threads=4 diff_check=0 fmt=0 test=0 result=PASS",
+            &self.c0[..12],
+            &code[..12]
+        );
+        let first = line_for(&code_line, &code, &d1);
+        let second = line_for(&first, &d1, &d2);
+        let beside = |file: &Path, head: &str, line: &str| {
+            let target = file.parent().unwrap().parent().unwrap();
+            let dir = target.join(format!("check-affected-{}", &head[..12]));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("summary.txt"), format!("{line}\n")).unwrap();
+            dir
+        };
+        let at_first = self.hand_made_receipt(&d1, &first);
+        beside(&at_first, &code, &code_line);
+        let at_second = self.hand_made_receipt(&d2, &second);
+        let code_folder = beside(&at_second, &code, &code_line);
+        beside(&at_second, &d1, &first);
+        self.runner_row(&first, at_first.parent().unwrap());
+        self.runner_row(&second, at_second.parent().unwrap());
+        if ran {
+            self.runner_row(&code_line, &code_folder);
+        }
+        self.full_set_record();
+        vec![(first_card, d1), (second_card, d2)]
+    }
+
     /// The summary line of a run of `head` on `base`, `extra` between the counts and the steps.
     fn summary(head: &str, base: &str, extra: &str) -> String {
         format!(
@@ -3284,6 +3341,44 @@ fn receipt_a_hand_made_receipt_without_a_runner_row() {
         json!([{"card": cards[0].0, "head": cards[0].1, "why": "no_runner_row"}]),
         "{r}"
     );
+}
+
+/// SPEC-20261221-docs-only-receipt-reuse REQ-4: a docs head that stands on a line no run wrote is
+/// no receipt, though the reused lines themselves have runner rows: the batch runs its check.
+#[test]
+fn receipt_a_docs_head_over_a_hand_made_line_runs_the_check() {
+    let w = World::new();
+    let cards = w.docs_over_code(false, CARD_PART);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+}
+
+/// The same heads over a line a run wrote: every hop stands and the batch runs no check.
+#[test]
+fn receipt_a_docs_head_over_a_run_line_is_reused() {
+    let w = World::new();
+    let cards = w.docs_over_code(true, CARD_PART);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(!r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["checks_run"], json!(0), "{r}");
+}
+
+/// REQ-6: reused lines that carry no `selection=` word are no full run of their head either, run
+/// rows or not: the batch runs its check.
+#[test]
+fn receipt_a_docs_head_without_a_selection_word_runs_the_check() {
+    let w = World::new();
+    let cards = w.docs_over_code(true, "");
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
 }
 
 /// SPEC-20261206-batch-runner-row REQ-4: the runner's row holds the head and the base its line

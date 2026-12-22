@@ -1,11 +1,14 @@
 //! SPEC-20261221-docs-only-receipt-reuse: a head that changes only documents stands on the
 //! card-set receipt of an earlier head. The tests run the real binary and the readers on
-//! throwaway git repositories (no user state): the earlier receipt is a hand-written summary
-//! line in the repository's own `target/` folder, as a lane's `check affected` run leaves it.
+//! throwaway git repositories and a throwaway home (no user state): the earlier receipt is a
+//! summary line in the repository's own `target/` folder, with the ledger row of the runner when
+//! it stands for a run that happened, as a lane's `check affected` run leaves both.
 #![cfg(unix)]
 
 use crate::common::MOAI_BIN;
-use moai_cli::card::ready_receipt_docs::{docs_range, line_for, verify_line, MAX_HOPS};
+use moai_cli::card::land::runner_row;
+use moai_cli::card::ready_receipt_docs::{docs_range, line_for, verify_line_in, MAX_HOPS};
+use moai_cli::ledger;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,10 +62,16 @@ fn write_receipt(root: &Path, head: &str, line: &str) {
     fs::write(dir.join("summary.txt"), format!("{line}\n")).unwrap();
 }
 
+/// The profile that gives the fixture a project id, so the home's ledger holds its runner rows.
+const PROFILE: &str =
+    "{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+     \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"]}";
+
 /// A repository with a base commit, a code commit `earlier` that has a card-set receipt, and the
 /// room for docs commits above it.
 struct Repo {
     dir: tempfile::TempDir,
+    home: tempfile::TempDir,
     base: String,
     earlier: String,
 }
@@ -70,8 +79,11 @@ struct Repo {
 impl Repo {
     fn new() -> Repo {
         let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
         let p = dir.path();
+        ledger::register(home.path(), "demo").unwrap();
         git(p, &["init", "-q", "-b", "main"]);
+        put(p, moai_cli::project_state!("project.yaml"), PROFILE);
         put(p, ".gitignore", "target/\n");
         put(
             p,
@@ -86,12 +98,35 @@ impl Repo {
         let base = commit(p, "base");
         put(p, "src/lib.rs", "pub fn a() { let _ = 1; }\n");
         let earlier = commit(p, "code");
-        write_receipt(p, &earlier, &pass_line(&base, &earlier));
-        Repo { dir, base, earlier }
+        let r = Repo {
+            dir,
+            home,
+            base,
+            earlier,
+        };
+        r.ran(&r.earlier, &pass_line(&r.base, &r.earlier));
+        r
     }
 
     fn path(&self) -> &Path {
         self.dir.path()
+    }
+
+    /// The receipt of a run of `head`: the summary file and the runner's ledger row.
+    fn ran(&self, head: &str, line: &str) {
+        write_receipt(self.path(), head, line);
+        let answer = runner_row::record(
+            self.path(),
+            self.home.path(),
+            &folder(self.path(), head),
+            line,
+        );
+        assert_eq!(answer["written"], Value::Bool(true), "{answer}");
+    }
+
+    /// The readers' recomputation of `line` against this fixture's ledger.
+    fn verify(&self, folder: &Path, line: &str, head: &str) -> Result<(), String> {
+        verify_line_in(self.path(), self.home.path(), folder, line, head)
     }
 
     /// A docs commit above `parent` (checked out first) that writes `files`, and the line of its
@@ -103,22 +138,23 @@ impl Repo {
         commit(self.path(), "docs")
     }
 
-    /// The writer's line for `head` standing on `earlier`, saved where the readers look.
+    /// The writer's line for `head` standing on `earlier`, saved where the readers look, with the
+    /// row the command appends for it.
     fn receipt_for(&self, earlier: &str, head: &str) -> String {
         let earlier_line =
             fs::read_to_string(folder(self.path(), earlier).join("summary.txt")).unwrap();
         let line = line_for(&earlier_line, earlier, head);
-        write_receipt(self.path(), head, &line);
+        self.ran(head, &line);
         line
     }
 }
 
-fn run_check(root: &Path, range: &str) -> Value {
-    let home = tempfile::tempdir().unwrap();
+fn run_check(r: &Repo, range: &str) -> Value {
     let out = Command::new(MOAI_BIN)
         .args(["check", "affected", "--card", range])
-        .current_dir(root)
-        .env("HOME", home.path())
+        .current_dir(r.path())
+        .env("HOME", r.home.path())
+        .env_remove("MOAI_HOME")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .output()
         .expect("run moai");
@@ -137,7 +173,7 @@ fn run_check(root: &Path, range: &str) -> Value {
 fn a_docs_only_head_writes_a_receipt_that_names_the_earlier_one() {
     let r = Repo::new();
     let head = r.docs_commit(&[("README.md", "two\n")]);
-    let answer = run_check(r.path(), &format!("{}..{head}", r.earlier));
+    let answer = run_check(&r, &format!("{}..{head}", r.earlier));
     let summary = answer["result"]["summary"].as_str().unwrap_or_else(|| {
         panic!("no summary in {answer}");
     });
@@ -158,10 +194,7 @@ fn a_docs_only_head_writes_a_receipt_that_names_the_earlier_one() {
     assert_eq!(answer["result"]["steps"], serde_json::json!([]), "{answer}");
     let written = fs::read_to_string(folder(r.path(), &head).join("summary.txt")).unwrap();
     assert_eq!(written.trim_end(), summary);
-    assert_eq!(
-        verify_line(r.path(), &folder(r.path(), &head), &written, &head),
-        Ok(())
-    );
+    assert_eq!(r.verify(&folder(r.path(), &head), &written, &head), Ok(()));
 }
 
 /// AC-3 (REQ-3): a head that is not safe gets no docs word from the command: a `skills/` file
@@ -182,7 +215,8 @@ fn a_head_that_is_not_safe_runs_the_card_check() {
     assert!(!folder(r.path(), &first).exists());
     let line = line_for(&pass_line(&first, &second), &first, &second);
     assert!(
-        verify_line(r.path(), &folder(r.path(), &second), &line, &second).is_err(),
+        r.verify(&folder(r.path(), &second), &line, &second)
+            .is_err(),
         "no receipt of the earlier head stands beside it"
     );
 }
@@ -194,16 +228,16 @@ fn the_readers_recompute_and_refuse_a_forged_line() {
     let head = r.docs_commit(&[("README.md", "two\n")]);
     let good = r.receipt_for(&r.earlier, &head);
     let at = folder(r.path(), &head);
-    assert_eq!(verify_line(r.path(), &at, &good, &head), Ok(()));
+    assert_eq!(r.verify(&at, &good, &head), Ok(()));
 
     // An earlier head that is not an ancestor of the head.
     git(r.path(), &["checkout", "-q", "-b", "other", &r.base]);
     put(r.path(), "docs/b.md", "b\n");
     let stray = commit(r.path(), "stray");
     git(r.path(), &["checkout", "-q", "main"]);
-    write_receipt(r.path(), &stray, &pass_line(&r.base, &stray));
+    r.ran(&stray, &pass_line(&r.base, &stray));
     let forged = line_for(&pass_line(&r.base, &head), &stray, &head);
-    assert!(verify_line(r.path(), &at, &forged, &head).is_err());
+    assert!(r.verify(&at, &forged, &head).is_err());
 
     // A sibling that differs from the head in documents only is still no ancestor of it.
     git(r.path(), &["checkout", "-q", "-b", "sibling", &r.earlier]);
@@ -211,22 +245,24 @@ fn the_readers_recompute_and_refuse_a_forged_line() {
     let sibling = commit(r.path(), "sibling");
     git(r.path(), &["checkout", "-q", "main"]);
     assert!(docs_range(r.path(), &sibling, &head).is_err());
-    write_receipt(r.path(), &sibling, &pass_line(&r.base, &sibling));
+    r.ran(&sibling, &pass_line(&r.base, &sibling));
     let beside = line_for(&pass_line(&r.base, &head), &sibling, &head);
-    assert!(verify_line(r.path(), &at, &beside, &head).is_err());
+    assert!(r.verify(&at, &beside, &head).is_err());
 
     // A hop that changes code.
     let code = r.docs_commit(&[("src/lib.rs", "pub fn b() {}\n")]);
     let after = r.docs_commit(&[("README.md", "five\n")]);
     let line = line_for(&pass_line(&r.base, &code), &code, &after);
-    write_receipt(r.path(), &code, &pass_line(&r.base, &code));
-    assert!(verify_line(r.path(), &folder(r.path(), &after), &line, &after).is_ok());
+    r.ran(&code, &pass_line(&r.base, &code));
+    assert!(r.verify(&folder(r.path(), &after), &line, &after).is_ok());
     let over_code = line_for(&pass_line(&r.base, &after), &r.earlier, &after);
-    assert!(verify_line(r.path(), &folder(r.path(), &after), &over_code, &after).is_err());
+    assert!(r
+        .verify(&folder(r.path(), &after), &over_code, &after)
+        .is_err());
 
     // No receipt file of the earlier head.
     fs::remove_file(folder(r.path(), &r.earlier).join("summary.txt")).unwrap();
-    assert!(verify_line(r.path(), &at, &good, &head).is_err());
+    assert!(r.verify(&at, &good, &head).is_err());
 
     // A chain longer than the cap.
     let r = Repo::new();
@@ -237,7 +273,9 @@ fn the_readers_recompute_and_refuse_a_forged_line() {
         last_line = r.receipt_for(&prev, &next);
         prev = next;
     }
-    assert!(verify_line(r.path(), &folder(r.path(), &prev), &last_line, &prev).is_err());
+    assert!(r
+        .verify(&folder(r.path(), &prev), &last_line, &prev)
+        .is_err());
 }
 
 /// REQ-6: a line that stands on an earlier run's result is no receipt, docs word or not.
@@ -247,7 +285,7 @@ fn a_reused_line_stays_no_receipt_beside_the_docs_word() {
     let head = r.docs_commit(&[("README.md", "two\n")]);
     let line = r.receipt_for(&r.earlier, &head);
     let reused = format!("{line} reused_of=/x");
-    assert!(verify_line(r.path(), &folder(r.path(), &head), &reused, &head).is_err());
+    assert!(r.verify(&folder(r.path(), &head), &reused, &head).is_err());
 }
 
 /// AC-6 (REQ-8, REQ-9, REQ-14): the tier of a docs head is still read from its paths: a floor
@@ -287,15 +325,67 @@ fn the_dangerous_paths_each_refuse_in_a_throwaway_repo() {
     let head = r.docs_commit(&[("README.md", "six\n")]);
     let line = r.receipt_for(&r.earlier, &head);
     let at = folder(r.path(), &head);
-    assert_eq!(verify_line(r.path(), &at, &line, &head), Ok(()));
+    assert_eq!(r.verify(&at, &line, &head), Ok(()));
     fs::remove_file(folder(r.path(), &r.earlier).join("summary.txt")).unwrap();
-    assert!(verify_line(r.path(), &at, &line, &head).is_err());
+    assert!(r.verify(&at, &line, &head).is_err());
     // (f) the earlier receipt failed, or is the receipt of another head.
     let failed = pass_line(&r.base, &r.earlier).replace("result=PASS", "result=FAIL");
-    write_receipt(r.path(), &r.earlier, &failed);
-    assert!(verify_line(r.path(), &at, &line, &head).is_err());
+    r.ran(&r.earlier, &failed);
+    assert!(r.verify(&at, &line, &head).is_err());
     write_receipt(r.path(), &r.earlier, &pass_line(&r.base, &head));
-    assert!(verify_line(r.path(), &at, &line, &head).is_err());
+    assert!(r.verify(&at, &line, &head).is_err());
+}
+
+/// The writer stands only on a receipt a run wrote (C-1160 repair): a hand-written line, or a
+/// line that is no card-set result, is never reused, at the first docs commit or a later one.
+#[test]
+fn the_real_command_reuses_only_a_card_set_receipt_a_run_wrote() {
+    // A card-set line by hand, with no runner row: the card check runs.
+    let r = Repo::new();
+    let base = r.base.clone();
+    let hand = r.docs_commit(&[("src/lib.rs", "pub fn c() {}\n")]);
+    write_receipt(r.path(), &hand, &pass_line(&base, &hand));
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{hand}..{head}"));
+    assert!(!opens(&line), "{line}");
+
+    // A run's line that is no card-set result (no `selection=card`): the card check runs.
+    let r = Repo::new();
+    let full = pass_line(&r.base, &r.earlier).replace(" selection=card card_rule=2", "");
+    r.ran(&r.earlier, &full);
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
+    assert!(!opens(&line), "{line}");
+
+    // The receipt of a run: reused, and again above the reused line.
+    let r = Repo::new();
+    let head = r.docs_commit(&[("README.md", "two\n")]);
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
+    assert!(opens(&line), "{line}");
+    let again = r.docs_commit(&[("docs/a.md", "b\n")]);
+    let line = run_in(&r, &format!("{head}..{again}"));
+    assert!(opens(&line), "{line}");
+}
+
+/// REQ-2: a project with a scan table answers `listed:0` for a document no scan reads. The
+/// selection holds no test target, so the reuse opens there too.
+#[test]
+fn a_scan_table_that_picks_nothing_keeps_the_reuse_open() {
+    let r = Repo::new();
+    put(r.path(), "tests/notes.rs", "#[test]\nfn notes_rule() {}\n");
+    put(
+        r.path(),
+        "tools/repo_scans.json",
+        "{\"scans\": [{\"id\": \"notes-rule\", \"tests\": [\"tests/notes.rs::notes_rule\"], \
+         \"checks\": [\"cargo test --offline --locked --test notes notes_rule\"], \
+         \"rules\": [\"tests/notes.rs\"], \"scope\": [{\"prefix\": \"notes/\"}], \
+         \"rejects\": \"a note the rule refuses\"}]}\n",
+    );
+    let earlier = commit(r.path(), "a scan table");
+    r.ran(&earlier, &pass_line(&r.base, &earlier));
+    let head = r.docs_commit(&[("docs/a.md", "b\n")]);
+    let line = run_in(&r, &format!("{earlier}..{head}"));
+    assert!(opens(&line), "{line}");
 }
 
 // ---- the real command in a throwaway repository (SPEC AC-7, criterion 2 of the card) ---------------
@@ -324,16 +414,16 @@ fn fakes() -> (tempfile::TempDir, String, tempfile::TempDir) {
     (tools, path, slots)
 }
 
-/// `moai check affected --card <range>` in `root` with the fakes; the summary line it wrote.
-fn run_real(root: &Path, range: &str) -> String {
+/// `moai check affected --card <range>` in the fixture with the fakes, its home holding the
+/// ledger; the summary line it wrote.
+fn run_in(r: &Repo, range: &str) -> String {
     let (_tools, path, slots) = fakes();
-    let home = tempfile::tempdir().unwrap();
     let out = Command::new(MOAI_BIN)
         .args(["check", "affected", "--card", range, "--slot-dir"])
         .arg(slots.path())
-        .current_dir(root)
+        .current_dir(r.path())
         .env("PATH", path)
-        .env("HOME", home.path())
+        .env("HOME", r.home.path())
         .env_remove("MOAI_HOME")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CLAUDE_CODE_SESSION_ID")
@@ -365,19 +455,19 @@ fn the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else(
     // (a) README only: the line names the earlier head and the readers accept it.
     let r = Repo::new();
     let head = r.docs_commit(&[("README.md", "two\n")]);
-    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
     assert!(opens(&line), "{line}");
     println!("(a) {line}");
     // A second docs head on top of it: the chain of two hops still opens.
     let again = r.docs_commit(&[("docs/a.md", "b\n")]);
-    let line = run_real(r.path(), &format!("{head}..{again}"));
+    let line = run_in(&r, &format!("{head}..{again}"));
     assert!(opens(&line), "{line}");
     println!("(a, second hop) {line}");
 
     // (b) a `skills/` file in the same head.
     let r = Repo::new();
     let head = r.docs_commit(&[("README.md", "two\n"), ("skills/moai/SKILL.md", "t\n")]);
-    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
     assert!(!opens(&line), "{line}");
     println!("(b) {line}");
 
@@ -385,7 +475,7 @@ fn the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else(
     let r = Repo::new();
     std::os::unix::fs::symlink("../src/lib.rs", r.path().join("docs/link.md")).unwrap();
     let head = commit(r.path(), "link");
-    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
     assert!(!opens(&line), "{line}");
     println!("(c) {line}");
 
@@ -397,9 +487,9 @@ fn the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else(
         "#[test]\nfn reads() { let _ = include_str!(\"../docs/a.md\"); }\n",
     );
     let earlier = commit(r.path(), "a test that reads docs/a.md");
-    write_receipt(r.path(), &earlier, &pass_line(&r.base, &earlier));
+    r.ran(&earlier, &pass_line(&r.base, &earlier));
     let head = r.docs_commit(&[("docs/a.md", "changed\n")]);
-    let line = run_real(r.path(), &format!("{earlier}..{head}"));
+    let line = run_in(&r, &format!("{earlier}..{head}"));
     assert!(!opens(&line), "{line}");
     println!("(d) {line}");
 
@@ -407,14 +497,14 @@ fn the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else(
     let r = Repo::new();
     let head = r.docs_commit(&[("README.md", "two\n")]);
     fs::remove_file(folder(r.path(), &r.earlier).join("summary.txt")).unwrap();
-    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
     assert!(!opens(&line), "{line}");
     println!("(e, receipt deleted) {line}");
     // ... or it names another head: the line is no receipt of the earlier head.
     let r = Repo::new();
     let head = r.docs_commit(&[("README.md", "two\n")]);
     write_receipt(r.path(), &r.earlier, &pass_line(&r.base, &head));
-    let line = run_real(r.path(), &format!("{}..{head}", r.earlier));
+    let line = run_in(&r, &format!("{}..{head}", r.earlier));
     assert!(!opens(&line), "{line}");
     println!("(e, receipt of another head) {line}");
 
@@ -423,6 +513,6 @@ fn the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else(
     let head = r.docs_commit(&[("README.md", "two\n")]);
     let hand = line_for(&pass_line(&r.base, &head), &head, &head);
     write_receipt(r.path(), &head, &hand);
-    assert!(verify_line(r.path(), &folder(r.path(), &head), &hand, &head).is_err());
+    assert!(r.verify(&folder(r.path(), &head), &hand, &head).is_err());
     println!("(f) refused: {hand}");
 }
