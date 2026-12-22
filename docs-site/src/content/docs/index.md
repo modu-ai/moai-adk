@@ -15,13 +15,13 @@ hero:
 
 ![MoAI-ADK, the Agentic Development Kit: pixel-art moai statues on a coast at sunset](../../assets/moai-adk-og.jpg)
 
-MoAI-ADK runs **plan → implement → real verification → independent review → landing** as one flow inside Claude Code, through one shared `moai` skill — the name comes from 모두의AI, "everyone's AI". Parallel sessions work side by side and each change still lands exactly once (NeXT-Flow: **Work in parallel. Land once.**). Every step leaves recorded evidence: the command that ran, its output, its exit code.
+MoAI-ADK runs **plan → implement → real verification → independent review (for risky changes) → landing** as one flow inside Claude Code, through one shared `moai` skill — the name comes from 모두의AI, "everyone's AI". Parallel sessions work side by side and each change still lands exactly once (NeXT-Flow: **Work in parallel. Land once.**). Every step leaves recorded evidence: the command that ran, its output, its exit code.
 
 ## What you get
 
 - **One workflow for every request.** Type `/moai <request>` in your own words; MoAI picks the route that matches and runs it.
 - **A local work ledger.** Every change is a card with acceptance criteria, and the card's state survives between sessions.
-- **A worktree per change.** Changes never overwrite each other, and a session that did not write a change reviews it before it lands.
+- **A worktree per change.** Changes never overwrite each other, and a risky change lands only after a session that did not write it passes it.
 
 ## Try it
 
@@ -33,11 +33,11 @@ MoAI-ADK runs **plan → implement → real verification → independent review 
 
 ## Why it holds the line
 
-Every change gets a card whose acceptance criteria judge it, every stage ends in recorded evidence, a session that did not write the change reviews the exact revision before landing, and one landing joins it to the integration branch — nothing merges on a say-so.
+Every change gets a card whose acceptance criteria judge it, every stage ends in recorded evidence, a risky change is reviewed at its exact revision by a session that did not write it before it lands, and one landing joins it to the integration branch — nothing merges on a say-so.
 
 ## Who it is for
 
-Developers and teams who build software with Claude Code — or with z.ai GLM through the same launcher — and want every change to carry recorded verification and an independent review. If you use z.ai GLM, setup lives on [Keys and models](/setup/keys-and-models/).
+Developers and teams who build software with Claude Code — or with z.ai GLM through the same launcher — and want every change to carry recorded verification, and risky ones an independent review. If you use z.ai GLM, setup lives on [Keys and models](/setup/keys-and-models/).
 
 ## Alone or in a team
 

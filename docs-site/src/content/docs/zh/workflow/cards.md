@@ -10,7 +10,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 一张卡片的旅程
 
-`moai card next` 按名字报出现在该做的卡片：本会话已经持有的排前面，没有就是台账里第一张 ready 卡片。`moai card take <card> --scope <p> --worktree <w> --branch <b>` 预留它，你在那个工作树里干活。做完后 `moai card submit <card> --generation <g>` 把卡片交去独立评审 — 关闭卡片的只有 `moai card land <card> --head <40hex> --by leader`。提交是把卡片交回去，不是关掉它。
+`moai card next` 按名字报出现在该做的卡片：本会话已经持有的排前面，没有就是台账里第一张 ready 卡片。`moai card take <card> --scope <p> --worktree <w> --branch <b>` 预留它，你在那个工作树里干活。做完后 `moai card submit <card> --generation <g>` 把卡片置为评审（`review`）状态，在那里等待落地。关闭卡片的是落地（`moai card land <card> --head <40hex> --by leader`，批量时用 `moai card land-batch` 和 `moai card land-queue`），已经证明落地的卡片也可以用 `moai card finish` 关闭。`moai card done` 关闭没有未完成标准的评审中卡片：在 NeXT-Flow 里要求已落地的 head 包含在集成分支中，其他流程里要求关联了已合并的 pull request。提交是把卡片交回去，不是关掉它。
 
 ## 预留与写权限
 
@@ -21,7 +21,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 `moai card note <card> --kind <kind>` 追加笔记（文本走标准输入）；kind 是 `decision`、`report`、`observation`、`comment`。笔记只增不改不删，谁都能加 — 所以决定由不持有卡片的会话来回答。`moai card inbox` 列出还在等 leader 的通道笔记。三行协议有固定的形状：
 
 - `LANE-BLOCKED kind=decision` — 通道把需要的决定、选项和默认值记下来，等着。
-- `LANE-READY-INTEGRATION <card> head=<40hex>` — 启动独立评审的提交；笔记是通知，台账说了算。
+- `LANE-READY-INTEGRATION <card> head=<40hex>` — 提交；需要评审时由它启动。笔记是通知，台账说了算。
 - `LANE-DONE <card> <state> head=<10hex> (<name>)` — 通道的完工行，笔记之后只发一次。
 
 首行交回头部的笔记（`LANE-READY-INTEGRATION <card> head=<40hex>`、`REPAIRED`、`READY `）只有在该头部的工作树握着检查结果时才会被保存 — `target/check-affected-<head12>/summary.txt` 以 `result=PASS` 结尾 — 且正文带着一行 `leftovers:`，写明通道无法清走的东西（没有就写 `leftovers: none`）。头部长度不同是故意的：笔记带完整的 40 字符头，`LANE-DONE` 行带它的 10 字符短形。标准只有用命令和证据才能标 met：`moai card criterion <card> <n> --generation <g> --met --evidence <ref>`，撤销则用 `--withdraw --reason <text>`；文档或别的会话说了算不算数。
@@ -29,6 +29,10 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 ## 交回卡片
 
 `moai card submit <card> --generation <g>` 就是交回。它检查预留的工作树是否干净、在分支顶端、没有开着的标准，跑快速门禁（`diff_check`、`fmt`、`ops_rustfmt`、`tables`、`trailers`），然后引用同一 head 和 base 的通过检查结果，或者跑一次 `moai check affected --card`。它写 READY 笔记，把卡片送进评审，把路径交回；任何一步失败，台账保持原样。`moai card review <card> --generation <g>` 不带那套机制地把持有的卡片送去评审，`--keep` 点名的路径为评审保留。收尾失效预留是 leader 的事 — `moai card release <card> --generation <g> --by leader --reason <r>` — 带着通过判定的评审中卡片会拒绝它：它应当被落地。判定本身由没写过这个变更的会话用 `moai card verdict` 记录；[Review and merge](/zh/workflow/review-and-merge/) 两者都讲。
+
+leader 可以把等待中的卡片一次落地：`moai card land-queue --by leader` 读取评审中的卡片，挑出符合条件的头，按 2 到 8 个一组，逐组落地。不符合条件的头会连同原因列出来，卡片仍停在评审中。
+
+用 pull request 合并的团队，在卡片上记录这次合并：`moai card pr` 关联 pull request，`moai card done` 关闭卡片。任何代码托管平台（包括 Azure DevOps）上已合并的 pull request，都用 `moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>` 记录。它不调用托管平台：合并提交必须是本仓库中、且集成分支已包含的提交。
 
 ## 车道状态
 

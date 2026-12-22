@@ -6,7 +6,7 @@ sidebar:
 source_blob: "9f5649237068bf7fef646f83bdd2d2f3cfb10dc0"
 ---
 
-MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 来自另一个会话的独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 同一项改动的作者、评审者和落地者是三个不同的会话。
+MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 高风险改动由另一个会话独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 需要评审的改动，作者、评审者和落地者是三个不同的会话。
 
 ## 进入角色的两种方式
 
@@ -35,6 +35,8 @@ flowchart TB
 | `glm` 带 `-a` | `glm-5.3-flash` | `max` |
 
 在 GLM 上，别名 `opus` 和 `fable` 代表 `glm-5.4[1m]`，`sonnet` 和 `haiku` 代表 `glm-5.3-flash`；z.ai 接受 `medium` 的推理 effort，并按 `high` 运行（z.ai 的文档称之为"Auto-converted"），所以想要真正更轻量的运行时，请传入 `--effort low`。显式给出的标志胜过这张表，`moai update` 保存的选择胜过这张表，而标志又胜过保存的选择。`moai cc -a --dry-run` 把一次启动会运行的命令以 JSON 打印出来，不实际启动（`--dry-run`，别名 `--print-command`）。
+
+也可以选用 `claude-opus-5-6` 和 `claude-sonnet-5-6` 模型：用 `--model` 传入，或在 `moai update` 里选。需要 Claude Code 2.1.354 或更高版本，上面的默认值不变。
 
 ## 其他启动选项
 

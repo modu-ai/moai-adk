@@ -24,7 +24,7 @@ source_blob: "26b45887aaa2a9b30e374fb526a801b6fd0d1a10"
 | `-l, --leader` | 启动协调窗口：会话 `leader-<project name>`、权限绕过、第一条输入 `/moai leader` |
 | `-a, --agent` | 启动一条通道：从空闲的 `agent-<english name>` 中随机取一个会话、权限绕过、第一条输入 `/moai agent` |
 | `--name <NAME>` | 会话名（带角色标志时，这个名字替换自动生成的名字） |
-| `--model <MODEL>` | 主模型（默认 `opus`） |
+| `--model <MODEL>` | 主模型（默认 `opus`；Claude Code 2.1.354 及以上还可选 `claude-opus-5-6`、`claude-sonnet-5-6`） |
 | `--effort <EFFORT>` | Effort（`cc` 和 `glm` 的默认都是 `medium`） |
 | `--key <NAME>` | 本次启动只使用指定的那个 glm 密钥（从保险库读取，绝不打印） |
 | `--advisor [<MODEL>]` | Claude 宿主上的顾问模型（省略值时默认 `opus`）；可能计入用量额度 |
@@ -47,7 +47,7 @@ moai card check C-1 --generation 1 --path src/greeting.rs
 # 编辑文件，在分支上提交
 moai card criterion C-1 1 --generation 1 --met --evidence "test run"
 moai card submit C-1 --generation 1
-# 独立评审判定，leader 负责落地
+# 高风险改动由独立评审判定，leader 负责落地
 ```
 
 [卡片](/zh/workflow/cards/)解释这些命令之间的卡片状态。

@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-MoAI ties plan → implement → real verification → independent review → landing into one flow inside Claude Code. Setting a project up records how that flow runs in yours: it writes one **project profile** (`.moai/project.yaml`, at the project root) plus the generated files that hang off it — the managed section of `CLAUDE.md`, project agents and skills. You describe the project in your own words, MoAI proposes a profile, and nothing is written until you have seen exactly what would be written. To begin, run `moai cc` (or `moai glm`) in the project folder and type `/moai project`.
+MoAI ties plan → implement → real verification → independent review (for risky changes) → landing into one flow inside Claude Code. Setting a project up records how that flow runs in yours: it writes one **project profile** (`.moai/project.yaml`, at the project root) plus the generated files that hang off it — the managed section of `CLAUDE.md`, project agents and skills. You describe the project in your own words, MoAI proposes a profile, and nothing is written until you have seen exactly what would be written. To begin, run `moai cc` (or `moai glm`) in the project folder and type `/moai project`.
 
 ## plan → apply: read before write
 

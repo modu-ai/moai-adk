@@ -5,9 +5,9 @@ sidebar:
   order: 6
 ---
 
-Nothing lands on a say-so. After a lane submits, three things happen, each by a different session than the last:
+Nothing lands on a say-so. After a lane submits a tier 2 change, three things happen, each by a different session than the last (a tier 0 or 1 change can go straight to the third; see Review tiers below):
 
-1. **An independent review of the exact head** — by a session that did not write the change; the author never reviews, and author, reviewer and lander are three different sessions. No pull request per card: the only pull request is a release's (below).
+1. **An independent review of the exact head** — by a session that did not write the change; the author never reviews, and for a change that is reviewed, author, reviewer and lander are three different sessions. No pull request per card: the only pull request is a release's (below).
 2. **The verdict**, recorded by the reviewer itself with `moai card verdict`.
 3. **The landing** — `moai card land <card> --head <40hex> --by leader`, which moves the integration branch once and closes the card.
 
@@ -21,17 +21,23 @@ FAIL is for four things only: behaviour that differs from the criteria, data los
 
 ## Review tiers
 
+Only tier 2 has to be reviewed to land: a tier 0 or 1 head lands on its passing card check and a clean weakened-test scan. When such a head is reviewed anyway, or is held for a review, this is how deep it goes:
+
 - **Tier 0**: documents only, and a tests-only change is tier 0 too — nothing is built for either; the reviewer records a PASS without a receipt.
 - **Tier 1, code**: a session that wrote none of it gives a light review and cites the lane's receipt instead of running the head again.
 - **Tier 2, high risk**: a changed path under the floor list — gates, hooks, install and update code, HOME and state handling, secrets and keys, `.github/`, `.claude/`, `REVIEW.md`, `CLAUDE.md` — gets the full review, with at most two named test modules run.
 
 The tier a READY note states never goes below the floor of its changed paths. `moai bundle check` judges READY heads before landing and reports a head with no PASS verdict naming exactly that head (`audit_missing`). `moai audit-prep` takes a review worktree for a card at a head and builds once; `moai audit-done` releases a clean slot.
 
+When only one session is working and no leader is registered, that session can hand the review of a tier 0 or 1 card to a member of its agent team: `moai card review-brief <card>` prints the member's instruction and the values to start it with, and the member records the verdict under its own session. It needs Claude Code's agent teams turned on (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, which `moai` never sets for you). A tier 2 card is refused: start a leader and a reviewer lane for it.
+
 ## Landing
 
-`moai card land <card> --head <40hex> --by leader` moves the project's local integration branch (set in `.moai/project.yaml`, `NeXT` by default) by one compare-and-swap — the branch moves only while it still points where the command last read it — and closes the card in the same call. It refuses a head with no independent PASS of that exact head (`no_pass`). `--preflight` runs every refusal up to the first write and moves nothing.
+`moai card land <card> --head <40hex> --by leader` moves the project's local integration branch (set in `.moai/project.yaml`, `NeXT` by default) by one compare-and-swap — the branch moves only while it still points where the command last read it — and closes the card in the same call. A tier 2 head needs an independent PASS of that exact head; a tier 0 or 1 head that has no verdict lands on its own passing card check and a clean weakened-test scan. Otherwise the landing is refused (`no_pass`, `receipt_missing` or `weakened_test`). `--preflight` runs every refusal up to the first write and moves nothing.
 
-A moved tip is answered once, at landing: the command answers `stale_base` and changes nothing, and the lander merges the head onto the tip in a worktree of its own, tip as first parent, then lands that merge. `moai card land-batch C-n=<head> … --by leader` lands two to four audited heads on one wide check of their join; a head that cannot join or fails alone is dropped, and the others still land. A protection hook — git's `reference-transaction` hook, run as `moai card guard` — refuses, in `enforce`, the default, every other change of the integration branch, so nobody moves it by hand, by a reset or by a push; a project that shares the branch with other tools can switch on `warn` or `allow` with `moai card guard-mode` ([Guard modes](/setup/host-settings/)). Remote checks never block a landing.
+A moved tip is answered once, at landing: the command answers `stale_base` and changes nothing, and the lander merges the head onto the tip in a worktree of its own, tip as first parent, then lands that merge. `moai card land-batch C-n=<head> … --by leader` lands 2 to 8 qualifying heads on one check of their join; a head that cannot join or fails alone is dropped, and the others still land. `moai card land-queue --by leader` does the picking for you: it takes the cards in review whose head qualifies, groups them 2 to 8 at a time and lands each group as such a batch. A single qualifying head waits for a partner, and `--preflight` only judges. A protection hook — git's `reference-transaction` hook, run as `moai card guard` — refuses, in `enforce`, the default, every other change of the integration branch, so nobody moves it by hand, by a reset or by a push; a project that shares the branch with other tools can switch on `warn` or `allow` with `moai card guard-mode` ([Guard modes](/setup/host-settings/)).
+
+Before the branch moves, the landing checks what it is about to add; a batch runs only what the heads' own card checks do not already cover, which can be nothing. When the project's `origin` is on github.com and it has `.github/workflows/land-gate.yml`, that check runs on GitHub: `moai` pushes the commit to be landed to `candidate/land-<join12>-on-<tip12>`, the workflow checks it on Linux and Windows, and the branch is deleted when the run ends. A red run stops the landing (a batch drops the failing head and lands the rest). `moai` does not generate that workflow file: without it, without a github.com `origin`, or when GitHub gives no answer, the check runs on your machine instead. `work_flow.land_gate: local` keeps it there.
 
 ## Identity trailers
 
@@ -39,9 +45,9 @@ Every commit carries identity trailers: `Moai-Spec: <SPEC-ID>` when the change h
 
 ## The release pull request
 
-Only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, from the verified local tip — the only release branch form, tagged `moai-adk-v{head}.{yearweek}.{n}`. Here `{head}` is the manual generation number (`4` now) and `{yearweek}` the build's two-digit year and ISO week, so an example is `release/v4.2650.0` with tag `moai-adk-v4.2650.0`. That one push is the only CI run: the plan, the check set and the release build on Linux, macOS and Windows, one aggregate check `ci`. It publishes nothing and uploads no release assets; the archives and their checksums stay workflow artifacts.
+Until a release, work stays on your machine apart from the `candidate/**` branches of the land gate and the card check, which are pushed only to be checked and are deleted when the run ends. For a release, a person pushes one branch, `release/v{head}.{yearweek}.{n}`, from the verified local tip — the only release branch form, tagged `moai-adk-v{head}.{yearweek}.{n}`. Here `{head}` is the manual generation number (`4` now) and `{yearweek}` the build's two-digit year and ISO week, so an example is `release/v4.2650.0` with tag `moai-adk-v4.2650.0`. That one push runs the release checks: the plan, the check set and the release build on Linux, macOS and Windows, and one aggregate check `ci`. It publishes nothing and uploads no release assets; the archives and their checksums stay workflow artifacts.
 
-One release pull request goes to `v4`, and runs only two checks:
+One release pull request goes to `main`, and runs only two checks:
 
 - `audit-gate` runs `moai audit-gate` over the pull request's verdict comments: tier 1 and 2 need a PASS on exactly the head, by a reviewer that is no `Moai-Session:` author of its commits. The `moai/audit` commit status posts only when `audit-gate` succeeded on the same head and the verdict names a session that wrote none of the pull request's commits; a verdict posted after the run started needs the job re-run.
 - `check-guard` keeps a pull request from weakening the checks that judge it: a change to a protected check path passes only when the body declares exactly `audit-tier: 2`.

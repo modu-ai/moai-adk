@@ -23,7 +23,7 @@ Run `moai cc` in your project folder (or `moai glm` for a z.ai GLM session): one
 | `-l, --leader` | Start the coordination window: session `leader-<project name>`, permission bypass, first input `/moai leader` |
 | `-a, --agent` | Start a lane: session `agent-<english name>` chosen at random among the free names, permission bypass, first input `/moai agent` |
 | `--name <NAME>` | Session name (with a role flag this name replaces the derived one) |
-| `--model <MODEL>` | Main model (default `opus`) |
+| `--model <MODEL>` | Main model (default `opus`; `claude-opus-5-6` and `claude-sonnet-5-6` can be chosen with Claude Code 2.1.354 or later) |
 | `--effort <EFFORT>` | Effort (default `medium` on `cc` and `glm`) |
 | `--key <NAME>` | Use the named glm key for this launch only (read from the vault, never printed) |
 | `--advisor [<MODEL>]` | Advisor model on Claude hosts (default `opus` when the value is left out); may bill to usage credits |
@@ -46,7 +46,7 @@ moai card check C-1 --generation 1 --path src/greeting.rs
 # edit the file, commit on the branch
 moai card criterion C-1 1 --generation 1 --met --evidence "test run"
 moai card submit C-1 --generation 1
-# an independent review judges it; the leader lands it
+# a risky change gets an independent review; the leader lands it
 ```
 
 [Cards](/workflow/cards/) explains the card states between these commands.

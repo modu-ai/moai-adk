@@ -29,9 +29,9 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 - PATH나 셸 프로파일을 절대 고치지 않는다. 실행 뒤에 `moai`가 PATH에 없으면 추가할 줄을 출력하고, 추가는 직접 한다.
 - 발견한 Claude Code에 `moai` 스킬과 기본 에이전트를 설치할지 제안한다. 무엇을 쓸지 보여 주고 먼저 묻는다.
 
-옵션: `--version <V>`는 버전을 고정하고, `--install-dir <D>`는 링크의 폴더를 정하고, `--language <code>`는 대화 언어를 정하고, `--yes`는 질문에 답한다. 전체 목록은 `install/README.md`에 있다.
+옵션: `--version <V>`는 버전을 고정하고, `--install-dir <D>`는 링크의 폴더를 정하고, `--language <code>`는 대화 언어를 정하고, `--yes`는 질문에 답한다. 전체 목록은 `install/README.md`에 있다. 이전 릴리스로 되돌리려면 `--version <V>`로 설치한 뒤 `moai update --allow-older`를 실행해 스킬까지 함께 되돌린다.
 
-대상은 Apple 실리콘 macOS, Linux x86_64, Windows x86_64다. Intel macOS와 Linux arm64는 지원하지 않는다 — 설치 스크립트는 이 두 플랫폼에서 내려받기나 쓰기 전에 "Unsupported platform" 메시지로 멈춘다. 릴리스에서 Claude Code가 스킬을 불러오는 종단 간 테스트는 아직 실행된 적이 없다(`not_run`). 그러므로 이 목록은 보증이 아니라 대상 목록으로 읽는다.
+대상은 Apple 실리콘 macOS, Linux x86_64, Windows x86_64다. Linux 바이너리는 glibc 2.17 이상에서 돌고, Windows 설치에는 Windows PowerShell 5.1 이상이 필요하다. Intel macOS와 Linux arm64는 지원하지 않는다 — 설치 스크립트는 이 두 플랫폼에서 내려받기나 쓰기 전에 "Unsupported platform" 메시지로 멈춘다. 릴리스에서 Claude Code가 스킬을 불러오는 종단 간 테스트는 아직 실행된 적이 없다(`not_run`). 그러므로 이 목록은 보증이 아니라 대상 목록으로 읽는다.
 
 ### 소스에서 빌드
 

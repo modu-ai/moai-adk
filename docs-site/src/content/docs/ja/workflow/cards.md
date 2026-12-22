@@ -10,7 +10,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## カード 1 枚の旅
 
-`moai card next` が、今作業すべきカードを名前で呼びます: このセッションがすでに持っているものが先、なければ台帳の最初の ready カード。`moai card take <card> --scope <p> --worktree <w> --branch <b>` で予約し、そのワークツリーで作業します。作業が終わったら `moai card submit <card> --generation <g>` がカードを独立レビューへ渡し — カードを閉じるのは `moai card land <card> --head <40hex> --by leader` だけです。提出はカードを返すことではあって、閉じることではありません。
+`moai card next` が、今作業すべきカードを名前で呼びます: このセッションがすでに持っているものが先、なければ台帳の最初の ready カード。`moai card take <card> --scope <p> --worktree <w> --branch <b>` で予約し、そのワークツリーで作業します。作業が終わったら `moai card submit <card> --generation <g>` がカードをレビュー(`review`)状態にし、カードはそこでランディングを待ちます。カードを閉じるのはランディング(`moai card land <card> --head <40hex> --by leader`、バッチなら `moai card land-batch` と `moai card land-queue`)で、ランディングが証明されたカードは `moai card finish` でも閉じられます。`moai card done` は、未達の基準がないレビュー中のカードを閉じます。NeXT-Flow ではランディングされた head が統合ブランチに含まれていること、それ以外のフローではマージ済みプルリクエストが紐づいていることが条件です。提出はカードを返すことではあって、閉じることではありません。
 
 ## 予約と書き込みの権利
 
@@ -21,7 +21,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 `moai card note <card> --kind <kind>` がノートを付け加えます（テキストは標準入力）; kind は `decision`・`report`・`observation`・`comment` です。ノートは追加だけで、変わらず消えず、誰でも追加できます — だから決定は、カードを握っていないセッションが答えます。`moai card inbox` がリーダーを待っているレーンのノートを一覧します。プロトコル行の 3 つは形が決まっています:
 
 - `LANE-BLOCKED kind=decision` — レーンが必要な決定と選択肢、既定値を記録して待ちます。
-- `LANE-READY-INTEGRATION <card> head=<40hex>` — 独立レビューを始める提出; ノートは通知であり、台帳が決めます。
+- `LANE-READY-INTEGRATION <card> head=<40hex>` — 提出です。レビューが必要な場合はここから始まります。ノートは通知であり、台帳が決めます。
 - `LANE-DONE <card> <state> head=<10hex> (<name>)` — レーンの完了行、ノートの後に一度だけ送ります。
 
 最初の行がヘッドを返すノート（`LANE-READY-INTEGRATION <card> head=<40hex>`、`REPAIRED`、`READY `）は、そのヘッドのワークツリーがチェック結果を握っているときだけ保存されます — `target/check-affected-<head12>/summary.txt` が `result=PASS` で終わり — 本文が、レーンが片付けられなかったものを書いた `leftovers:` の 1 行（なければ `leftovers: none`）を載せているときです。ヘッドの長さが違うのは意図です: ノートは 40 字の完全なヘッドを、`LANE-DONE` 行はその 10 字の短い形を載せます。基準は、コマンドと証拠でのみ met と付けられます: `moai card criterion <card> <n> --generation <g> --met --evidence <ref>`、取り下げる場合は `--withdraw --reason <text>`; 文書や別セッションの言葉で何も付けられることはありません。
@@ -29,6 +29,10 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 ## カードの返却
 
 `moai card submit <card> --generation <g>` が返却です。予約されたワークツリーがきれいでブランチの先端にあり、開いた基準がないことを検査し、高速ゲート（`diff_check`・`fmt`・`ops_rustfmt`・`tables`・`trailers`）を回してから、同じ head・base の通ったチェック結果を引用するか、`moai check affected --card` を一度回します。READY ノートを書き、カードをレビューへ送り、パスを返します; 1 ステップでも失敗すれば台帳は元のままです。`moai card review <card> --generation <g>` はその仕組みなしに持っているカードをレビューへ送り、`--keep` で名指したパスはレビューのために残します。終わったセッションの予約の片付けはリーダーの役目です — `moai card release <card> --generation <g> --by leader --reason <r>` — ただし通った判定の付いたレビュー中カードはこれを拒みます。ランディングされるべきだからです。判定そのものは、変更を書いていないセッションが `moai card verdict` で記録します; [Review and merge](/ja/workflow/review-and-merge/) がその両方を扱います。
+
+リーダーは、待っているカードをまとめてランディングできます。`moai card land-queue --by leader` がレビュー中のカードを読み、条件を満たすヘッドを選んで 2〜8 個ずつまとめ、グループごとにランディングします。条件に届かないヘッドは理由とともに一覧に出て、カードはレビュー中のままです。
+
+プルリクエストでマージするチームは、そのマージをカードに記録します。`moai card pr` がプルリクエストを紐づけ、`moai card done` がカードを閉じます。Azure DevOps を含むどのホストのマージ済みプルリクエストも、`moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>` で記録できます。ホストは呼び出しません。マージコミットは、統合ブランチに含まれるこのリポジトリのコミットである必要があります。
 
 ## レーンの状態
 

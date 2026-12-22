@@ -12,15 +12,15 @@
 
 </div>
 
-> **状态：** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。默认分支 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 即为 v4，首个 v4 发行版是 `4.2650.0`。Go 世代（3.x）仍可通过 [`v3.*` 发行标签](https://github.com/modu-ai/moai-adk/tags)获取（最新发行版 `v3.1.2`）。v4 的版本号形式为 `4.<yearweek>.<n>`（HeadVer）。
+> **状态：** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。默认分支 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 即为 v4，首个 v4 发行版是 `4.2650.0`，当前发行版是 [`4.2652.0`](https://github.com/modu-ai/moai-adk/releases/tag/moai-adk-v4.2652.0)。Go 世代（3.x）仍可通过 [`v3.*` 发行标签](https://github.com/modu-ai/moai-adk/tags)获取（最新发行版 `v3.1.2`）。v4 的版本号形式为 `4.<yearweek>.<n>`（HeadVer）。
 
 > **从 v3 升级？** v3 的 `moai update` 不会带来 v4：请用[安装](#安装)下的一行命令（`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`，Windows 用 `irm https://adk.mo.ai.kr/install.ps1 | iex`）全新安装 v4 来迁移。如果 PATH 上第一个 `moai` 是 v3，安装脚本会先显示它，并在用 SIGTERM 停止正在运行的 v3、把它重命名为 `moai.v3-backup-<UTC>` 之前征求你的同意；把 Go 世代的 `~/.moai` 移入备份之前也会再问一次。它不删除任何东西，并打印撤销每一步的命令；没有可询问的终端且没有 `--yes` 时，它什么都不会移动。之后 `moai update` 会安装 MoAI 的技能和代理，安装脚本也会问你是否代为运行。详情：[从 v3.x 迁移到 v4.x](https://adk.mo.ai.kr/zh/start/migrate-from-go/)。
 
 ## 它能为你做什么
 
-MoAI 把计划 → 实现 → 真实验证 → 由另一个会话独立评审 → 落地串成 Claude Code 里的一条流程，并让并行会话的成果安全地合并一次——这就是 NeXT-Flow：并行工作，落地一次。要解决的问题并不陌生：验证无法核对，作者评审自己写的改动，并行会话相互冲突。
+MoAI 把计划 → 实现 → 真实验证 → 高风险改动由另一个会话独立评审 → 落地串成 Claude Code 里的一条流程，并让并行会话的成果安全地合并一次——这就是 NeXT-Flow：并行工作，落地一次。要解决的问题并不陌生：验证无法核对，作者评审自己写的改动，并行会话相互冲突。
 
-一项改动的旅程：你的会话领取一张卡片，在自己的工作树里实现它——每次写入前都会检查写入范围——然后运行 `moai check affected`，即这项改动可能破坏的那些检查。随后，另一个没有参与编写的会话评审确切的 head 提交并记录结论；只有结论通过，改动才会在集成分支上落地，而且只落一次。
+一项改动的旅程：你的会话领取一张卡片，在自己的工作树里实现它——每次写入前都会检查写入范围——然后运行 `moai check affected`，即这项改动可能破坏的那些检查。触及删除、权限、门禁或 HOME 的高风险改动，要由没有参与编写的会话在确切的 head 提交上记录 PASS 才能落地；低风险改动通过卡片检查即可落地。两者在集成分支上都只落一次（[评审方式](https://adk.mo.ai.kr/zh/workflow/review-and-merge/)）。
 
 ## 安装
 
@@ -72,6 +72,8 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 
 之后，在项目根目录打开的 Claude Code 会话里，用自然语言发出第一个请求，例如 `/moai read this project and set it up`。
 
+也可以选用 Claude Opus 5.6 和 Sonnet 5.6（需要 Claude Code 2.1.354 或更高版本），默认模型不变。
+
 `moai --help` 列出可以直接使用的命令；要列出全部命令（包括供 skill 调用的基础组件），给 `help` 命令加上 `--all` 选项。
 
 安装脚本针对临时主目录和本地测试发行版做过测试（`tests/install_script_cli.rs`、`tests/install_archive_cli.rs`）。宿主加载 skill 的端到端运行还没有记录（`not_run`），有什么发现请告诉我们。
@@ -80,8 +82,8 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 
 - **一张卡片，一个会话。** SPEC 是设计，卡片及其备注记录状态。
 - **没有亲眼看到，就不下结论。** 只有命令实际运行过、输出也读过，检查才算通过。
-- **独立评审。** 由作者以外的会话评审确切的 head 提交并记录结论。改动只有带着检查结果和通过的结论，才会落地。
-- **就 NeXT-Flow 本身而言，GitHub 只用于发布。** NeXT-Flow 自身的拉取请求和 CI 只为发布而存在：一个发布分支 `release/v{head}.{yearweek}.{n}`，一次在 Linux、macOS 和 Windows 上测试并构建的 CI 运行，以及一个指向 `main` 的发布拉取请求。
+- **独立评审。** 高风险改动要由作者以外的会话对确切的 head 提交给出 PASS 才能落地；低风险改动通过卡片检查即可落地（[详情](https://adk.mo.ai.kr/zh/workflow/review-and-merge/)）。
+- **就 NeXT-Flow 本身而言，GitHub 用于检查和发布。** 只在发布时开拉取请求：一个发布分支 `release/v{head}.{yearweek}.{n}`，一次在 Linux、macOS 和 Windows 上测试并构建的发布运行，以及一个指向 `main` 的发布拉取请求。除此之外，如果项目里有落地门禁工作流，落地检查可以放到 GitHub 上跑；开启后，卡片检查也可以在那里跑。
 
 宿主加载的工作流正文位于 [skills/moai/](skills/moai/SKILL.md)。
 
@@ -102,8 +104,8 @@ NeXT-Flow 是一名开发者的流程：多个代理会话彼此隔离、并行�
 
 - **一个 skill，一套工作流。** 一个 `moai` skill 涵盖 Claude Code 内的读取、计划、执行、验证、评审和同步；宿主只加载请求所需的那一部分。`moai index-build` 为 skill 建立查找代码所用的代码地图索引。
 - **可以核对的验证。** `moai check affected` 会挑出一项改动可能破坏的测试、扫描、格式化和 lint，并在一个资源名额内运行。卡片记录每条命令及其退出码，没有运行的检查报告为 `not_run`，绝不算作通过。
-- **由别人来评审。** 写这项改动的会话不会评审它；另一个会话评审确切的 head 并记录结论，改动只在本地集成分支上落地一次。
-- **本地优先。** 卡片、备注和结论都在本地账本（`moai card`）里，工作不必等服务器。NeXT-Flow 本身只在发布时使用 GitHub；`moai card-import-plan` 可以预览把仓库中未关闭的 Issue 导入为卡片。
+- **由别人来评审。** 写这项改动的会话不会评审它。高风险改动要有另一个会话的 PASS 才能落地，低风险改动通过卡片检查即可；两者都只在本地集成分支上落地一次。
+- **本地优先。** 卡片、备注和结论都在本地账本（`moai card`）里，工作不必等服务器。GitHub 没有回应时，检查会在本机运行；`moai card-import-plan` 可以预览把仓库中未关闭的 Issue 导入为卡片。
 - **先预览，再应用，并且有回退的路。** 写文件的命令成对出现：`-plan` 命令什么也不写，只打印摘要；`-apply` 命令没有摘要就拒绝运行。钩子集合、状态目录迁移、指令文件替换和更新，各自都有 `-revert` 或恢复命令。
 - **并行工作不冲突。** 一张卡片由一个会话在自己的工作树里持有，每次写入前都检查写入范围。
 - **用你的语言。** 对话语言在 English、한국어、日本語、中文 之中选择，安装时选（菜单或 `--language`），设置项目配置时会再问一次；命令打印的内容始终是英文。
@@ -122,7 +124,7 @@ NeXT-Flow 是一名开发者的流程：多个代理会话彼此隔离、并行�
 
 版本号遵循 [HeadVer](https://github.com/line/headver)。`4` 是世代，`<yearweek>` 是构建当天的 ISO 周（`2650` 即 2026 年第 50 周）。开发构建为 `4.<yearweek>.<serial>-dev+<构建号>`，其中 `<serial>` 是该周的下一个发行版编号（尚无则为 0），同一周的发行版从 `.0` 开始编号，分别从 `release/v4.<yearweek>.<n>` 分支产生。Cargo 包版本为 `4.0.0`，显示在 `moai --version` 的第二行。
 
-**支持的平台：** Apple silicon 上的 macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）和 Windows x86_64（`x86_64-pc-windows-msvc`）。不支持 Intel macOS 和 Linux arm64，安装脚本会输出 "Unsupported platform" 并停止。CI 只在发布时运行，届时会在这三个平台上测试并构建。目标宿主是 Claude Code；这只是目标，不是支持承诺。
+**支持的平台：** Apple silicon 上的 macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）和 Windows x86_64（`x86_64-pc-windows-msvc`）。不支持 Intel macOS 和 Linux arm64，安装脚本会输出 "Unsupported platform" 并停止。Linux 二进制文件可在 glibc 2.17 或更高版本上运行，Windows 安装脚本需要 Windows PowerShell 5.1 或更高版本。发布时会在这三个平台上测试并构建。目标宿主是 Claude Code；这只是目标，不是支持承诺。
 
 本项目的文档是站点 https://adk.mo.ai.kr 及其源码，即本仓库 `docs-site/` 中的 Astro 站点，用 `npm --prefix docs-site run build` 构建。
 

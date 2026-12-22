@@ -6,7 +6,7 @@ sidebar:
 source_blob: "9f5649237068bf7fef646f83bdd2d2f3cfb10dc0"
 ---
 
-MoAI는 Claude Code 안에서 계획 → 구현 → 실제 검증 → 다른 세션의 독립 리뷰 → 랜딩을 하나의 흐름으로 잇습니다. **세션**은 프로젝트 폴더에서의 Claude Code 대화 하나입니다. `moai cc`로 시작하며, `moai glm`은 z.ai GLM에서 시작합니다(같은 Claude Code를 GLM에 연결한 것). GLM에는 환경 변수나 moai 볼트의 키가 필요합니다([키와 모델](/ko/setup/keys-and-models/) 참고). 세션은 두 역할 중 하나를 맡습니다. **리더**는 감독하고 중계하고 랜딩하고, **레인**은 자기 워크트리에서 카드 한 장을 수행합니다. 한 변경의 작성자, 리뷰어, 랜딩 담당은 서로 다른 세 세션입니다.
+MoAI는 Claude Code 안에서 계획 → 구현 → 실제 검증 → 위험한 변경에 대한 다른 세션의 독립 리뷰 → 랜딩을 하나의 흐름으로 잇습니다. **세션**은 프로젝트 폴더에서의 Claude Code 대화 하나입니다. `moai cc`로 시작하며, `moai glm`은 z.ai GLM에서 시작합니다(같은 Claude Code를 GLM에 연결한 것). GLM에는 환경 변수나 moai 볼트의 키가 필요합니다([키와 모델](/ko/setup/keys-and-models/) 참고). 세션은 두 역할 중 하나를 맡습니다. **리더**는 감독하고 중계하고 랜딩하고, **레인**은 자기 워크트리에서 카드 한 장을 수행합니다. 리뷰를 거치는 변경은 작성자, 리뷰어, 랜딩 담당이 서로 다른 세 세션입니다.
 
 ## 역할을 맡는 두 가지 방법
 
@@ -35,6 +35,8 @@ flowchart TB
 | `glm`에 `-a` | `glm-5.3-flash` | `max` |
 
 GLM에서 별칭 `opus`와 `fable`은 `glm-5.4[1m]`을, `sonnet`과 `haiku`는 `glm-5.3-flash`를 가리킵니다. z.ai는 `medium` 추론 effort를 받아 `high`로 실행합니다(z.ai 문서 기준, "Auto-converted"). 실제로 더 가벼운 실행을 원하면 `--effort low`를 넘기세요. 명시한 플래그는 표보다 우선하고, `moai update`가 저장한 선택도 표보다 우선하며, 플래그는 저장된 선택보다 우선합니다. `moai cc -a --dry-run`은 실행이 돌릴 명령어를 호스트를 시작하지 않고 JSON으로 출력합니다(`--dry-run`, 별칭 `--print-command`).
+
+`claude-opus-5-6`과 `claude-sonnet-5-6`도 모델로 고를 수 있습니다. `--model`로 넘기거나 `moai update`에서 선택합니다. Claude Code 2.1.354 이상이 필요하고, 위의 기본값은 그대로입니다.
 
 ## 그 밖의 실행 옵션
 

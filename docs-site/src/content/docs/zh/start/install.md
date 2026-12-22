@@ -29,9 +29,9 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 - 绝不修改你的 PATH 或 shell 配置文件：之后如果 `moai` 不在 PATH 上，它们会打印需要添加的那一行，由你自己添加。
 - 主动提出把 `moai` 技能和基础代理安装进它们找到的 Claude Code，先展示将要写入的内容，然后询问。
 
-选项：`--version <V>` 固定版本，`--install-dir <D>` 设置链接所在的文件夹，`--language <code>` 设置对话语言，`--yes` 回答所有问题；完整列表在 `install/README.md`。
+选项：`--version <V>` 固定版本，`--install-dir <D>` 设置链接所在的文件夹，`--language <code>` 设置对话语言，`--yes` 回答所有问题；完整列表在 `install/README.md`。要回退到旧版本，先用 `--version <V>` 安装它，再运行 `moai update --allow-older`，让 skill 也一起回退。
 
-目标平台：Apple 芯片的 macOS、Linux x86_64 和 Windows x86_64。Intel macOS 和 Linux arm64 不受支持 — 在这两种平台上，安装脚本会在下载或写入任何东西之前，以 "Unsupported platform" 消息停止。发行版上 Claude Code 加载技能的端到端测试尚未运行过（`not_run`），所以请把这份列表当作目标，而不是保证。
+目标平台：Apple 芯片的 macOS、Linux x86_64 和 Windows x86_64。Linux 二进制文件可在 glibc 2.17 或更高版本上运行；Windows 安装脚本需要 Windows PowerShell 5.1 或更高版本。Intel macOS 和 Linux arm64 不受支持 — 在这两种平台上，安装脚本会在下载或写入任何东西之前，以 "Unsupported platform" 消息停止。发行版上 Claude Code 加载技能的端到端测试尚未运行过（`not_run`），所以请把这份列表当作目标，而不是保证。
 
 ### 从源码构建
 

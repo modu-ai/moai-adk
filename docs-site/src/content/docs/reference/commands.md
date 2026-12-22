@@ -86,6 +86,8 @@ Some commands in the Project, Lane and leader and Internal groups read or write 
 | `claude-md-apply` | Replace the old instruction files with new ones |
 | `claude-md-revert` | Undo a replacement of the instruction files |
 
+Under `card`, `moai card pr` records a merged pull request of any code host, Azure DevOps included (`--merged-url` with `--merge-commit`, no host call), and `moai card done` then closes the card ([Cards](/workflow/cards/)).
+
 ## Update and move
 
 | Command | One-line help |
