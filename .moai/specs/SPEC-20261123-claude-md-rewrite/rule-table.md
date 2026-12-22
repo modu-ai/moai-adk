@@ -95,7 +95,7 @@ Each row is one rule or one group of lines of `CLAUDE.md` as it stood at `b3ba2b
 | R-89 | 141 | clear after every card; `LANE-DONE` as the last line; `/clear` only when the ledger shows done or released | moved | docs/leader-rules.md | «Clear after every card» |
 | R-90 | 142 | the whole Rust suite every five landings | kept-corrected | CLAUDE.md | «The full set runs every Nth landing» |
 | R-91 | 143 | a reservation lease defaults to four hours; expiry is displayed only | moved-corrected | docs/leader-rules.md | «Lease: a card reservation lasts four hours» |
-| R-92 | 147 | the integration gate ruleset requires a PR, the `moai/audit` status and no force-push; author, auditor and integrator differ | kept-corrected | CLAUDE.md | «Ruleset `RC1 integration gate (v2026.11.0)` (id 26791615, read 2026-11-23)» |
+| R-92 | 147 | the integration gate ruleset requires a PR, the `moai/audit` status and no force-push; author, auditor and integrator differ | kept-corrected | CLAUDE.md | «Ruleset `main release gate` (id 26791615, read 2026-12-22)» |
 | R-93 | 147 | author, auditor and lander of one change are three different sessions | kept | CLAUDE.md | «The author, the auditor and the lander of one change are three different sessions» |
 | R-94 | 148 | the procedure of reading the verdict and posting `moai/audit` before the merge | moved-corrected | docs/leader-rules.md | «Procedure: read the verdict's first line» |
 | R-95 | 149 | a bundle verdict is written by a lane that wrote none of the commits and names itself and its `Moai-Session` | moved | docs/leader-rules.md | «A bundle verdict is written by a lane that wrote none of the bundle's commits» |
