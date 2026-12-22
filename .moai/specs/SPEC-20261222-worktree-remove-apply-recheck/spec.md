@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261222-worktree-remove-apply-recheck
 title: "워크트리 정리의 적용이 계획과 같은 분류를 쓰고, `.`으로 받아도 같은 답을 내요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-22
+approval: {by: user, at: 2026-12-22, basis: "2026-12-22 23:21 KST 리더 채팅 AskUserQuestion 선택: 승인 (Recommended), 워크트리 정리 적용 결함 수정 SPEC rev 1", digest: "sha256:5c231f0030e56655c1877cc560cd8bb8f8abc5c8a70302d443d28ff3e447240e"}
 ---
 
 # 워크트리 정리의 적용이 계획과 같은 분류를 쓰고, `.`으로 받아도 같은 답을 내요
@@ -80,6 +81,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-1 | 이 SPEC을 새 삭제 규칙과 따로 승인받고 먼저 랜딩해요 | 이미 확인받은 종류(292개)를 지울 수 있게 되고, 고를 항목이 없어요 | 두 SPEC을 함께 랜딩해요 |
 | D-2 | 보고 폴더 이름은 primary 체크아웃의 폴더 이름이에요 | `.`, 전체 경로, 연결된 워크트리 경로가 같은 곳을 써요 | 받은 경로를 절대 경로로 바꿔 그 이름을 써요 |
 
+## Interview
+
+- none: 범위는 카드 본문과 리더의 요청으로 정했고 고를 항목이 없어 따로 묻지 않았어요. 승인 선택은 카드의 USER-DECISION 노트에 있어요.
+
 ## Result
 
-not_run: 초안이에요. 승인 전이라 구현하지 않았어요.
+not_run: 아직 구현하지 않았어요.
