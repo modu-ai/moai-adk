@@ -1,10 +1,9 @@
 ---
 id: SPEC-20261222-release-docs-check
 title: "Public releases check the docs site and README"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-22
-approval: {by: user, at: 2026-12-22, basis: "사용자 선택 2026-12-22 리더 채팅 AskUserQuestion: SPEC 승인 (Recommended), D-1~D-7 기본안, 긴급 수정 릴리스도 같은 확인을 거침", digest: "sha256:b8f9ad07a1e54085ec09403d82853fb77a66f2d0a531fd21124d8712d24d6140"}
 ---
 
 # Public releases check the docs site and README
@@ -43,13 +42,14 @@ approval: {by: user, at: 2026-12-22, basis: "사용자 선택 2026-12-22 리더 
 - AC-6 (REQ-8): `CLAUDE.md`는 두 줄(Flow 8, 통합 브랜치 항목)만 바뀌고 관리 구역은 그대로예요. · verify: `git diff --numstat bf544401dec616280781dbcf15b8b07de1be2f1f -- CLAUDE.md | grep -qE '^2[[:space:]]+2[[:space:]]+CLAUDE\.md$'`
 - AC-7 (REQ-9): 새 ruleset 문장이 있고 "리더가 `main`으로 옮긴다"는 낡은 구절이 없어요. · verify: `grep -qF 'main release gate' CLAUDE.md && grep -qF '(id 26791615, read 2026-12-22)' CLAUDE.md && ! grep -qE 'moves its target|which the leader moves' CLAUDE.md`
 - AC-8 (REQ-9): 문장이 실제 설정과 맞아요. 출력은 `main release gate refs/heads/main`이어야 해요. · verify: `gh api 'repos/{owner}/{repo}/rulesets/26791615' --jq '.name + " " + (.conditions.ref_name.include|join(","))'`
-- AC-9 (REQ-8): 바뀐 파일은 `CLAUDE.md`와 이 SPEC 폴더뿐이에요. · verify: `! git diff --name-only bf544401dec616280781dbcf15b8b07de1be2f1f..HEAD | grep -qvE '^(CLAUDE\.md|\.moai/specs/SPEC-20261222-release-docs-check/.*)$'`
+- AC-9 (REQ-8): 바뀐 파일은 `CLAUDE.md`, 이 SPEC 폴더, 규칙 표 `.moai/specs/SPEC-20261123-claude-md-rewrite/rule-table.md`뿐이고, 규칙 표는 한 줄만 바뀌어요. · verify: `! git diff --name-only bf544401dec616280781dbcf15b8b07de1be2f1f..HEAD | grep -qvE '^(CLAUDE\.md|\.moai/specs/SPEC-20261222-release-docs-check/.*|\.moai/specs/SPEC-20261123-claude-md-rewrite/rule-table\.md)$' && git diff --numstat bf544401dec616280781dbcf15b8b07de1be2f1f..HEAD -- .moai/specs/SPEC-20261123-claude-md-rewrite/rule-table.md | grep -qE '^1[[:space:]]+1[[:space:]]'`
 - AC-10 (REQ-8): 새로 추가한 줄에 카드 번호가 없어요(공개 파일). · verify: `! git diff -U0 bf544401dec616280781dbcf15b8b07de1be2f1f..HEAD -- CLAUDE.md .moai/specs/SPEC-20261222-release-docs-check | grep '^+' | grep -qE '(^|[^A-Za-z0-9])C-[0-9]+'`
 - AC-11 (REQ-8): `CLAUDE.md`를 읽는 기존 테스트가 통과해요(요약 줄에 `result=PASS`). · verify: `moai check affected --card bf544401dec616280781dbcf15b8b07de1be2f1f..HEAD`
 
 ## Scope
 
 - write: `CLAUDE.md`
+- write: `.moai/specs/SPEC-20261123-claude-md-rewrite/rule-table.md`
 - forbidden: `.github/**`
 - forbidden: `docs-site/**`
 - forbidden: `skills/**`
@@ -67,10 +67,12 @@ approval: {by: user, at: 2026-12-22, basis: "사용자 선택 2026-12-22 리더 
 - D-5 Flow 8에 문서 전용 경로도 적기: 한 구절로 적어요(세 OS 체크를 건너뛰고 `docs-site/`를 빌드, 태그 없이 `main` 머지가 배포). (대안: 안 적어요. 지금 Flow 8은 모든 릴리스가 체크를 돌리는 것처럼 읽혀요.)
 - D-6 빌드와 링크 확인 수단: 푸시 전에 로컬에서 `docs-site` 빌드와 내부 링크 확인, 머지 뒤 바뀐 페이지를 직접 확인해요. (대안: 배포 상태만 확인해요. 또는 CI 잡이나 링크 검사 도구를 따로 만들어요 — 별도 SPEC이에요. `full` 릴리스는 CI에서 `docs-site`를 빌드하지 않아요.)
 - D-7 대조 범위의 시작: 이전 `moai-adk-v*` 태그. `release.yml`의 모드 판정과 같은 기준이에요. 문서 전용 릴리스는 태그가 없어 범위가 겹치지만, 겹쳐 읽는 것은 해가 없어요. (대안: 이전 `main` 머지.)
+- D-8 옛 ruleset 문장을 고정한 규칙 표: 표의 R-92 한 줄에서 anchor를 새 문장으로 바꿔요. `tests/repo_claude_md.rs`가 이 표의 문장이 `CLAUDE.md`에 있는지 확인해요. (대안: ruleset 문장을 옛것 그대로 두고 REQ-9, AC-7, AC-8을 빼요 — 낡은 설명이 남아요.)
 
 ## Interview
 
 - Q1: 릴리스 절차에 문서 확인을 넣을까요? → A: 넣기 (사용자 선택 2026-12-22)
+- Q2: 개정 1(digest `sha256:b8f9ad07a1e54085ec09403d82853fb77a66f2d0a531fd21124d8712d24d6140`)은 2026-12-22에 승인됐어요. 구현 뒤 카드 체크가 규칙 표의 옛 문장 때문에 실패해서, 개정 2(AC-9, D-8, 쓰기 범위 한 줄)를 승인할까요? → A: 아직 답이 없어요.
 
 ## Risks
 
@@ -99,6 +101,6 @@ approval: {by: user, at: 2026-12-22, basis: "사용자 선택 2026-12-22 리더 
 
 - 바뀐 파일: `CLAUDE.md` 두 줄(Flow 8, 통합 브랜치 항목). 125줄 그대로, 30218 → 30735바이트. 관리 구역은 그대로예요.
 - AC-1~AC-10: 위 verify 명령을 적힌 그대로 실행해 모두 exit 0이에요. AC-8 출력은 `main release gate refs/heads/main`이에요.
-- AC-11: 제출 head에서 한 번 실행하고, 결과 요약 줄은 카드의 제출 노트에 적어요.
+- AC-11: 아직 충족하지 못했어요. head `bef2d503ae8ef8484ce4936c09cf5e644a1d5020`의 카드 체크가 `result=FAIL`이에요(1708개 중 1개 실패). `rule_table_has_a_disposition_for_every_rule_and_every_anchor_is_found`가 규칙 표 R-92의 옛 ruleset 문장을 `CLAUDE.md`에서 찾지 못해요. 개정 1을 쓸 때 "이 문장을 고정한 테스트는 없다"고 본 것이 틀렸어요. 개정 2가 승인되면 그 한 줄을 고치고 다시 실행해요.
 - 남은 일: Flow 8 첫 문장 "Only a real deployment reaches GitHub"은 승인된 요구사항 밖이라 고치지 않았어요. 모델·effort 문장은 기본값을 바꾸는 작업이 아직 랜딩 전이라 두었어요.
 - 아직 확인할 수 없는 것: 리더가 실제로 문서를 대조하는지는 다음 릴리스 PR의 기록으로 봐요.
