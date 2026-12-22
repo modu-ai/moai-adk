@@ -134,8 +134,29 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-7: met · `card_docs_receipt_cli::the_dangerous_paths_each_refuse_in_a_throwaway_repo`와, 실제 명령을 임시 저장소에서 돌리는 `the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else`가 통과해요. (a) README만 바뀐 head와 그 위의 두 번째 hop은 `docs_receipt_of=`가 든 PASS 줄을 쓰고, (b) `skills/` 파일이 낀 head, (c) 링크로 바꾼 `docs/` 파일, (d) 테스트가 읽는 문서, (e) 지운 receipt와 다른 head의 receipt는 줄을 쓰지 않고, (f) 손으로 쓴 줄은 읽는 쪽이 거절해요
 - AC-8: met · `card_land_batch_cli::the_wide_check_runs_once_on_the_last_join_for_a_wide_head` 통과
 - AC-9: not_run · lean-checks SPEC의 Result AC-2~10을 채웠고 Docs·Requirements의 묶음 크기 글을 rev 2에 따라 2~8장으로 고쳤어요. `audit.md`(8189/8192바이트)와 `next-flow.md`(8185/8191바이트)는 상한에 3~6바이트만 남아 이 동작을 말하는 문장을 넣지 못했어요. 두 글의 문장은 상한을 정하는 카드가 있을 때 넣어요(`docs/later.md`에 한 줄)
-- AC-10: not_run · 72시간 측정은 이 변경이 랜딩된 뒤에 `moai flow-measure --hours 72`로 해요
+- AC-10: not_run · 72시간 측정은 이 변경이 랜딩된 뒤에 `moai flow-measure --hours 72`로 해요. 이 저장소에서는 0이 나올 것으로 예상해요(측정 전): 추적되는 `docs/` 파일이 0개라 목록에 드는 추적 파일은 루트 `README*` 4개뿐이고, README만 바꾼 커밋 1건(`3c4da6e70f`)의 카드 선택이 Rust 테스트 대상 85개라 REQ-3에 걸려요(`check affected --card <범위> --list`로 읽었어요). `docs-site/**`는 목록 밖이에요(REQ-1)
 
 가드 뮤턴트(`src/card/ready_receipt_docs.rs`의 한 줄을 지우고 `cargo nextest run --test card -E 'test(card_docs_receipt_cli)'`를 돌렸어요, 지운 뒤 `git checkout`으로 되돌렸어요): 읽는 쪽이 `docs_range` 결과를 무시하면 `the_readers_recompute_and_refuse_a_forged_line`이, 사슬 상한(`MAX_HOPS`)을 지우면 같은 테스트가, 조상 검사를 지우면 같은 테스트(문서만 다른 형제 head 사례를 더한 뒤)가, 일반 파일 검사를 지우면 `the_dangerous_paths_each_refuse_in_a_throwaway_repo`와 `the_real_command_opens_the_reuse_for_a_readme_only_head_and_for_nothing_else`가 실패해요(모두 exit 100). 조상 검사 뮤턴트는 처음에 exit 0이었고 형제 사례를 더해 잡았어요.
 
 수정한 것: 앞 줄이 이미 docs hop이면 새 줄은 자기 hop의 단어 하나만 가져요(실제 명령 테스트가 두 번째 hop에서 찾았어요).
+
+### 랜딩 뒤 수정 (2026-12-22)
+
+랜딩한 코드에서 요구와 다른 곳 세 가지를 찾아 고쳤어요. 요구와 인수 기준 문장은 그대로이고 frontmatter의 `branch:` 줄만 새 브랜치로 바꿨어요.
+
+1. 손으로 쓴 앞 줄을 이어 썼어요(REQ-3, REQ-4). 앞 줄마다(여러 hop 모두) `selection=card`와 레저의 runner row를 요구해요. 쓰는 쪽도 같은 검증을 거쳐, 거절될 줄은 쓰지 않고 카드 체크를 돌려요.
+2. `selection=`이 없는 `docs_receipt_of=` 줄을 배치가 전체 실행 결과로 받았어요(REQ-4). 전체 실행 판정이 그 단어를 거절해요.
+3. 스캔 표가 있는 프로젝트는 고른 것이 없어도 `scans=listed:0`이라 재사용이 한 번도 열리지 않고 `diff_check`와 `fmt`가 돌았어요(REQ-2, REQ-12). `listed:0`도 받아요.
+
+확인: 테스트만 담은 커밋 3개(`c8f27fe065`, `9102deef5e`, `faadede13d`)에서 새 테스트 5건이 모두 단언에서 실패했어요. head `8dd1f99aa4`에서 `cargo nextest run --locked --offline --lib --test card -E 'test(/^card::ready_receipt/) | test(/^card_docs_receipt_cli::/) | test(/^card_land_batch_cli::receipt_/)'`는 41건 모두 통과했어요.
+
+가드 뮤턴트(검사 하나를 지우고 해당 테스트를 돌린 뒤 `git checkout`으로 되돌렸어요):
+
+- guard-mutant: `the_real_command_reuses_only_a_card_set_receipt_a_run_wrote`, `receipt_a_docs_head_over_a_hand_made_line_runs_the_check` | `runner_row::confirms` 호출 | exit 100
+- guard-mutant: `the_real_command_reuses_only_a_card_set_receipt_a_run_wrote` | `selection=card` 확인 | exit 100
+- guard-mutant: `a_docs_reuse_line_is_no_full_run`, `receipt_a_docs_head_without_a_selection_word_runs_the_check` | 전체 실행 판정의 `docs_receipt_of=` 거절 | exit 100
+
+남은 한계:
+
+- READY 노트 접수와 `card land`는 head 자기 줄의 runner row를 묻지 않아요. 모든 체크 결과 줄에 해당하고 이 SPEC의 요구 밖이라 고치지 않았어요.
+- 읽는 쪽은 `$HOME`의 레저를 읽어요. 거기에 row가 없으면 재사용하지 않아요.
