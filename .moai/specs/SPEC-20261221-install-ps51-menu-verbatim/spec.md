@@ -106,16 +106,16 @@ AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not
 
 구현은 승인 뒤 커밋 둘이에요(base `a843861f0383622be03c4755baec2c51ba824689`). 테스트가 먼저(`2d5a4b7d43a62209dfb05289082014af4a5e3389`), 수정이 다음(`a200fd2454735b2d043914147d1f6dc5f1cddcc0`)이에요. 로그는 레인 워크트리의 `target/sarah-c1166/`에 있어요(카드가 열려 있는 동안만 남아요).
 
-| AC | 상태 | 근거 |
-| --- | --- | --- |
-| AC-1 | met | 수정 전 `no_string_concat_call_remains_in_install_ps1`가 `18 Concat call(s) remain`으로 실패(`before-fix-2.log`), 수정 후 통과(`after-fix-1.log`). |
-| AC-2 | met(이 Mac, `pwsh` 7) | `localized_texts_keep_their_code_points`는 메뉴 1개와 참여 질문·별 안내 각 4개 언어, 모두 9개 문구를 수정 전 스크립트에서 뽑은 값과 코드 포인트까지 비교해요. 수정 전에도 후에도 통과해요(고정용이라 빨강이 아니에요). `pwsh`가 없는 실행에서는 `not_run:`을 출력하고 통과로 세지 않아요. |
-| AC-3 | met | `home_state_root_text_has_no_verbatim_prefix` 하나가 드라이브형·UNC형·유닉스 경로 세 입력을 단언해요(SPEC은 입력마다 한 건으로 적었어요). 수정 후 통과. 수정 전 단언 실패는 이음새를 `home_state_root_value(state_root)`(접두사만 벗기는 순수 함수)로 바꾼 뒤의 모양에서 `plain_path`를 뺀 변이 E로 다시 확인했어요(`mutant-E.log`, `1 failed`). 처음 모양의 수정 전 로그는 `before-fix-2.log`에 있고 `drive form kept the prefix`로 실패했어요. |
-| AC-4 | met | `script_strips_the_verbatim_state_prefix_before_use`가 수정 전 실패, 수정 후 통과. 텍스트 확인에 더해 `remove_verbatim_prefix_strips_both_forms_and_keeps_other_paths`가 `pwsh`로 함수를 실제 실행해 다섯 입력의 결과를 비교해요(SPEC에 없던 추가 테스트). |
-| AC-5 | not_run | Windows 전용(`#[cfg(windows)]`). 이 Mac에서는 컴파일되지 않아요. |
-| AC-6 | not_run | 같은 이유. |
-| AC-7 | not_run | 같은 이유. 두 번째 테스트는 이름과 방식을 바꿨어요(아래). |
-| AC-8 | met | `install_cli`, `install_script_cli`, `install_archive_cli`, `docs_installer_paths`, `cargo_manifest_facts`, `skill_text_citations`, `update_go_aside`, `omp_launcher_removed`, `host_small_fixes_cli` 9개 바이너리 174건이 기대값 수정 없이 통과(`after-fix-ac8.log`, 164.6초). |
+Windows 증거는 `windows-check` 실행(PowerShell 5.1, `binary(install_ps1_windows_cli)` 6건)이에요.
+
+- AC-1 met: 수정 전 `no_string_concat_call_remains_in_install_ps1`가 `18 Concat call(s) remain`으로 실패(`before-fix-2.log`), 수정 후 통과(`after-fix-1.log`).
+- AC-2 met: 이 Mac의 `pwsh` 7에서 `localized_texts_keep_their_code_points`가 메뉴 1개와 참여 질문·별 안내 각 4개 언어, 모두 9개 문구를 수정 전 스크립트에서 뽑은 값과 코드 포인트까지 비교해요. 수정 전에도 후에도 통과해요(고정용이라 빨강이 아니에요). `pwsh`가 없는 실행에서는 `not_run:`을 출력하고 통과로 세지 않아요.
+- AC-3 met: `home_state_root_text_has_no_verbatim_prefix` 하나가 드라이브형·UNC형·유닉스 경로 세 입력을 단언해요(SPEC은 입력마다 한 건으로 적었어요). 수정 후 통과. 수정 전 단언 실패는 이음새를 `home_state_root_value(state_root)`(접두사만 벗기는 순수 함수)로 바꾼 뒤의 모양에서 `plain_path`를 뺀 변이 E로 다시 확인했어요(`mutant-E.log`, `1 failed`). 처음 모양의 수정 전 로그는 `before-fix-2.log`에 있고 `drive form kept the prefix`로 실패했어요.
+- AC-4 met: `script_strips_the_verbatim_state_prefix_before_use`가 수정 전 실패, 수정 후 통과. 텍스트 확인에 더해 `remove_verbatim_prefix_strips_both_forms_and_keeps_other_paths`가 `pwsh`로 함수를 실제 실행해 다섯 입력의 결과를 비교해요(SPEC에 없던 추가 테스트).
+- AC-5 met: 고친 뒤 run 50937201485(`6b1ceca16a73`)에서 ko·ja·zh 메뉴 3건 통과(6건 모두 통과). 고치기 전 run 50937196705(`2d5a4b7d43a6`)에서는 6건 중 6건 실패했고, 메뉴 3건은 `[string]::Concat` 줄의 `ArgumentNullException`이었어요. 옛 바이너리 run 50940891036에서도 메뉴 3건 통과.
+- AC-6 met: run 50937201485에서 `install_inspect_home_state_root_has_no_verbatim_prefix` 통과. 고치기 전 run 50937196705와 옛 바이너리 run 50940891036에서는 `verbatim prefix kept: \\?\C:\...`로 실패해요.
+- AC-7 partial: 첫 테스트 `full_install_succeeds_under_windows_powershell_5_1`은 run 50937201485에서 통과하고, 고치기 전 run 50937196705에서는 `Join-Path`의 `"drive"` 인수 null로 실패했어요. SPEC에 적힌 두 번째 테스트 `full_install_succeeds_when_the_state_root_is_prefixed`는 없어요. 그 상황(접두사를 붙여 답하는 바이너리로 설치)은 옛 바이너리 비교 커밋 `f38184dba5bc`(`src/install.rs`만 `a843861f0383`)의 run 50940891036 한 번으로 확인했어요: 6건 중 5건 통과(전체 설치 포함), 접두사를 보여 주는 1건만 실패. 계속 지켜 주는 테스트는 함수 단위 테스트뿐이에요.
+- AC-8 met: `install_cli`, `install_script_cli`, `install_archive_cli`, `docs_installer_paths`, `cargo_manifest_facts`, `skill_text_citations`, `update_go_aside`, `omp_launcher_removed`, `host_small_fixes_cli` 9개 바이너리 174건이 기대값 수정 없이 통과(`after-fix-ac8.log`, 164.6초).
 
 수정 전 실패 로그(`before-fix-2.log`, head `2d5a4b7d43a6…`): `5 tests run: 1 passed, 4 failed`. 실패 넷은 모두 단언 실패예요(컴파일 오류·시간 초과·0건 선택 아님). 첫 실행(`before-fix-1.log`, 앞선 head)은 `pwsh`가 테스트용 HOME에 캐시를 만들어 HOME 가드가 실패로 처리해서, `pwsh`에 임시 HOME을 따로 주도록 테스트를 고치고 같은 커밋에 합쳤어요(푸시 전).
 
@@ -123,7 +123,7 @@ AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not
 
 ### SPEC과 달라진 것
 
-- AC-7의 두 번째 테스트 `full_install_succeeds_when_the_state_root_is_prefixed`는 만들지 않았어요. 접두사를 붙여 답하는 가짜 `moai.exe`는 컴파일러 없이 만들 수 없어서, 같은 규칙(REQ-5)을 Windows PowerShell 5.1에서 직접 실행하는 `verbatim_prefix_is_stripped_under_windows_powershell_5_1`로 바꿨어요. 수정 전 바이너리(접두사를 붙여 답하는 쪽)를 쓰는 설치 실행은 Windows 증거가 생긴 뒤에도 남는 틈이에요.
+- AC-7의 두 번째 테스트 `full_install_succeeds_when_the_state_root_is_prefixed`는 만들지 않았어요. 접두사를 붙여 답하는 가짜 `moai.exe`는 컴파일러 없이 만들 수 없어서, 같은 규칙(REQ-5)을 Windows PowerShell 5.1에서 직접 실행하는 `verbatim_prefix_is_stripped_under_windows_powershell_5_1`로 바꿨어요. 수정 전 바이너리(접두사를 붙여 답하는 쪽)를 쓰는 설치 실행은 run 50940891036으로 한 번 확인했고, 회귀를 막는 테스트로는 남아 있지 않아요.
 - AC-7의 첫 테스트는 가짜 `moai`가 아니라 이 빌드의 실제 `moai.exe`를 zip으로 묶어 써요. 그래서 수정 전 스크립트와 바이너리에서는 실제 `\\?\` 답이 나오는 경로를 지나요.
 - 기존 테스트 기대값 바꾼 것은 없어요. 표 가드 셋이 걸려서 가드가 안내한 방식으로 맞췄어요: `tools/repo_scans.json`의 `reads-shipped-files`(범위에 `install/install.ps1`이 이미 있어요)에 새 테스트 두 개를 `card line-lease`로 더했고, Windows 테스트의 `.moai` 문자열은 `moai_cli::home_root::MOAI_DIR`로 바꿨어요.
 - 카드 체크가 head `e2983d0d244ebf0cefde27e99d1de70dc24962df`에서 `result=FAIL`이었어요. 원인은 `home_write_scan::every_home_root_use_in_product_code_is_classified`: 이음새 함수가 `home_root::path` 호출을 `inspect`에서 옮겨 와 분류표와 달라졌어요. 호출을 `inspect`에 되돌리고 이음새는 접두사를 벗기는 부분만 갖게 해서 분류표는 바꾸지 않았어요.
@@ -131,9 +131,10 @@ AC-5·AC-6·AC-7은 macOS에서 컴파일되지 않아요. 로컬 레인은 `not
 
 ### 열려 있는 것
 
-- **5.1에서 실패하는 원인이 `Concat`의 `[char]` 오버로드인지는 여전히 확인되지 않았어요.** SPEC 3번 규칙(AC-5를 수정 전에 빨강으로 관측)은 Windows 실행이 필요하고, 그것은 `candidate/**` 푸시와 사용자의 허락이 필요해서 하지 않았어요. 이슈의 `ArgumentNullException`(`argument`)과 비교하는 것도 그때까지 `not_run`이에요.
-- 따라서 카드 기준 1·3(AC-5~7)은 "met"이 아니에요.
-- 릴리스 경로(`install/install.ps1`)라서 리허설(`ci-check --rehearsal`)이 필요해요. 푸시 허락 뒤에만 해요.
+- 5.1에서 `[string]::Concat` 줄이 `ArgumentNullException`(`argument`)으로 실패하는 것은 사용자의 푸시 허락 뒤 run 50937196705에서 관측했어요(구현 뒤에 수정 전 커밋을 돌린 것이에요). `[char]` 인자에서 어느 오버로드가 골라지는지는 확인하지 않았어요.
+- 카드 기준 1·3은 run 50937201485를 근거로 met이에요.
+- 릴리스 경로(`install/install.ps1`)라서 필요한 세 OS 리허설(`ci-check --rehearsal`)은 `not_run`이에요.
+- `irm … | iex` 방식의 설치는 `not_run`이에요.
 
 ### guard-mutant (tier 2)
 
