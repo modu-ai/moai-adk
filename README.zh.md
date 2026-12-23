@@ -12,10 +12,6 @@
 
 </div>
 
-> **状态：** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。默认分支 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 即为 v4，首个 v4 发行版是 `4.2650.0`，当前发行版是 [`4.2652.0`](https://github.com/modu-ai/moai-adk/releases/tag/moai-adk-v4.2652.0)。Go 世代（3.x）仍可通过 [`v3.*` 发行标签](https://github.com/modu-ai/moai-adk/tags)获取（最新发行版 `v3.1.2`）。v4 的版本号形式为 `4.<yearweek>.<n>`（HeadVer）。
-
-> **从 v3 升级？** v3 的 `moai update` 不会带来 v4：请用[安装](#安装)下的一行命令（`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`，Windows 用 `irm https://adk.mo.ai.kr/install.ps1 | iex`）全新安装 v4 来迁移。如果 PATH 上第一个 `moai` 是 v3，安装脚本会先显示它，并在用 SIGTERM 停止正在运行的 v3、把它重命名为 `moai.v3-backup-<UTC>` 之前征求你的同意；把 Go 世代的 `~/.moai` 移入备份之前也会再问一次。它不删除任何东西，并打印撤销每一步的命令；没有可询问的终端且没有 `--yes` 时，它什么都不会移动。之后 `moai update` 会安装 MoAI 的技能和代理，安装脚本也会问你是否代为运行。详情：[从 v3.x 迁移到 v4.x](https://adk.mo.ai.kr/zh/start/migrate-from-go/)。
-
 ## 它能为你做什么
 
 MoAI 把计划 → 实现 → 真实验证 → 高风险改动由另一个会话独立评审 → 落地串成 Claude Code 里的一条流程，并让并行会话的成果安全地合并一次——这就是 NeXT-Flow：并行工作，落地一次。要解决的问题并不陌生：验证无法核对，作者评审自己写的改动，并行会话相互冲突。
@@ -144,7 +140,7 @@ NeXT-Flow 是一名开发者的流程：多个代理会话彼此隔离、并行�
 
 ## 常见问题
 
-**现在就能用吗？** 可以：用“安装”一节的一行命令安装 v4，或从源码构建二进制。Go 3.x 仍可通过 `v3.*` 发行标签获取（见顶部“状态”）。难免有粗糙之处，发现请反馈。
+**现在就能用吗？** 可以：用“安装”一节的一行命令安装 v4，或从源码构建二进制。Go 3.x 仍可通过 `v3.*` 发行标签获取。难免有粗糙之处，发现请反馈。
 
 **需要什么宿主？** 需要你自己安装的 Claude Code；z.ai GLM 通过同一个启动器用 `moai glm` 运行（见“安装”）。
 

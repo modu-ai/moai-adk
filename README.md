@@ -14,10 +14,6 @@ MoAI ADK is an open-source development kit that runs one workflow (read → plan
 
 </div>
 
-> **Status:** This repository holds the Rust generation (v4, command `moai`) on its default branch, [`main`](https://github.com/modu-ai/moai-adk/tree/main). The first v4 release is `4.2650.0` and the current one is [`4.2652.0`](https://github.com/modu-ai/moai-adk/releases/tag/moai-adk-v4.2652.0); the Go generation (3.x) stays available as the [`v3.*` release tags](https://github.com/modu-ai/moai-adk/tags) (latest release `v3.1.2`). v4's version form is `4.<yearweek>.<n>` (HeadVer).
-
-> **Coming from v3?** A v3 `moai update` does not bring v4: you move by installing v4 fresh, with the one-liner under [Install](#install) (`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`, on Windows `irm https://adk.mo.ai.kr/install.ps1 | iex`). If the first `moai` on your PATH is v3, the installer shows it and asks before it stops a running v3 (SIGTERM) and renames it to `moai.v3-backup-<UTC>`, then asks again before it moves the Go-generation `~/.moai` into a backup. It deletes nothing and prints the command that undoes each step; with no terminal to ask at and no `--yes`, it moves nothing. After that, `moai update` installs the MoAI skill and agents, and the installer offers to run it for you. Details: [Migrate from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/).
-
 ## What it does for you
 
 MoAI chains plan → implement → real verification → independent review by another session for risky changes → landing into one flow inside Claude Code, and merges parallel sessions' work safely once — NeXT-Flow: Work in parallel. Land once. The problem is familiar: verification you cannot check, authors reviewing their own work, and parallel sessions colliding.
@@ -146,7 +142,7 @@ The project's documentation is the site https://adk.mo.ai.kr and its source, the
 
 ## FAQ
 
-**Can I use it today?** Yes: install v4 with the one-liner under *Install*, or build the binary from source. Go 3.x stays available as the `v3.*` release tags (see *Status* at the top). Expect rough edges and report them.
+**Can I use it today?** Yes: install v4 with the one-liner under *Install*, or build the binary from source. Go 3.x stays available as the `v3.*` release tags. Expect rough edges and report them.
 
 **Which host do I need?** Claude Code, which you install yourself; z.ai GLM runs through the same launcher with `moai glm` (see *Install*).
 

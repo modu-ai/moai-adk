@@ -68,9 +68,11 @@ Three commands keep MoAI current, and they touch different layers:
 
 | Command | Where it runs | What it touches | When to run it |
 | --- | --- | --- | --- |
-| `moai update` | your terminal | the user layer: the moai binary, the installed skill and agents, the global instructions under HOME | a new machine, or after a new version is published |
+| `moai update` | your terminal | the user layer: the installed skill and agents and the global instructions under HOME, from the package that came with your `moai` binary | a new machine, or after you installed a new release |
 | `/moai project` | inside a session | this project's facts: the interview records them in `.moai/project.yaml` and the managed section of `CLAUDE.md` | once per project, and again when the project's tools change |
 | `/moai update` | inside a session | this project's MoAI-managed files and settings, plus any earlier-generation state | after a new version, on a project that already ran `/moai project` |
+
+`moai update` does not download the `moai` binary. To move to a new release, run the [install script](/start/install/) again, then `moai update`.
 
 What changes and what stays: the files you wrote yourself and the project's data stay as they are. Every write shows a preview and applies only after your confirmation, and reverts exist.
 
