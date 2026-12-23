@@ -1154,6 +1154,127 @@ fn the_reported_clear_sequence_never_clears_a_working_lane() {
     );
 }
 
+// ---- the plan reads every session the lane has had ------------------------------------------------
+
+#[test]
+fn a_review_of_a_released_session_is_still_open_and_its_auditor_is_gone() {
+    let w = one_listed_lane();
+    let head = w.commit(None);
+    w.review_card(2, &head);
+    w.assign(2, &sid(1));
+    w.card(5, "done");
+    w.reserve(5, &sid(900), "released", None);
+    w.assign(5, &sid(1));
+    w.verdict(5, &sid(1), true);
+    let released = w.release("agent-1");
+    assert_eq!(released.status.code(), Some(0), "{}", text(&released));
+    w.lane("agent-1", &sid(2), &w.listed("two", &sid(2)));
+    w.card(1, "done");
+    w.reserve(1, &sid(2), "released", None);
+    let plan = w.plan();
+    let gone: Vec<&str> = plan["attention"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["kind"] == json!("auditor_gone"))
+        .map(|a| a["card"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        (
+            clears(&plan),
+            gone,
+            lane_of(&plan, "agent-1")["last_audit"].clone()
+        ),
+        (vec![], vec!["C-2"], json!("C-5")),
+        "{plan}"
+    );
+}
+
+#[test]
+fn a_card_held_by_a_past_session_blocks_the_verdict_clear() {
+    let w = one_listed_lane();
+    w.card(1, "active");
+    w.reserve(1, &sid(1), "held", None);
+    let released = w.release("agent-1");
+    assert_eq!(released.status.code(), Some(0), "{}", text(&released));
+    w.lane("agent-1", &sid(2), &w.listed("two", &sid(2)));
+    w.card(2, "done");
+    w.reserve(2, &sid(900), "released", None);
+    let event = w.verdict(2, &sid(2), true);
+    let held = w.plan();
+    w.sql(
+        "UPDATE reservation SET status = 'released' WHERE card_id = 1",
+        [],
+    );
+    let freed = w.plan();
+    assert_eq!(
+        (clears(&held), clears(&freed)),
+        (
+            vec![],
+            vec![clear(
+                "agent-1",
+                "C-2",
+                format!("clear:agent-1:C-2.v{event}")
+            )]
+        ),
+        "held: {held}\nfreed: {freed}"
+    );
+}
+
+#[test]
+fn a_card_done_or_on_hold_keeps_no_review_open() {
+    let w = one_listed_lane();
+    w.card(1, "done");
+    w.reserve(1, &sid(1), "released", None);
+    w.card(2, "hold");
+    w.reserve(2, &sid(900), "held_for_review", None);
+    w.assign(2, &sid(1));
+    w.card(3, "done");
+    w.reserve(3, &sid(900), "released", None);
+    w.assign(3, &sid(1));
+    let plan = w.plan();
+    assert_eq!(
+        clears(&plan),
+        vec![clear("agent-1", "C-1", "clear:agent-1:C-1.g1".to_string())],
+        "{plan}"
+    );
+}
+
+#[test]
+fn a_review_that_failed_or_was_asked_again_blocks_the_clear_of_other_work() {
+    let w = one_listed_lane();
+    for card in [3, 4] {
+        w.card(card, "done");
+        w.reserve(card, &sid(900), "released", None);
+    }
+    w.card(2, "review");
+    w.reserve(2, &sid(900), "held_for_review", None);
+    w.assign(2, &sid(1));
+    w.verdict(2, &sid(1), false);
+    w.verdict(3, &sid(1), true);
+    let failed = w.plan();
+    w.verdict(2, &sid(1), true);
+    w.assign(2, &sid(1));
+    w.verdict(4, &sid(1), true);
+    let asked_again = w.plan();
+    w.verdict(2, &sid(1), true);
+    let event = w.verdict(4, &sid(1), true);
+    let answered = w.plan();
+    assert_eq!(
+        (clears(&failed), clears(&asked_again), clears(&answered)),
+        (
+            vec![],
+            vec![],
+            vec![clear(
+                "agent-1",
+                "C-4",
+                format!("clear:agent-1:C-4.v{event}")
+            )]
+        ),
+        "failed: {failed}\nasked again: {asked_again}\nanswered: {answered}"
+    );
+}
+
 // ---- AC-16: an unknown host state withholds the clear --------------------------------------------
 
 #[test]
@@ -1504,6 +1625,37 @@ fn a_relative_config_dir_is_unknown() {
         "{answer}"
     );
     assert!(excluded(&answer).is_empty(), "{answer}");
+}
+
+#[test]
+fn a_lane_renewed_without_a_mode_keeps_its_past_sessions_on_release() {
+    let w = World::new();
+    let quiet = w.unknown("quiet");
+    w.lane("agent-1", &sid(1), &quiet);
+    let head = w.commit(None);
+    w.card(1, "review");
+    w.reserve(1, &sid(1), "held_for_review", None);
+    w.ready_note(1, &head);
+    // A renewal with the instance and no `--mode` stores no mode.
+    let instance = w.show("agent-1")["instance"].as_str().unwrap().to_string();
+    let out = w.session_register(
+        &w.project,
+        &quiet,
+        Some(&sid(1)),
+        "agent-1",
+        &["--instance", &instance],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert_eq!(w.entry("agent-1")["mode"], Value::Null, "a mode was stored");
+    let released = w.release("agent-1");
+    assert_eq!(released.status.code(), Some(0), "{}", text(&released));
+    w.lane("agent-1", &sid(2), &w.listed("two", &sid(2)));
+    let answer = w.candidates(1);
+    assert_eq!(
+        reason_of(&answer, "agent-1").as_deref(),
+        Some("author"),
+        "{answer}"
+    );
 }
 
 #[test]

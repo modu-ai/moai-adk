@@ -6,16 +6,21 @@
 //! (`superseded`, SPEC-20261126-orchestrate-superseded-heads) and what waits for the user. It
 //! never sends, starts, audits or lands anything, and it starts no host program.
 //!
-//! Every part is a function of rows the ledger and the registry already hold, and of one question
-//! to git (is a handed-back head inside the integration tip), asked with read-only commands.
+//! Every part is a function of rows the ledger and the registry already hold, of one question to
+//! git (is a handed-back head inside the integration tip), asked with read-only commands, and of
+//! what the host session folder each lane's entry records says about the lane's session, for
+//! which `ps` may run (SPEC-20261222-auditor-live-lanes). A lane whose session has no running
+//! process is `gone`, only a lane the host lists is told to clear, and an assigned auditor that
+//! cannot answer is listed under `attention`.
 //! Only the round health items of `attention` (`health`, SPEC-20261213-leader-round-health) read
 //! the clock, for ages; two plans of an unchanged state taken in the same second are byte for
 //! byte equal. The round-health items also read the project profile file and the heavy-slot
 //! state folder under the home (SPEC-20261216-leader-round-check-place), reading only.
 
 use super::{auditor_candidates, health, inbox, input, landed, spec_link, work};
+use crate::host_wake::HostSession as HostState;
 use crate::lane_registry::{self, SessionEntry};
-use crate::ledger::workflow::{self, VerdictEvent};
+use crate::ledger::workflow::{self, VerdictEvent, AUDIT_ASSIGNED_KIND};
 use crate::ledger::{self, LedgerError};
 use crate::trailers::same_identity;
 use rusqlite::Connection;
@@ -53,6 +58,7 @@ struct Reservation {
     generation: i64,
     holder: String,
     status: String,
+    acquired_at: i64,
 }
 
 /// One session of the host file.
@@ -174,8 +180,8 @@ fn all_reservations(conn: &Connection) -> Result<Vec<Reservation>> {
     let db = |e: rusqlite::Error| LedgerError::from(e).to_string();
     let mut stmt = conn
         .prepare(
-            "SELECT reservation_id, card_id, generation, holder, status FROM reservation \
-             ORDER BY reservation_id",
+            "SELECT reservation_id, card_id, generation, holder, status, acquired_at \
+             FROM reservation ORDER BY reservation_id",
         )
         .map_err(db)?;
     let rows = stmt
@@ -186,6 +192,7 @@ fn all_reservations(conn: &Connection) -> Result<Vec<Reservation>> {
                 generation: r.get(2)?,
                 holder: r.get(3)?,
                 status: r.get(4)?,
+                acquired_at: r.get(5)?,
             })
         })
         .map_err(db)?;
@@ -257,6 +264,65 @@ fn all_verdicts(conn: &Connection) -> Result<BTreeMap<i64, Vec<VerdictEvent>>> {
             id,
             workflow::verdict_events(conn, id).map_err(|e| e.to_string())?,
         );
+    }
+    Ok(out)
+}
+
+/// When each verdict event was recorded (`event.at`), by event id.
+fn verdict_times(conn: &Connection) -> Result<BTreeMap<i64, i64>> {
+    let db = |e: rusqlite::Error| LedgerError::from(e).to_string();
+    let mut stmt = conn
+        .prepare("SELECT event_id, at FROM event WHERE kind = ?1")
+        .map_err(db)?;
+    let rows = stmt
+        .query_map([workflow::VERDICT_KIND], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(db)?;
+    rows.collect::<std::result::Result<BTreeMap<i64, i64>, _>>()
+        .map_err(db)
+}
+
+/// The newest verdict any of `sessions` recorded, on any card: its time, its event id and the
+/// card.
+fn newest_verdict(
+    verdicts: &BTreeMap<i64, Vec<VerdictEvent>>,
+    times: &BTreeMap<i64, i64>,
+    sessions: &[String],
+) -> Option<(i64, i64, i64)> {
+    verdicts
+        .iter()
+        .flat_map(|(card_id, events)| events.iter().map(move |e| (*card_id, e)))
+        .filter(|(_, e)| held_by(sessions, &e.reviewer))
+        .filter_map(|(card_id, e)| Some((*times.get(&e.event_id)?, e.event_id, card_id)))
+        .max()
+}
+
+/// The newest `card.audit_assigned` event of each card that names an auditor: its event id and
+/// the auditor.
+fn newest_assignments(conn: &Connection) -> Result<BTreeMap<i64, (i64, String)>> {
+    let db = |e: rusqlite::Error| LedgerError::from(e).to_string();
+    let mut stmt = conn
+        .prepare(
+            "SELECT card_id, event_id, payload FROM event \
+              WHERE kind = ?1 AND card_id IS NOT NULL ORDER BY event_id",
+        )
+        .map_err(db)?;
+    let rows = stmt
+        .query_map([AUDIT_ASSIGNED_KIND], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(db)?;
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let (card_id, event_id, payload) = row.map_err(db)?;
+        let payload: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+        match payload["auditor"].as_str() {
+            Some(auditor) => out.insert(card_id, (event_id, auditor.to_string())),
+            None => out.remove(&card_id),
+        };
     }
     Ok(out)
 }
@@ -478,7 +544,107 @@ fn window(entries: &std::result::Result<Vec<SessionEntry>, String>, now: i64) ->
 struct Lane {
     name: String,
     session: Option<String>,
+    /// The current and the previous sessions: what `busy`, `last_card`, a held card and the
+    /// host file are read by.
     sessions: Vec<String>,
+    /// Every session the lane name has had: `sessions` and `lane_sessions`.
+    had: Vec<String>,
+    /// What the host says about the current session.
+    host: HostState,
+}
+
+/// What the host says about the current session of an entry, read from the folder the entry
+/// records and never from the caller's own, as the auditor candidate rule reads it: an entry
+/// without a session id or an absolute folder is `unknown` (SPEC-20261222-auditor-live-lanes
+/// REQ-3, REQ-18).
+fn host_state(entry: &SessionEntry) -> HostState {
+    match (
+        entry.session.as_deref(),
+        entry.config_dir.as_deref().map(Path::new),
+    ) {
+        (Some(session), Some(folder)) if folder.is_absolute() => {
+            crate::host_wake::host_session_state(folder, session)
+        }
+        _ => HostState::Unknown,
+    }
+}
+
+/// The card a `clear` of the lane would name, with the mark of its key: the newest work of the
+/// lane's current session, a reservation it holds or held or a verdict it recorded, so a lane has
+/// at most one (REQ-15). `None` when that work is not finished. A verdict finishes with its card
+/// `done` and no session of the lane holding a card (REQ-16).
+fn finished_work(
+    lane: &Lane,
+    cards: &BTreeMap<i64, CardRow>,
+    reservations: &[Reservation],
+    verdicts: &BTreeMap<i64, Vec<VerdictEvent>>,
+    times: &BTreeMap<i64, i64>,
+) -> Option<(i64, String)> {
+    let current = std::slice::from_ref(lane.session.as_ref()?);
+    let done = |card_id: i64| cards.get(&card_id).is_some_and(|c| c.state == "done");
+    let reserved = reservations
+        .iter()
+        .filter(|r| held_by(current, &r.holder))
+        .max_by_key(|r| (r.acquired_at, r.id));
+    match (reserved, newest_verdict(verdicts, times, current)) {
+        // A reservation taken in the second of a verdict counts as the newer work.
+        (r, Some((at, event_id, card_id))) if r.is_none_or(|r| at > r.acquired_at) => {
+            let holds = reservations
+                .iter()
+                .any(|r| HOLDING.contains(&r.status.as_str()) && held_by(&lane.had, &r.holder));
+            (done(card_id) && !holds).then(|| (card_id, format!("v{event_id}")))
+        }
+        (Some(r), _) => (done(r.card_id) || r.status == "released")
+            .then(|| (r.card_id, format!("g{}", r.generation))),
+        _ => None,
+    }
+}
+
+/// Whether a card that is neither done nor on hold waits for a review of a session of the lane:
+/// its newest assignment names one and no `PASS` of that session follows it (REQ-17). A `FAIL`
+/// leaves the review open: the repaired head comes back to the same auditor.
+fn owes_review(
+    lane: &Lane,
+    cards: &BTreeMap<i64, CardRow>,
+    held: &BTreeSet<i64>,
+    assignments: &BTreeMap<i64, (i64, String)>,
+    verdicts: &BTreeMap<i64, Vec<VerdictEvent>>,
+) -> bool {
+    assignments.iter().any(|(card_id, (assigned_at, auditor))| {
+        held_by(&lane.had, auditor)
+            && !held.contains(card_id)
+            && cards.get(card_id).is_some_and(|c| c.state != "done")
+            && !verdicts
+                .get(card_id)
+                .into_iter()
+                .flatten()
+                .any(|e| e.pass && e.event_id > *assigned_at && same_identity(&e.reviewer, auditor))
+    })
+}
+
+/// The lane of an assigned auditor that cannot answer (REQ-9): the current session of an agent
+/// lane the host reports `absent`, or a past session of one. A session that is some lane's
+/// current one is judged as that alone.
+fn gone_auditor_lane<'a>(entries: &'a [SessionEntry], auditor: &str) -> Option<&'a str> {
+    let mut agents = entries
+        .iter()
+        .filter(|e| e.mode.as_deref() == Some("agent"));
+    let current = agents.clone().find(|e| {
+        e.session
+            .as_deref()
+            .is_some_and(|s| same_identity(s, auditor))
+    });
+    if let Some(entry) = current {
+        return (host_state(entry) == HostState::Absent).then_some(entry.name.as_str());
+    }
+    agents
+        .find(|e| {
+            e.previous_sessions
+                .iter()
+                .chain(&e.lane_sessions)
+                .any(|s| same_identity(s, auditor))
+        })
+        .map(|e| e.name.as_str())
 }
 
 /// `card orchestrate plan [--agents-json FILE]`. Reads only; a project without a ledger has an
@@ -504,6 +670,8 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
     let reservations = all_reservations(conn)?;
     let heads = ready_heads(conn)?;
     let verdicts = all_verdicts(conn)?;
+    let times = verdict_times(conn)?;
+    let assignments = newest_assignments(conn)?;
     let notes = audit_notes(conn)?;
     let held = held_cards(conn, &cards)?;
     let mut landing = Landing::new(project);
@@ -521,10 +689,13 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
                 if e.mode.as_deref() == Some("agent") && e.lease_until > now {
                     let mut sessions: Vec<String> = e.session.iter().cloned().collect();
                     sessions.extend(e.previous_sessions.iter().cloned());
+                    let had = sessions.iter().chain(&e.lane_sessions).cloned().collect();
                     lanes.push(Lane {
                         name: e.name.clone(),
                         session: e.session.clone(),
                         sessions,
+                        had,
+                        host: host_state(e),
                     });
                 }
             }
@@ -543,6 +714,8 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
     let mut clears: Vec<Value> = Vec::new();
     for lane in &lanes {
         let mut v = json!({"name": lane.name, "session": lane.session});
+        v["last_audit"] = json!(newest_verdict(&verdicts, &times, &lane.had)
+            .map(|(_, _, card_id)| input::card_name(card_id)));
         if lane.session.is_none() {
             v["state"] = json!("unknown");
             v["reason"] = json!("the registry entry carries no host session id");
@@ -558,26 +731,35 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
                 .collect();
             let last = mine.iter().max_by_key(|r| r.id);
             v["last_card"] = json!(last.map(|r| input::card_name(r.card_id)));
-            if holding.is_empty() {
-                v["state"] = json!("free");
-                free.push(lane);
-                if let Some(r) = last {
-                    let done = cards.get(&r.card_id).is_some_and(|c| c.state == "done");
-                    if done || r.status == "released" {
-                        let card = input::card_name(r.card_id);
-                        clears.push(json!({
-                            "kind": "clear", "lane": lane.name, "card": card,
-                            "channel": "none", "reason": NO_CLEAR_CHANNEL,
-                            "key": format!("clear:{}:{}.g{}", lane.name, card, r.generation),
-                        }));
-                    }
-                }
-            } else {
-                v["state"] = json!("busy");
+            if !holding.is_empty() {
                 v["cards"] = json!(holding
                     .iter()
                     .map(|c| input::card_name(*c))
                     .collect::<Vec<_>>());
+            }
+            // REQ-8: a lane whose session has no running process takes no dispatch and no clear.
+            if lane.host == HostState::Absent {
+                v["state"] = json!("gone");
+            } else if !holding.is_empty() {
+                v["state"] = json!("busy");
+            } else {
+                v["state"] = json!("free");
+                free.push(lane);
+                let finished = finished_work(lane, &cards, &reservations, &verdicts, &times)
+                    .filter(|_| !owes_review(lane, &cards, &held, &assignments, &verdicts));
+                if let Some((card_id, mark)) = finished {
+                    // REQ-18, REQ-19: a lane that may be at work is never told to clear.
+                    if lane.host == HostState::Listed {
+                        let card = input::card_name(card_id);
+                        clears.push(json!({
+                            "kind": "clear", "lane": lane.name, "card": card,
+                            "channel": "none", "reason": NO_CLEAR_CHANNEL,
+                            "key": format!("clear:{}:{}.{}", lane.name, card, mark),
+                        }));
+                    } else {
+                        v["clear_withheld"] = json!("host_unknown");
+                    }
+                }
             }
         }
         if let Host::Read(sessions) = &host {
@@ -698,6 +880,34 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
         }));
     }
     actions.extend(audits);
+
+    // ---- assigned auditors that cannot answer (REQ-9) ---------------------------------------
+    if let Ok(list) = &entries {
+        for (card_id, (_, auditor)) in &assignments {
+            let in_review = cards.get(card_id).is_some_and(|c| c.state == "review");
+            if !in_review || held.contains(card_id) {
+                continue;
+            }
+            let Some(lane) = gone_auditor_lane(list, auditor) else {
+                continue;
+            };
+            let name = input::card_name(*card_id);
+            let ev = auditor_candidates::evaluate(project, conn, *card_id, now, &entries)?;
+            let to = ev
+                .candidates
+                .first()
+                .map_or("<session>", |c| c.lane.as_str());
+            attention.push(json!({
+                "kind": "auditor_gone", "card": name, "lane": lane, "auditor": auditor,
+                "reason": "the assigned auditor is a past or ended session of the lane",
+                "answer": null,
+                "answered_at": format!(
+                    "the leader: moai card assign {name} --auditor {to} --by leader"
+                ),
+                "key": format!("attention:auditor_gone:{name}:{auditor}"),
+            }));
+        }
+    }
 
     // ---- blocked cards ----------------------------------------------------------------------
     for (card_id, reason) in &blocked {

@@ -28,7 +28,8 @@
 //! `session-register --mode`. The statusline reads it with [`mode_of`] to tag the session.
 //!
 //! `lane_sessions` holds the host session ids the lane name has had, for the auditor's author
-//! check only (SPEC-20261222-auditor-live-lanes). A release of an `agent` entry leaves them in
+//! check and the signals of `card orchestrate plan`, never as a proof
+//! (SPEC-20261222-auditor-live-lanes). A release of any entry but a `leader`'s leaves them in
 //! `<name>.sessions`, which the next registration of the name moves back into its entry; no
 //! reader of entries opens that file.
 
@@ -234,8 +235,9 @@ pub struct SessionEntry {
     /// The host configuration folder the registering session resolved (`config_dir`).
     pub config_dir: Option<String>,
     /// The host session ids the lane name has had, newest first (`lane_sessions`).
-    // @cc:careful only the author check of the auditor rule reads this list; `card adopt` and
-    // `--continue` take `previous_sessions` as proof, and reading this one would widen it.
+    // @cc:careful only the author check of the auditor rule and the read-only signals of
+    // `card orchestrate plan` read this list; `card adopt` and `--continue` take
+    // `previous_sessions` as proof, and reading this one would widen it.
     pub lane_sessions: Vec<String>,
 }
 
@@ -1336,7 +1338,9 @@ pub fn release(
     } else if let Some(f) = live.iter().find(|f| f.entry.instance == instance) {
         // REQ-21, REQ-22: the past sessions are written before the entry goes, so a record that
         // cannot be written leaves the entry as it was.
-        if accepted_mode(f.entry.mode.as_deref()) == Some("agent") {
+        // @cc:careful every entry but a leader's: a renewal with `--instance` and no `--mode`
+        // stores no mode, and that lane's history must outlive its release too.
+        if accepted_mode(f.entry.mode.as_deref()) != Some("leader") {
             keep_released_sessions(&dir, name, &f.entry)?;
         }
         fs::remove_file(&f.file).map_err(|e| {
