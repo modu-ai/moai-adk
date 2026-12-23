@@ -4,6 +4,7 @@ title: "끝난 세션을 산 레인으로 보지 않기: 감사 자동 배정과
 status: draft
 revision: 2
 created: 2026-12-22
+approval: {by: user, at: 2026-12-23, basis: "사용자 승인 2026-12-23 16:52 KST: SPEC-20261222-auditor-live-lanes rev 2, D-7 포함 그대로, 리더 채팅 AskUserQuestion 승인하고 바로 시작", digest: "sha256:96a43361d0a0485df0918a43ff2d5dbf9a13ca71ba56d8e84ce783e7f456dc7d"}
 ---
 
 # 끝난 세션을 산 레인으로 보지 않기: 감사 자동 배정과 orchestrate plan의 clear
