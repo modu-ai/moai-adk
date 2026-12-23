@@ -26,6 +26,11 @@
 //!
 //! An entry may also carry `mode` (`leader` or `agent`, #2928 decision D1 = (A)), written by
 //! `session-register --mode`. The statusline reads it with [`mode_of`] to tag the session.
+//!
+//! `lane_sessions` holds the host session ids the lane name has had, for the auditor's author
+//! check only (SPEC-20261222-auditor-live-lanes). A release of an `agent` entry leaves them in
+//! `<name>.sessions`, which the next registration of the name moves back into its entry; no
+//! reader of entries opens that file.
 
 use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
@@ -205,9 +210,15 @@ fn read_entry(file: &Path, name: &str) -> Result<Option<Entry>, String> {
 /// [`MAX_ENTRY_BYTES`]).
 pub const MAX_PREVIOUS_SESSIONS: usize = 8;
 
-/// One entry of the registry as written, with the keys `session-register --continue` and
-/// `card adopt` read. The optional keys are read leniently: a key of the wrong type reads as
-/// absent, so an entry an older build wrote and one a person edited both read as "no proof".
+/// Most past host session ids `lane_sessions` and the record of a released lane keep, newest
+/// first (SPEC-20261222-auditor-live-lanes REQ-5, REQ-21). An entry over [`MAX_ENTRY_BYTES`]
+/// keeps fewer.
+pub const MAX_LANE_SESSIONS: usize = 32;
+
+/// One entry of the registry as written, with the keys `session-register --continue`,
+/// `card adopt` and the auditor candidate rule read. The optional keys are read leniently: a key
+/// of the wrong type reads as absent, so an entry an older build wrote and one a person edited
+/// both read as "no proof".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
     pub name: String,
@@ -220,6 +231,154 @@ pub struct SessionEntry {
     pub worktree: Option<String>,
     /// The host session ids this lane name had before, newest first (`previous_sessions`).
     pub previous_sessions: Vec<String>,
+    /// The host configuration folder the registering session resolved (`config_dir`).
+    pub config_dir: Option<String>,
+    /// The host session ids the lane name has had, newest first (`lane_sessions`).
+    // @cc:careful only the author check of the auditor rule reads this list; `card adopt` and
+    // `--continue` take `previous_sessions` as proof, and reading this one would widen it.
+    pub lane_sessions: Vec<String>,
+}
+
+/// The strings of a JSON list; none for any other value.
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Every session `entry` knows its lane name by, newest first.
+fn sessions_of(entry: &SessionEntry) -> impl Iterator<Item = String> + '_ {
+    entry
+        .session
+        .iter()
+        .chain(&entry.previous_sessions)
+        .chain(&entry.lane_sessions)
+        .cloned()
+}
+
+/// `ids` in the order given, once each and without `named`, cut to the newest
+/// [`MAX_LANE_SESSIONS`].
+fn newest_lane_sessions(ids: impl Iterator<Item = String>, named: Option<&str>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    ids.filter(|s| named != Some(s.as_str()) && seen.insert(s.clone()))
+        .take(MAX_LANE_SESSIONS)
+        .collect()
+}
+
+/// Drops the oldest ids of `lane_sessions` until the line of `object` fits the size a reader
+/// accepts; the key goes with its last id.
+fn fit_lane_sessions(object: &mut Value) {
+    while format!("{object}\n").len() as u64 > MAX_ENTRY_BYTES {
+        let Some(map) = object.as_object_mut() else {
+            return;
+        };
+        let Some(ids) = map.get_mut("lane_sessions").and_then(Value::as_array_mut) else {
+            return;
+        };
+        ids.pop();
+        if ids.is_empty() {
+            map.remove("lane_sessions");
+        }
+    }
+}
+
+/// Where the record of a released lane `name` is, beside the entries.
+fn record_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.sessions"))
+}
+
+/// What is at the record path of a lane name.
+enum Record {
+    Missing,
+    /// A record that was read and parsed.
+    Ids(Vec<String>),
+    /// A link, a special or oversized file, or a file that cannot be read or parsed. It is never
+    /// followed, rewritten or removed (REQ-24).
+    Unread,
+    /// A folder is at the path, so no record can be written there.
+    Folder,
+}
+
+fn read_record(dir: &Path, name: &str) -> Record {
+    let path = record_path(dir, name);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Record::Missing,
+        Err(_) => return Record::Unread,
+        Ok(m) if m.is_dir() => return Record::Folder,
+        Ok(m) if !m.file_type().is_file() || m.len() > MAX_ENTRY_BYTES => return Record::Unread,
+        Ok(_) => {}
+    }
+    let parsed = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    match parsed {
+        Some(v)
+            if v["schema_version"].as_u64() == Some(1)
+                && v["name"].as_str() == Some(name)
+                && v["lane_sessions"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(Value::is_string)) =>
+        {
+            Record::Ids(strings(&v["lane_sessions"]))
+        }
+        _ => Record::Unread,
+    }
+}
+
+/// The past sessions the record of `name` in the registry folder `dir` holds: none when there is
+/// no record, `None` when what is there cannot be read or parsed (REQ-25). Reads only.
+pub(crate) fn recorded_lane_sessions(dir: &Path, name: &str) -> Option<Vec<String>> {
+    match read_record(dir, name) {
+        Record::Missing => Some(Vec::new()),
+        Record::Ids(ids) => Some(ids),
+        Record::Unread | Record::Folder => None,
+    }
+}
+
+/// Writes the sessions `entry` knows its lane by, the released one included, into the record of
+/// `name`, ahead of what a record already holds (REQ-21). A record that cannot be read or parsed
+/// stays as it is (REQ-24). `Err` when the record cannot be written (REQ-22).
+// @cc:careful the text goes to a temporary file that is renamed onto the path, so nothing is ever
+// written through a link; `release` calls this before it removes the entry.
+fn keep_released_sessions(dir: &Path, name: &str, entry: &SessionEntry) -> Result<(), String> {
+    if sessions_of(entry).next().is_none() {
+        return Ok(());
+    }
+    let path = record_path(dir, name);
+    let failed = |why: String| {
+        format!(
+            "session registry record {} write failed: {why}; the entry of `{name}` is left as it was",
+            path.display()
+        )
+    };
+    let older = match read_record(dir, name) {
+        Record::Missing => Vec::new(),
+        Record::Ids(ids) => ids,
+        Record::Unread => return Ok(()),
+        Record::Folder => return Err(failed("the path is a folder".into())),
+    };
+    let ids = newest_lane_sessions(sessions_of(entry).chain(older), None);
+    let mut record = json!({"schema_version": 1, "name": name, "lane_sessions": ids});
+    fit_lane_sessions(&mut record);
+    let tmp = dir.join(format!("{name}.sessions.tmp-{}", std::process::id()));
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(format!("{record}\n").as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, &path));
+    written.map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        failed(e.to_string())
+    })
 }
 
 /// The error of an entry file that cannot be trusted.
@@ -258,14 +417,9 @@ fn parse_entry(file: &Path) -> Result<Option<SessionEntry>, String> {
             mode: v["mode"].as_str().map(str::to_string),
             session: v["session"].as_str().map(str::to_string),
             worktree: v["worktree"].as_str().map(str::to_string),
-            previous_sessions: v["previous_sessions"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|s| s.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            previous_sessions: strings(&v["previous_sessions"]),
+            config_dir: v["config_dir"].as_str().map(str::to_string),
+            lane_sessions: strings(&v["lane_sessions"]),
         })),
         _ => Err(broken(file)),
     }
@@ -1180,6 +1334,11 @@ pub fn release(
     let status = if live.is_empty() {
         "already_free"
     } else if let Some(f) = live.iter().find(|f| f.entry.instance == instance) {
+        // REQ-21, REQ-22: the past sessions are written before the entry goes, so a record that
+        // cannot be written leaves the entry as it was.
+        if accepted_mode(f.entry.mode.as_deref()) == Some("agent") {
+            keep_released_sessions(&dir, name, &f.entry)?;
+        }
         fs::remove_file(&f.file).map_err(|e| {
             format!(
                 "session registry entry {} write failed: {e}",
@@ -1443,6 +1602,9 @@ fn renew_leader_lease_in(dir: PathBuf, session: &str, now: i64) -> Result<Option
     if !item.entry.previous_sessions.is_empty() {
         renewed["previous_sessions"] = json!(item.entry.previous_sessions);
     }
+    if !item.entry.lane_sessions.is_empty() {
+        renewed["lane_sessions"] = json!(item.entry.lane_sessions);
+    }
     refuse_symlink(&item.file)?;
     let mut tmp_name = item.file.clone().into_os_string();
     tmp_name.push(format!(".tmp-{}", std::process::id()));
@@ -1616,8 +1778,10 @@ pub fn rename_session(project: &Path, session: &str, new_name: &str) -> Result<V
         serde_json::from_str(&text).map_err(|_| broken(&picked.file))?
     };
     let old_name = picked.entry.name.clone();
+    raw["name"] = json!(new_name);
     // A reader refuses an entry over the size bound, so one that would not be read back is
-    // never written (the rule a registration keeps).
+    // never written (the rule a registration keeps): the oldest past sessions go first.
+    fit_lane_sessions(&mut raw);
     if format!("{raw}\n").len() as u64 > MAX_ENTRY_BYTES {
         return Err(format!(
             "session rename refused: the renamed entry of `{old_name}` would be over the registry's size limit"
@@ -1631,7 +1795,6 @@ pub fn rename_session(project: &Path, session: &str, new_name: &str) -> Result<V
     } else {
         locked_dir.join(format!("{new_name}.json"))
     };
-    raw["name"] = json!(new_name);
     refuse_symlink(&target)?;
     let mut tmp_name = target.clone().into_os_string();
     tmp_name.push(format!(".tmp-{}", std::process::id()));
@@ -1768,15 +1931,16 @@ fn keep_card_evidence<'a>(
 /// `--by leader` authority no other worktree's session may take over (REQ-11).
 ///
 /// SPEC-20261218-continue-keeps-mode: a `leader` entry whose lease has not ended is never
-/// continued (REQ-1), and `host_absent` — the host session folder lists no running process of
-/// the entry's session — lets a live `agent` entry resume from any worktree too (REQ-4); the
-/// caller passes it only when the host answered `absent`, never for `unknown` (REQ-5).
+/// continued (REQ-1). `host` is what the host session folder says about the entry's session:
+/// `absent` lets a live `agent` entry resume from any worktree too (REQ-4), `unknown` changes
+/// nothing (REQ-5), and `listed` keeps even an ended `agent` entry to its worktree
+/// (SPEC-20261222-auditor-live-lanes REQ-13).
 fn continue_proof(
     current: &SessionEntry,
     own: Option<&str>,
     worktree: Option<&str>,
     reserved: bool,
-    host_absent: bool,
+    host: crate::host_wake::HostSession,
     now: i64,
 ) -> Result<(), String> {
     let refuse = |why: String| Err(format!("session-register --continue refused: {why}"));
@@ -1799,8 +1963,9 @@ fn continue_proof(
         ));
     }
     let is_agent = current.mode.as_deref() == Some("agent");
-    let ended_agent = is_agent && current.lease_until <= now;
-    let gone_agent = is_agent && host_absent;
+    let listed = host == crate::host_wake::HostSession::Listed;
+    let ended_agent = is_agent && current.lease_until <= now && !listed;
+    let gone_agent = is_agent && host == crate::host_wake::HostSession::Absent;
     match current.worktree.as_deref() {
         _ if reserved => {}
         _ if ended_agent => {}
@@ -1917,20 +2082,20 @@ pub fn register_with(
         // The proofs are read under the registry lock; a lease that has ended does not matter
         // here, the entry names the session that held the name last.
         (Some(cur), None) if continue_session => {
-            // REQ-4, REQ-5: a live `agent` entry whose host session has no running process
-            // resumes from any worktree; `listed` and `unknown` leave the worktree proof alone.
-            let host_absent = cur.mode.as_deref() == Some("agent")
-                && cur.lease_until > now
-                && cur.session.as_deref().zip(held).is_some_and(|(session, h)| {
-                    host_state_of(session, recorded_config_dir(&h.file))
-                        == crate::host_wake::HostSession::Absent
-                });
+            // What the host says about the session of an `agent` entry: `absent` lets it resume
+            // from any worktree, `listed` keeps it to its own, `unknown` changes nothing.
+            let host = match cur.session.as_deref() {
+                Some(session) if cur.mode.as_deref() == Some("agent") => {
+                    host_state_of(session, cur.config_dir.clone())
+                }
+                _ => crate::host_wake::HostSession::Unknown,
+            };
             continue_proof(
                 cur,
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
-                host_absent,
+                host,
                 now,
             )?;
             // REQ-3: a continuation keeps the mode of the entry it takes over; another `--mode`
@@ -2033,7 +2198,7 @@ pub fn register_with(
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
-                false,
+                crate::host_wake::HostSession::Unknown,
                 now,
             )
             .is_ok()
@@ -2085,8 +2250,28 @@ pub fn register_with(
     if !previous_sessions.is_empty() {
         entry["previous_sessions"] = json!(previous_sessions);
     }
+    // REQ-5, REQ-23: every session the lane name has had, from each entry that holds the name
+    // and from the record a release left, whatever kind of registration this is.
+    let record = read_record(&dir, name);
+    let recorded: &[String] = match &record {
+        Record::Ids(ids) => ids,
+        _ => &[],
+    };
+    let lane_sessions = newest_lane_sessions(
+        current
+            .iter()
+            .chain(found.iter().map(|f| &f.entry))
+            .flat_map(sessions_of)
+            .chain(recorded.iter().cloned()),
+        named_now.as_deref(),
+    );
+    if !lane_sessions.is_empty() {
+        entry["lane_sessions"] = json!(lane_sessions);
+    }
     // A reader refuses an entry over MAX_ENTRY_BYTES, so an entry that would not be read back
-    // is never written: a continuation refuses, any other registration leaves the worktree out.
+    // is never written: the oldest past sessions go first, then a continuation refuses and any
+    // other registration leaves the worktree out.
+    fit_lane_sessions(&mut entry);
     if format!("{entry}\n").len() as u64 > MAX_ENTRY_BYTES {
         if continue_session {
             return Err(
@@ -2143,6 +2328,11 @@ pub fn register_with(
     if previous != "other_session" {
         let files = std::iter::once(&file).chain(&replaced);
         keep_card_evidence(project, &entry, own.as_deref(), files)?;
+    }
+    // REQ-23, REQ-24: a record that was read moves into the entry, so it goes once the entry is
+    // written; one that could not be read stays as it is.
+    if matches!(record, Record::Ids(_)) {
+        replaced.push(record_path(&dir, name));
     }
     let mut tmp_name = file.clone().into_os_string();
     tmp_name.push(format!(".tmp-{}", std::process::id()));
@@ -2642,6 +2832,8 @@ mod tests {
                 session: None,
                 worktree: None,
                 previous_sessions: Vec::new(),
+                config_dir: None,
+                lane_sessions: Vec::new(),
             },
             file: PathBuf::from(format!("{instance}.json")),
         };
@@ -2678,6 +2870,31 @@ mod tests {
         ] {
             assert!(!valid_instance(&bad), "{bad}");
         }
+    }
+
+    /// SPEC-20261222-auditor-live-lanes REQ-5: a rename that would put a full entry over the
+    /// size limit drops the oldest past session, and the renamed entry is still read.
+    #[test]
+    fn a_rename_of_a_full_entry_drops_the_oldest_past_session() {
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let sessions = registry_dir(dir.path()).unwrap();
+        fs::create_dir_all(&sessions).unwrap();
+        let mut entry: Value = serde_json::from_str(&session_entry("agent-2", SID_1, 20)).unwrap();
+        // 30 ids of equal length, the newest padded so the line is exactly at the limit.
+        let mut ids: Vec<String> = (0..30).map(|n| format!("{n:0120}")).collect();
+        entry["lane_sessions"] = json!(ids);
+        let room = MAX_ENTRY_BYTES as usize - format!("{entry}\n").len();
+        ids[0].push_str(&"x".repeat(room));
+        entry["lane_sessions"] = json!(ids);
+        let file = sessions.join(format!("{SID_1}.json"));
+        fs::write(&file, format!("{entry}\n")).unwrap();
+
+        let renamed = rename_session(dir.path(), SID_1, "agent-2-and-longer").unwrap();
+        assert_eq!(renamed["status"], json!("renamed"), "{renamed}");
+        let read = read_any(&file).unwrap().expect("the renamed entry");
+        assert_eq!(read.name, "agent-2-and-longer");
+        assert_eq!(read.lane_sessions, ids[..29]);
     }
 
     /// `git init -q <dir>` for a fixture, on every OS. The child gets a HOME of its own, so it

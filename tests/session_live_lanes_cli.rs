@@ -1297,3 +1297,228 @@ fn a_broken_record_excludes_the_lane_and_is_left_as_it_is() {
     assert_eq!(released.status.code(), Some(0), "{}", text(&released));
     assert_eq!(fs::read(record_of_agent_one(&w)).unwrap(), broken);
 }
+
+// ---- the list of past sessions: its cap, its size, its record and its carriers -------------------
+
+/// `count` distinct past sessions.
+fn past_sessions(count: u64) -> Vec<String> {
+    (0..count).map(|i| sid(100 + i)).collect()
+}
+
+/// The string list the object holds under `lane_sessions`; empty when it has none.
+fn lane_sessions_of(object: &Value) -> Vec<String> {
+    object["lane_sessions"]
+        .as_array()
+        .map(|a| a.iter().map(|s| s.as_str().unwrap().to_string()).collect())
+        .unwrap_or_default()
+}
+
+/// The bytes of a well-formed record of `agent-1` that holds `ids`.
+fn record_text(ids: &[String]) -> String {
+    json!({"schema_version": 1, "name": "agent-1", "lane_sessions": ids}).to_string()
+}
+
+#[test]
+fn lane_sessions_hold_the_newest_32_and_are_carried() {
+    let w = World::new();
+    let quiet = w.unknown("quiet");
+    w.lane("agent-1", &sid(1), &quiet);
+    // 31 ids and the replaced session are the most the list holds.
+    w.set_key("agent-1", "lane_sessions", Some(json!(past_sessions(31))));
+    let out = w.resume(&w.project, "agent-1", &sid(2), &quiet);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let full = lane_sessions_of(&w.entry("agent-1"));
+    let mut want = vec![sid(1)];
+    want.extend(past_sessions(31));
+    assert_eq!(full, want, "32 ids are all kept");
+
+    let instance = w.show("agent-1")["instance"].as_str().unwrap().to_string();
+    w.lane_at(
+        &w.project,
+        "agent-1",
+        &sid(2),
+        &quiet,
+        &["--instance", &instance],
+    );
+    assert_eq!(lane_sessions_of(&w.entry("agent-1")), full, "a renewal");
+
+    // The 33rd id drops the oldest one.
+    let out = w.resume(&w.project, "agent-1", &sid(3), &quiet);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    want.insert(0, sid(2));
+    want.truncate(32);
+    assert_eq!(lane_sessions_of(&w.entry("agent-1")), want, "the 33rd id");
+
+    // A registration by another session after the lease ended keeps the list.
+    w.set_key("agent-1", "lease_until", Some(json!(1)));
+    w.lane("agent-1", &sid(4), &quiet);
+    want.insert(0, sid(3));
+    want.truncate(32);
+    assert_eq!(
+        lane_sessions_of(&w.entry("agent-1")),
+        want,
+        "a registration"
+    );
+
+    // The record of a release holds the released session first, and the next registration takes
+    // the list back into its entry.
+    let released = w.release("agent-1");
+    assert_eq!(released.status.code(), Some(0), "{}", text(&released));
+    want.insert(0, sid(4));
+    want.truncate(32);
+    let record: Value =
+        serde_json::from_slice(&fs::read(record_of_agent_one(&w)).unwrap()).unwrap();
+    assert_eq!(lane_sessions_of(&record), want, "the record");
+    w.lane("agent-1", &sid(5), &quiet);
+    assert_eq!(lane_sessions_of(&w.entry("agent-1")), want, "after release");
+    assert!(!record_of_agent_one(&w).exists());
+}
+
+#[test]
+fn an_entry_over_the_size_limit_drops_the_oldest_past_sessions() {
+    let w = World::new();
+    let quiet = w.unknown("quiet");
+    w.lane("agent-1", &sid(1), &quiet);
+    // Long ids until no more fit, then the newest one padded so the entry is exactly at the limit.
+    let mut entry = w.entry("agent-1");
+    let size = |entry: &mut Value, ids: &[String]| {
+        entry["lane_sessions"] = json!(ids);
+        format!("{entry}\n").len()
+    };
+    let mut ids: Vec<String> = Vec::new();
+    loop {
+        let mut more = ids.clone();
+        more.push(format!("{:0150}", ids.len()));
+        if size(&mut entry, &more) > 4_096 {
+            break;
+        }
+        ids = more;
+    }
+    let room = 4_096 - size(&mut entry, &ids);
+    ids[0].push_str(&"x".repeat(room));
+    assert!(ids.len() < 31, "the size, not the cap, must bite: {ids:?}");
+    w.set_key("agent-1", "lane_sessions", Some(json!(ids)));
+
+    let out = w.resume(&w.project, "agent-1", &sid(2), &quiet);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let file = fs::metadata(w.entry_file("agent-1")).unwrap().len();
+    assert!(file <= 4_096, "{file} bytes");
+    let entry = w.entry("agent-1");
+    let kept = lane_sessions_of(&entry);
+    let mut want = vec![sid(1)];
+    want.extend(ids.iter().take(kept.len().saturating_sub(1)).cloned());
+    assert_eq!(kept, want, "the newest ids stay");
+    assert!(!kept.contains(ids.last().unwrap()), "the oldest one goes");
+    assert!(kept.len() + 2 >= ids.len(), "only what must go: {kept:?}");
+    assert!(entry["worktree"].is_string(), "{entry}");
+}
+
+#[test]
+fn a_linked_record_is_never_followed() {
+    let w = World::new();
+    let target = w.home.path().join("elsewhere.sessions");
+    let record = record_text(&[sid(7)]);
+    fs::write(&target, &record).unwrap();
+    fs::create_dir_all(w.sessions_dir()).unwrap();
+    std::os::unix::fs::symlink(&target, record_of_agent_one(&w)).unwrap();
+    w.lane("agent-1", &sid(1), &w.listed("one", &sid(1)));
+    assert!(
+        lane_sessions_of(&w.entry("agent-1")).is_empty(),
+        "the linked ids were read"
+    );
+    let head = w.commit(None);
+    w.review_card(1, &head);
+    let answer = w.candidates(1);
+    assert_eq!(
+        reason_of(&answer, "agent-1").as_deref(),
+        Some("history_unread"),
+        "{answer}"
+    );
+    let released = w.release("agent-1");
+    assert_eq!(released.status.code(), Some(0), "{}", text(&released));
+    assert_eq!(fs::read_link(record_of_agent_one(&w)).unwrap(), target);
+    assert_eq!(fs::read_to_string(&target).unwrap(), record);
+}
+
+#[test]
+fn a_record_beside_the_entry_counts_for_the_author_check() {
+    let w = World::new();
+    w.lane("agent-1", &sid(1), &w.listed("one", &sid(1)));
+    let head = w.commit(None);
+    w.card(1, "review");
+    w.reserve(1, &sid(50), "held_for_review", None);
+    w.ready_note(1, &head);
+    fs::write(record_of_agent_one(&w), record_text(&[sid(50)])).unwrap();
+    let answer = w.candidates(1);
+    assert_eq!(
+        reason_of(&answer, "agent-1").as_deref(),
+        Some("author"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_listed_entry_with_an_ended_lease_is_not_taken_by_continue() {
+    let w = World::new();
+    let ended = ["--now", "2026-01-01T00:00:00Z"];
+    let tree = w.worktree("lane-new");
+    w.lane_at(
+        &w.project,
+        "agent-1",
+        &sid(1),
+        &w.listed("one", &sid(1)),
+        &ended,
+    );
+    let before = fs::read(w.entry_file("agent-1")).unwrap();
+    let out = w.resume(&tree, "agent-1", &sid(2), &w.listed("two", &sid(2)));
+    assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("records another worktree"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(fs::read(w.entry_file("agent-1")).unwrap(), before);
+
+    // An ended entry whose host cannot say is still taken over from another worktree.
+    w.lane_at(&w.project, "agent-2", &sid(3), &w.unknown("three"), &ended);
+    let resumed = result(&w.resume(&tree, "agent-2", &sid(4), &w.listed("four", &sid(4))));
+    assert_eq!(resumed["status"], json!("continued"), "{resumed}");
+}
+
+#[test]
+fn a_relative_config_dir_is_unknown() {
+    let w = ranking_world(|w| w.unknown("one"));
+    // Read from the caller's folder, `rel` would list another session only and answer `absent`.
+    fs::create_dir_all(w.project.join("rel").join("sessions")).unwrap();
+    write_record(
+        &w.project.join("rel"),
+        &sid(998),
+        1,
+        "Mon Jan 1 00:00:00 2024",
+    );
+    w.set_key("agent-1", "config_dir", Some(json!("rel")));
+    let answer = w.candidates(1);
+    assert_eq!(
+        candidate_lanes(&answer),
+        vec!["agent-2", "agent-1"],
+        "{answer}"
+    );
+    assert!(excluded(&answer).is_empty(), "{answer}");
+}
+
+#[test]
+fn a_leader_renewal_keeps_the_list_and_a_leader_release_writes_no_record() {
+    let w = World::new();
+    w.lane("agent-1", &sid(1), &w.unknown("one"));
+    w.set_key("agent-1", "mode", Some(json!("leader")));
+    w.set_key("agent-1", "lease_until", Some(json!(1)));
+    w.set_key("agent-1", "lane_sessions", Some(json!([sid(7)])));
+    // A second far ahead, so the renewed lease is live for the release below.
+    let renewed =
+        moai_cli::lane_registry::renew_leader_lease_without_git(&w.project, &sid(1), 4_000_000_000);
+    assert_eq!(renewed, Ok(Some("agent-1".to_string())));
+    assert_eq!(lane_sessions_of(&w.entry("agent-1")), vec![sid(7)]);
+    let released = w.release("agent-1");
+    assert_eq!(released.status.code(), Some(0), "{}", text(&released));
+    assert!(!record_of_agent_one(&w).exists());
+}
