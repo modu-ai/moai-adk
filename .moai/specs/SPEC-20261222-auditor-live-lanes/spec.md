@@ -188,4 +188,88 @@ GitHub #3275(4.2652.0, Linux)와 #3272의 추가 글(2026-12-22)이에요. 아�
 
 ## Result
 
-초안이에요. 구현 전이라 기록할 결과가 없어요.
+base `6e9e9ddc4b8c40348e7f45a8577c1271086d376d`, 코드 head `5f496459cb8b3c06b874a8b4f21f4b7de96675dd` 기준이에요.
+
+### 커밋과 변경
+
+| 커밋 | 내용 |
+|---|---|
+| `caa6ebaae7` | 실패하는 테스트와 호스트 상태 이음새 |
+| `1c4e399278` | 레지스트리의 세션 이력과 후보 규칙 |
+| `5f496459cb` | `orchestrate plan`(`gone`, clear 규칙, `auditor_gone`, `clear_withheld`), `agent.md` 문구, release 이력 수정 |
+
+바꾼 파일은 이 SPEC 말고 `skills/moai/workflows/agent.md`, `src/card/auditor_candidates.rs`, `src/card/orchestrate.rs`, `src/lane_registry.rs`, `tests/card/orchestrate_cli.rs`, `tests/session_live_lanes_cli.rs`(새 파일)예요. line lease는 잡지 않았고 `source-manifest.json`은 바꿀 필요가 없었어요.
+
+### 인수 기준
+
+코드 head에서 SPEC의 verify 명령을 적힌 그대로, heavy slot 하나 안에서 돌렸어요. 모두 exit 0이고 최소 건수 이상이에요. 명령 앞에는 `env PATH="/opt/homebrew/bin:$PATH"`를 붙였어요. 2026-12-23 16:49에 이 Mac의 `~/.local/bin`에 git 링크가 생겨서, 그 폴더에서 실제 `moai`를 고르는 테스트가 실패했기 때문이에요. 링크와 그 테스트는 건드리지 않았어요.
+
+- AC-1: met — 2건 통과
+- AC-2: met — 2건 통과
+- AC-3: met — 5건 통과
+- AC-4: met — 5건 통과
+- AC-5: met — 1건 통과
+- AC-6: met — 2건 통과
+- AC-7: met — 2건 통과
+- AC-8: met — 367건 통과, 2490건 skipped
+- AC-9: not_run — 이를 돌릴 verify 명령이 없고 레인은 자기 자신에게 `/clear`를 보낼 수 없어요. 살아 있는 창에서 재서 출력을 남기는 일이 남았어요.
+- AC-10: met — 2건 통과
+- AC-11: met — 2건 통과
+- AC-12: met — 2건 통과
+- AC-13: met — 2건 통과
+- AC-14: met — 1건 통과
+- AC-15: met — 1건 통과
+- AC-16: met — 2건 통과
+- AC-17: met — 2건 통과
+- AC-18: met — 1건 통과
+- AC-19: met — 1건 통과
+
+### 수정 전 실패와 그 밖의 확인
+
+- 수정 전(`caa6ebaae7` 단계, 로그 `before-fix-tests.log`): `Summary [  10.105s] 30 tests run: 10 passed, 20 failed, 0 skipped`.
+- 그때 통과한 10건은 "통과(고정용)"예요: `a_cardless_lane_continues_an_absent_entry_and_becomes_a_candidate`, `a_listed_entry_is_not_taken_by_continue`, `a_lane_registered_again_with_a_live_session_is_assigned`, `a_lane_whose_past_sessions_never_wrote_the_card_is_a_candidate`, `adopt_ignores_the_lane_sessions_list`, `listed_idle_lane_stays_free`, `assigned_auditor_of_a_live_lane_raises_nothing`, `a_verdict_on_an_open_card_raises_no_clear`, `a_listed_lane_carries_no_withheld_mark`, `the_release_answer_and_readers_are_unchanged`.
+- 새 테스트 파일 전체 42/42 통과, `cargo test --lib lane_registry` 23건 통과(lib 필터 `auditor_candidates`는 0건을 골라서 증거가 아니에요).
+- `cargo clippy` 경고 없음, `cargo fmt --check` 통과.
+- `moai check affected --card`: 이 절을 쓸 때는 아직 돌리지 않았어요. receipt는 READY 노트에 적어요.
+- Linux와 Windows: `not_run`.
+
+### 위험 경로
+
+최종 바이너리로 임시 프로젝트에서 다시 돌렸어요.
+
+| 경우 | 결과 |
+|---|---|
+| 기록 경로가 바깥 파일을 가리키는 링크일 때 release | exit 0, 항목 삭제, 바깥 파일 내용 그대로 |
+| 기록 경로가 폴더일 때 release | exit 1, 항목 바이트까지 그대로, 폴더 안에 생긴 파일 없음 |
+| 깨진 기록이 있을 때 등록 | 등록됨, 기록 바이트 그대로, `lane_sessions`는 null |
+| 기록 경로가 끊어진 링크일 때 release | exit 0, 링크 대상이 생기지 않음 |
+
+### 뮤턴트
+
+가드 뮤턴트 27개 모두 해당 테스트를 실패시켰어요(0이 아닌 종료 코드). 2단계의 9개는 코드를 빼고 다시 빌드했어요. 3단계의 18개는 머신 부하가 150~300이라 빌드 한 번에서 런타임 스위치로 돌렸고, 소스는 바이트까지 되돌려 스위치가 남지 않았어요. 줄별 `guard-mutant:`는 READY 노트에 적어요.
+
+### 테스트
+
+인수 기준이 제안한 이름은 그대로 썼어요. 같은 새 파일에 크기·개수 한도, 링크인 기록, 상대 경로 `config_dir`, 임대가 끝난 `listed` 항목, release 때의 이력, 과거 세션의 카드·리뷰와 clear를 보는 테스트를 더 넣었어요. `src/lane_registry.rs`에는 크기 한도에 걸린 항목의 rename이 가장 오래된 세션을 버리는 단위 테스트를 더했어요. 기존 테스트는 위 "기존 테스트 기대값"의 두 건만 픽스처와 `cfg(unix)`를 바꿨어요.
+
+### 승인된 범위 안에서 정한 것
+
+1. 레인 자신이 예약한 카드 워크트리에서 돌린 `--continue`는 지금도 `listed` 항목을 이어받아요. SPEC-20261206-lane-restart-takeover REQ-3이 그 워크트리를 레인 자신의 것으로 보므로 REQ-13의 "다른 워크트리"가 아니에요(D-6).
+2. 임대가 끝났지만 호스트 세션이 `listed`인 `agent` 항목은 이제 다른 워크트리에서 거절돼요. REQ-13 문장 그대로이고, `listed`인 경우에 한해 SPEC-20261217-session-registry-cleanup REQ-9를 좁혀요.
+3. REQ-21은 더 넓게 구현했어요. release는 `leader`를 뺀 모든 모드의 `<이름>.sessions` 기록을 남겨요. `--mode` 없이 `--instance`로 갱신한 항목은 모드가 저장되지 않아 이력이 사라졌기 때문이에요(자동 보안 리뷰에서 찾아 실패 테스트를 먼저 쓰고 고쳤어요). 그래서 REQ-22의 "기록을 쓸 수 없으면 release 실패"는 모드 없는 항목에도 적용돼요.
+
+### 남은 것과 한계
+
+아래는 어느 것도 이 변경을 막지 않아요.
+
+- 다른 이름으로 다시 등록하면 옛 항목과 그 이력이 지워져요(Non-goals).
+- `lane_sessions`는 최신 32개와 항목 크기 한도까지만 남고, 더 오래된 세션은 알림 없이 버려져요(REQ-5, Risks).
+- 감사자가 이미 `PASS`를 남긴 `review` 카드도, 랜딩 전에 그 레인이 `/clear`하면 `auditor_gone`이 올라와요(REQ-9 문장 그대로, 후속 후보).
+- `clear_a_lane_that_holds_a_card_gets_none_even_with_a_done_note`와 `clear_a_reclaimed_card_that_is_still_open_gets_none`은 픽스처에 호스트 기록이 없어서 이제 원래 가드를 거치지 않고 통과해요. 고치는 것은 Scope 밖이었고, 그 가드는 새 테스트와 뮤턴트가 확인해요.
+- `busy`는 지금도 현재 세션과 `previous_sessions`만 읽어요. release 뒤 다시 등록한 레인은 더 옛 세션이 카드를 쥐고 있어도 `free`로 보일 수 있어요(이 변경 전과 같아요).
+- `src/leader_brief.rs`는 `auditor_gone`을 보여 주지 않아요. 그 파일의 "starts no host program" 주석은 plan이 `ps`를 돌릴 수 있어서 이제 느슨해요.
+- 호스트 상태를 읽는 함수가 `orchestrate.rs`와 `auditor_candidates.rs`에 각각 있어요.
+- `card assign`은 받은 세션만 확인하고 그 레인의 이력은 보지 않아요.
+- 등록 뒤에 합친 기록을 지우지 못하면, 새 항목은 써졌는데 명령은 에러로 끝나요.
+- `agent.md` 문구는 초록 팁에서 스킬을 설치한 뒤에야 효과가 나요.
+- 카드 인수 기준 5의 뒤 절반("응답 없는 리뷰는 리더에게 보여요")은 이 SPEC이 채우지 않아요(D-12). 뒤 카드가 필요해요.
