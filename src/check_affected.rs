@@ -2745,22 +2745,39 @@ fn table_step(facts: &Facts) -> Option<Step> {
 /// fails, so the plan, the log and the summary of every other run stay as they were. A range that
 /// cannot be read fails the step: an unread range is not a clean one.
 pub(crate) fn trailers_step(facts: &Facts) -> Option<Step> {
+    range_trailers(facts).0
+}
+
+/// [`trailers_step`] with the summary word `from_sync=<branch>:<commits>` of the commits a synced
+/// branch's findings were not failed for (SPEC-20261224-synced-commit-trailers REQ-7), several
+/// branches joined by commas; no word when none was left out.
+fn range_trailers(facts: &Facts) -> (Option<Step>, Option<String>) {
     let range = format!("{}..{}", facts.base, facts.head);
+    let mut from_sync = None;
     let lines: Vec<String> = match crate::trailers::check(&facts.root, &range, None, None) {
-        Ok(answer) => answer["findings"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|f| f["fails"] == serde_json::json!(true))
-            .map(|f| {
-                let text = |k: &str| f[k].as_str().unwrap_or_default().to_string();
-                format!("{} {}: {}", text("sha"), text("kind"), text("detail"))
-            })
-            .collect(),
+        Ok(answer) => {
+            from_sync = answer["from_sync"].as_object().map(|branches| {
+                let counts: Vec<String> = branches
+                    .iter()
+                    .map(|(branch, commits)| format!("{branch}:{commits}"))
+                    .collect();
+                format!("from_sync={}", counts.join(","))
+            });
+            answer["findings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|f| f["fails"] == serde_json::json!(true))
+                .map(|f| {
+                    let text = |k: &str| f[k].as_str().unwrap_or_default().to_string();
+                    format!("{} {}: {}", text("sha"), text("kind"), text("detail"))
+                })
+                .collect()
+        }
         Err(e) => vec![format!("the trailers of {range} cannot be checked: {e}")],
     };
     if lines.is_empty() {
-        return None;
+        return (None, from_sync);
     }
     let mut s = step(
         "trailers",
@@ -2769,15 +2786,15 @@ pub(crate) fn trailers_step(facts: &Facts) -> Option<Step> {
         false,
     );
     s.report = Some(lines);
-    Some(s)
+    (Some(s), from_sync)
 }
 
-/// The in-process steps of a run, each present only when it has something to report.
-fn in_process_steps(facts: &Facts) -> Vec<Step> {
-    table_step(facts)
-        .into_iter()
-        .chain(trailers_step(facts))
-        .collect()
+/// The in-process steps of a run, each present only when it has something to report, and the
+/// `from_sync=` word of [`range_trailers`].
+fn in_process_steps(facts: &Facts) -> (Vec<Step>, Option<String>) {
+    let (trailers, from_sync) = range_trailers(facts);
+    let steps = table_step(facts).into_iter().chain(trailers).collect();
+    (steps, from_sync)
 }
 
 /// `steps` with the in-process steps placed after the last cheap step and before the first heavy
@@ -3655,7 +3672,7 @@ pub fn list(
     };
     // `--list` reads nothing from the slot folder, so it names no cap.
     let planned = plan(
-        &in_process_steps(&facts),
+        &in_process_steps(&facts).0,
         plan_steps(
             &facts,
             &sel,
@@ -5281,7 +5298,7 @@ fn run_measured(
     let mut shown = threads.to_string();
     // Planned with nextest until the slot is held: the runner is asked only then, so a refused
     // slot starts no cargo at all. The labels do not depend on the runner.
-    let in_process = in_process_steps(&facts);
+    let (in_process, from_sync) = in_process_steps(&facts);
     let rust = facts.stack.has_cargo();
     // A `--card` request (a wide card pick included); the landing and the bare check pass none.
     let card_run = chosen.card.is_some();
@@ -5395,6 +5412,8 @@ fn run_measured(
             .split(' ')
             // A card run's reused line carries the word of this run, never a recorded one.
             .filter(|word| !(merged_stage && word.starts_with("merged=")))
+            // Every reused line says what this run left out of the trailer failures.
+            .filter(|word| !word.starts_with("from_sync="))
             .map(|word| {
                 if word.starts_with("head=") {
                     own_head.as_str()
@@ -5404,6 +5423,7 @@ fn run_measured(
             })
             .collect::<Vec<_>>()
             .join(" ");
+        let recorded = crate::check_flaky::with_words(&recorded, from_sync.as_slice());
         let mut line = format!(
             "{recorded} reused_of={}",
             record["out"].as_str().unwrap_or_default()
@@ -5811,6 +5831,8 @@ fn run_measured(
     if bash_not_run {
         extra.push("bash_n=not_run".to_string());
     }
+    // SPEC-20261224-synced-commit-trailers REQ-7: trailer findings left out are named too.
+    extra.extend(from_sync.iter().cloned());
     extra.extend(group_words.iter().cloned());
     // SPEC-20261210-land-delta REQ-9: a narrowed run names what it is on its own line — the
     // count of the targets it ran — so no reader of the line takes it for the full set. The

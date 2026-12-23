@@ -3,7 +3,7 @@ title: 评审与合并
 description: READY 笔记之后发生的事 — 对确切头部的独立评审、判定、落地，以及唯一的发布 pull request。
 sidebar:
   order: 6
-source_blob: "582aebece8a7abcd8267e27592ddee7e92067bb9"
+source_blob: "a50a7fc55a7601f481ec08c07f02a9e2811a4803"
 ---
 
 没有任何东西因为一句话就落地。通道提交 tier 2 变更之后，会发生三件事，每一件都出自和上一件不同的会话（tier 0 或 1 的变更可以直接进入第三步，见下面的“评审层级”）：
@@ -43,6 +43,8 @@ READY 笔记声明的层级，不会低于其变更路径的下限。`moai bundl
 ## identity trailer
 
 每个提交都带 identity trailer：有 SPEC 时是 `Moai-Spec: <SPEC-ID>`，还有 `Moai-Session: <会话>:<工作树键>`。它们从不手打：`moai trailers` 打印它们（没有 SPEC 的卡片用 `--no-spec` 只打印 `Moai-Session` 行），`moai trailer-check <base>..HEAD` 在请评审之前报告缺失或格式不对的 trailer 提交。
+
+从别的分支同步时，会带进一些无法改写的提交。把那个分支列进 `.moai/project.yaml` 的 `work_flow.sync_sources`，从该分支顶端可达的提交就只报告，不会让检查失败。这只适用于 `Moai-Spec`、`Moai-Session`、`Moai-Verified` trailer 缺失或格式不对，以及没有被读到的 trailer 行；损坏的 trailer 段落和提交信息里的卡片编号照旧判定。报告会保留每一条这样的发现，并用 `synced_from` 标出分支名；`check affected` 有发现不计入失败时，摘要行会以 `from_sync=<branch>:<n>` 写出提交数。这个列表取自 `<base>..<head>` 范围左端提交里的项目配置文件，所以在范围内或工作区里修改配置文件不起任何作用。对列出的分支，`origin` 上的副本优先于本地分支，因此只要 `origin` 上有这个分支，还没推送上去的提交就照常判定，有这类发现时仍然会失败。CI runner 上只有推送过的分支，所以同步来源分支必须推送到 `origin`。
 
 ## 发布 pull request
 

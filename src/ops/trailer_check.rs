@@ -19,7 +19,14 @@ use std::path::PathBuf;
 /// `Moai-Spec` fails on a `spec/` branch of the repository at `--dir` (no rule outside a
 /// repository, on another branch, on a detached HEAD or during a merge). `ok` is true when nothing
 /// fails; otherwise the result is printed and the command exits 1. A value holding the log's
-/// field separator is `malformed_trailers`. Reads only.
+/// field separator is `malformed_trailers`. The exception to the trailer failures: a commit of a
+/// `<base>..<head>` range that is reachable from the tip of a branch listed in
+/// `work_flow.sync_sources` is reported without failing — its `missing_spec`, `malformed_spec`,
+/// `malformed_session`, `missing_verified`, `malformed_verified` and `unread_trailer_line`
+/// findings stay with `fails: false` and `synced_from: <branch>`. The list is read from the
+/// profile as the left commit of the range holds it, and `origin`'s copy of a listed branch wins
+/// over the local branch, so on a CI runner the source branch must be pushed to origin. Reads
+/// only.
 #[derive(clap::Args)]
 pub struct Args {
     /// Revision range, for example `<base>..HEAD`; leave out with `--message-file`.

@@ -602,6 +602,132 @@ impl World {
     }
 }
 
+/// SPEC-20261224-synced-commit-trailers AC-5 (REQ-7): the summary line `check affected` writes
+/// for a merge whose synced commit lacks its trailer is a passing receipt of a tier 2 PASS.
+#[cfg(unix)]
+#[test]
+fn synced_summary_line_of_a_merge_is_a_passing_receipt_for_tier_two() {
+    let w = World::new();
+    let rel = format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR);
+    let profile = json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "fixture",
+        "tools": ["rust"], "development_methods": ["sdd"], "hosts": ["claude"],
+        "work_flow": {"flow": "m-flow", "integration_branch": "main",
+                      "sync_sources": ["develop"]},
+        "checks": [{"id": "fixture", "command": "true"}],
+    });
+    fs::write(w.project.join(&rel), profile.to_string()).unwrap();
+    git(&w.project, &["add", &rel]);
+    git(
+        &w.project,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "chore: profile\n\nMoai-Verified: tests",
+        ],
+    );
+    let commit = |file: &str, message: &str| {
+        fs::write(w.project.join(file), format!("{file}\n")).unwrap();
+        git(&w.project, &["add", file]);
+        git(&w.project, &["commit", "-q", "-m", message]);
+    };
+    git(&w.project, &["switch", "-q", "-c", "develop"]);
+    commit("d1.txt", "feat: a\n\nMoai-Verified: tests");
+    commit("d2.txt", "fix: b");
+    git(&w.project, &["switch", "-q", "main"]);
+    commit("m1.txt", "feat: c\n\nMoai-Verified: tests");
+    git(
+        &w.project,
+        &["merge", "-q", "--no-ff", "-m", "merge develop", "develop"],
+    );
+    let head = git(&w.project, &["rev-parse", "HEAD"]);
+    let base = git(&w.project, &["rev-parse", "HEAD^1"]);
+
+    let slots = w.home.path().join("slots");
+    fs::create_dir_all(&slots).unwrap();
+    fs::write(
+        slots.join("limits.json"),
+        r#"{"max":4,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+    )
+    .unwrap();
+    let range = format!("{base}..{head}");
+    let out = w
+        .home
+        .command(&["check", "affected", &range, "--dir", &w.p])
+        .arg("--slot-dir")
+        .arg(&slots)
+        .arg("--out")
+        .arg(w.home.path().join("check"))
+        .env("PATH", World::path_env())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run moai check affected");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let at = text.find('{').unwrap_or(0);
+    let answer: Value = serde_json::from_str(&text[at..])
+        .unwrap_or_else(|e| panic!("{e}: {text} {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let line = answer["result"]["summary"].as_str().unwrap();
+    assert!(line.ends_with(" result=PASS"), "{line}");
+    assert!(
+        line.split(' ').any(|word| word == "from_sync=develop:1"),
+        "{line}"
+    );
+
+    // The words a summary line writes with a number that is no exit code; the crate's own list
+    // is private.
+    let not_steps = [
+        "base",
+        "head",
+        "base_from",
+        "targets",
+        "test-threads",
+        "flaky",
+        "slot_wait",
+        "reuse_wait",
+        "card_rule",
+        "docs_receipt_of",
+    ];
+    let steps: Vec<&str> = line
+        .split(' ')
+        .filter(|word| {
+            word.split_once('=').is_some_and(|(key, value)| {
+                !not_steps.contains(&key)
+                    && !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+        .collect();
+    assert!(steps.contains(&"check=0"), "{line}");
+
+    let card = w.card();
+    let mut args = vec![
+        "--head",
+        head.as_str(),
+        "--base",
+        base.as_str(),
+        "--verdict",
+        "pass",
+        "--tier",
+        "2",
+        "--evidence",
+        "the check line of the merge",
+        "--receipt-head",
+        head.as_str(),
+    ];
+    for step in &steps {
+        args.push("--receipt-step");
+        args.push(step);
+    }
+    let got = result(&w.verdict(Some(S_AUD), &card, &args));
+    assert_eq!(got["written"], json!(true), "{got}");
+    assert_eq!(w.events(&card).len(), 1);
+}
+
 /// SPEC-20261122-card-roles AC-2 (REQ-2): the session that holds the card and a session that held
 /// an earlier generation are both refused a verdict, the card and the reason are named, and
 /// nothing is written.

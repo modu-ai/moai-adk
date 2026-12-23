@@ -82,6 +82,39 @@ fn the_trailer_reference_names_the_branch_flag_for_ci() {
     }
 }
 
+/// SPEC-20261224-synced-commit-trailers AC-7 (REQ-9): the trailer reference, the command's help
+/// and the review page in every language name the list and the field of a commit that is
+/// reported without failing.
+#[test]
+fn the_trailer_guidance_names_the_synced_commit_rule() {
+    let home = tempfile::tempdir().unwrap();
+    let help = Command::new(common::MOAI_BIN)
+        .clean_env()
+        .env("HOME", home.path())
+        .args(["trailer-check", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success(), "moai trailer-check --help");
+    let reference = "skills/moai/references/internal/commit-trailers.md";
+    let mut places = vec![
+        (reference.to_string(), read(reference)),
+        (
+            "moai trailer-check --help".to_string(),
+            String::from_utf8_lossy(&help.stdout).into_owned(),
+        ),
+    ];
+    for locale in ["", "ko/", "ja/", "zh/"] {
+        let rel = format!("docs-site/src/content/docs/{locale}workflow/review-and-merge.md");
+        let text = read(&rel);
+        places.push((rel, text));
+    }
+    for (place, text) in &places {
+        for phrase in ["work_flow.sync_sources", "synced_from"] {
+            assert!(text.contains(phrase), "{place} lacks {phrase:?}");
+        }
+    }
+}
+
 /// Every `moai spec <action>` the reference names is a subcommand of this build. The card
 /// link (`moai card spec`, `--require-approved-spec`) comes with a separate change: while this
 /// build lacks it, every line that names it says it is planned; once the build has it, no such

@@ -539,3 +539,261 @@ fn trailers_list_groups_and_marks_reverts() {
         "{v}"
     );
 }
+
+/// The branch the synced-commit fixtures merge and list in `work_flow.sync_sources`.
+const SOURCE: &str = "develop";
+
+/// What the last merge brought in: the commits after its first parent.
+const MERGED: &str = "HEAD^1..HEAD";
+
+/// A full valid project profile: `main` is the integration branch and `sources` the
+/// `work_flow.sync_sources` list.
+fn profile_text(sources: &[&str]) -> String {
+    serde_json::json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "fixture",
+        "tools": ["rust"], "development_methods": ["sdd"], "hosts": ["claude"],
+        "work_flow": {"flow": "next-flow", "integration_branch": "main", "sync_sources": sources},
+    })
+    .to_string()
+}
+
+impl Repo {
+    /// Writes the project profile into the working tree; nothing is committed.
+    fn write_profile(&self, text: &str) {
+        let dir = self.project.join(moai_cli::PROJECT_STATE_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("project.yaml"), text).unwrap();
+    }
+
+    /// Writes the profile and commits it on the current branch, with a `Moai-Verified` line so
+    /// this commit is never the finding.
+    fn commit_profile(&self, text: &str) {
+        self.write_profile(text);
+        self.commit("chore: profile", Some("tests"));
+    }
+}
+
+/// A repository whose last merge brings `develop` into `main`, with one commit of `develop` that
+/// lacks the `Moai-Verified` line (returned; its parent carries it when `side` is `None`). `left`
+/// is the profile the first parent of the merge holds (`None`: no profile there); with `side`,
+/// `develop` itself commits that profile.
+fn merged_repo(left: Option<&str>, side: Option<&str>) -> (Repo, String) {
+    let r = Repo::new();
+    if let Some(text) = left {
+        r.commit_profile(text);
+    }
+    r.git(&["checkout", "-q", "-b", SOURCE]);
+    r.commit_at("feat: a", Some("tests"), "2026-11-20T10:00:01", "a1.txt");
+    if let Some(text) = side {
+        r.commit_profile(text);
+    }
+    let b = r.commit_at("fix: b", None, "2026-11-20T10:00:02", "b1.txt");
+    r.git(&["checkout", "-q", "main"]);
+    r.commit_at("feat: c", Some("tests"), "2026-11-20T10:00:03", "c1.txt");
+    r.merge_at(SOURCE, "2026-11-20T10:00:04");
+    (r, b)
+}
+
+/// The finding of `kind` for the commit `sha`.
+fn finding<'a>(v: &'a Value, sha: &str, kind: &str) -> &'a Value {
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["sha"] == sha && f["kind"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} finding of {sha}: {v}"))
+}
+
+/// The finding is still listed, does not fail and names the listed branch.
+fn assert_synced(v: &Value, sha: &str, kind: &str) {
+    let f = finding(v, sha, kind);
+    assert_eq!(f["fails"], false, "{kind} of {sha}: {v}");
+    assert_eq!(f["synced_from"], SOURCE, "{kind} of {sha}: {v}");
+}
+
+/// The finding fails as before and names no branch.
+fn assert_still_fails(v: &Value, sha: &str, kind: &str) {
+    let f = finding(v, sha, kind);
+    assert_eq!(f["fails"], true, "{kind} of {sha}: {v}");
+    assert_eq!(f["synced_from"], Value::Null, "{kind} of {sha}: {v}");
+}
+
+/// The `(sha, kind)` of every finding that fails, sorted.
+fn failing_findings(v: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["fails"] == serde_json::json!(true))
+        .map(|f| {
+            (
+                f["sha"].as_str().unwrap().to_string(),
+                f["kind"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// SPEC-20261224-synced-commit-trailers AC-1 (REQ-1, REQ-2): commits a listed branch already
+/// holds keep their findings but do not fail, a missing `Moai-Spec` on a `spec/` branch included.
+#[test]
+fn synced_commits_are_reported_and_do_not_fail() {
+    let (r, b) = merged_repo(Some(&profile_text(&[SOURCE])), None);
+    let a = r.git(&["rev-parse", &format!("{b}~1")]);
+    let v = ok(&r.run(&["trailer-check", MERGED, "--dir", r.p()]));
+    assert_eq!(v["failing"], 0, "{v}");
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["commits"], 2, "{v}");
+    assert_synced(&v, &b, "missing_verified");
+
+    let v = ok(&r.run(&[
+        "trailer-check",
+        MERGED,
+        "--dir",
+        r.p(),
+        "--branch",
+        "spec/x",
+    ]));
+    assert_eq!(v["failing"], 0, "{v}");
+    assert_synced(&v, &a, "missing_spec");
+    assert_synced(&v, &b, "missing_spec");
+    assert_synced(&v, &b, "missing_verified");
+}
+
+/// SPEC-20261224-synced-commit-trailers AC-2 (REQ-3): a commit made after the merge, a commit of
+/// an unlisted branch, and a synced commit's unreadable record or card number still fail.
+#[test]
+fn synced_rule_leaves_every_other_commit_failing() {
+    let r = Repo::new();
+    r.commit_profile(&profile_text(&[SOURCE]));
+    let base = r.git(&["rev-parse", "HEAD"]);
+
+    r.git(&["checkout", "-q", "-b", SOURCE]);
+    r.commit_at("feat: a", Some("tests"), "2026-11-20T10:00:01", "a1.txt");
+    let plain = r.commit_at("fix: b", None, "2026-11-20T10:00:02", "b1.txt");
+    let garbled = r.commit_at(
+        "feat: raw\n\na raw \u{1f} separator in the body",
+        None,
+        "2026-11-20T10:00:03",
+        "r1.txt",
+    );
+    let numbered = r.commit_at("fix: C-12 follow-up", None, "2026-11-20T10:00:04", "n1.txt");
+
+    r.git(&["checkout", "-q", "-b", "topic", &base]);
+    r.commit_at("feat: t", Some("tests"), "2026-11-20T10:00:05", "t1.txt");
+    let unlisted = r.commit_at("fix: t", None, "2026-11-20T10:00:06", "t2.txt");
+
+    r.git(&["checkout", "-q", "main"]);
+    r.commit_at("feat: c", Some("tests"), "2026-11-20T10:00:07", "c1.txt");
+    r.merge_at(SOURCE, "2026-11-20T10:00:08");
+    r.merge_at("topic", "2026-11-20T10:00:09");
+    let after = r.commit_at(
+        "fix: after the merge",
+        None,
+        "2026-11-20T10:00:10",
+        "e1.txt",
+    );
+
+    let v = checked(&r.run(&[
+        "trailer-check",
+        &format!("{base}..HEAD"),
+        "--dir",
+        r.p(),
+        "--card-numbers-since",
+        &base,
+    ]));
+    let mut want = vec![
+        (garbled, "malformed_trailers".to_string()),
+        (numbered.clone(), "card_number".to_string()),
+        (unlisted, "missing_verified".to_string()),
+        (after, "missing_verified".to_string()),
+    ];
+    want.sort();
+    assert_eq!(failing_findings(&v), want, "{v}");
+    assert_eq!(v["failing"], 4, "{v}");
+    assert_synced(&v, &plain, "missing_verified");
+    assert_synced(&v, &numbered, "missing_verified");
+}
+
+/// SPEC-20261224-synced-commit-trailers AC-3 (REQ-4, REQ-5): the list counts only when the left
+/// commit of a `<base>..<head>` range holds it in a readable profile. The last part is the
+/// control: the same merge with the list at the left commit does not fail.
+#[test]
+fn synced_list_is_read_from_the_left_commit_only() {
+    let listed = profile_text(&[SOURCE]);
+    let unlisted = profile_text(&[]);
+    let cases: [(&str, Option<&str>, Option<&str>); 3] = [
+        (
+            "the list is added inside the range",
+            Some(unlisted.as_str()),
+            Some(listed.as_str()),
+        ),
+        (
+            "the left commit holds no profile",
+            None,
+            Some(listed.as_str()),
+        ),
+        (
+            "the left commit's profile cannot be read",
+            Some("{ not json"),
+            Some(listed.as_str()),
+        ),
+    ];
+    for (case, left, side) in cases {
+        let (r, b) = merged_repo(left, side);
+        let v = checked(&r.run(&["trailer-check", MERGED, "--dir", r.p()]));
+        assert_eq!(v["failing"], 1, "{case}: {v}");
+        assert_still_fails(&v, &b, "missing_verified");
+    }
+
+    // The list only in the working file, committed nowhere.
+    let (r, b) = merged_repo(Some(&unlisted), None);
+    r.write_profile(&listed);
+    let v = checked(&r.run(&["trailer-check", MERGED, "--dir", r.p()]));
+    assert_eq!(v["failing"], 1, "{v}");
+    assert_still_fails(&v, &b, "missing_verified");
+
+    // A three-dot range names no left commit to read; the two-dot one is the control.
+    let (r, b) = merged_repo(Some(&listed), None);
+    let v = checked(&r.run(&["trailer-check", "HEAD^1...HEAD", "--dir", r.p()]));
+    assert_eq!(v["failing"], 1, "{v}");
+    assert_still_fails(&v, &b, "missing_verified");
+    let v = ok(&r.run(&["trailer-check", MERGED, "--dir", r.p()]));
+    assert_eq!(v["failing"], 0, "{v}");
+    assert_synced(&v, &b, "missing_verified");
+}
+
+/// SPEC-20261224-synced-commit-trailers AC-4 (REQ-5, REQ-6): `origin`'s copy of a listed branch
+/// decides when it exists, the local branch otherwise, and with neither nothing is synced.
+#[test]
+fn synced_tip_prefers_the_origin_copy() {
+    const ORIGIN: &str = "refs/remotes/origin/develop";
+    const LOCAL: &str = "refs/heads/develop";
+    let (r, b) = merged_repo(Some(&profile_text(&[SOURCE])), None);
+    let a = r.git(&["rev-parse", &format!("{b}~1")]);
+    let check = ["trailer-check", MERGED, "--dir", r.p()];
+
+    // Only the local branch holds `b`.
+    r.git_as(&["update-ref", ORIGIN, &a]);
+    let v = checked(&r.run(&check));
+    assert_still_fails(&v, &b, "missing_verified");
+
+    // `origin` holds `b`, the local branch no longer does.
+    r.git_as(&["update-ref", ORIGIN, &b]);
+    r.git_as(&["update-ref", LOCAL, &a]);
+    let v = ok(&r.run(&check));
+    assert_synced(&v, &b, "missing_verified");
+
+    // No `origin` copy: the local branch decides.
+    r.git_as(&["update-ref", LOCAL, &b]);
+    r.git_as(&["update-ref", "-d", ORIGIN]);
+    let v = ok(&r.run(&check));
+    assert_synced(&v, &b, "missing_verified");
+
+    // Neither reference.
+    r.git_as(&["update-ref", "-d", LOCAL]);
+    let v = checked(&r.run(&check));
+    assert_still_fails(&v, &b, "missing_verified");
+}

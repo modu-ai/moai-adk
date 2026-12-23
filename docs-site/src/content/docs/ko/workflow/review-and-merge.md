@@ -3,7 +3,7 @@ title: 리뷰와 머지
 description: READY 노트 뒤에 일어나는 일 — 정확한 헤드의 독립 리뷰, 판정, 랜딩, 그리고 릴리스 pull request 하나.
 sidebar:
   order: 6
-source_blob: "582aebece8a7abcd8267e27592ddee7e92067bb9"
+source_blob: "a50a7fc55a7601f481ec08c07f02a9e2811a4803"
 ---
 
 아무것도 말 한마디로 랜딩되지 않습니다. 레인이 tier 2 변경을 제출하면 세 가지가 일어나고, 각각 직전과 다른 세션이 합니다(tier 0·1 변경은 바로 세 번째로 갈 수 있습니다. 아래 리뷰 tier 참고):
@@ -43,6 +43,8 @@ READY 노트가 밝히는 tier는 그 변경 경로의 하한보다 내려가지
 ## identity 트레일러
 
 모든 커밋은 identity 트레일러를 답니다: SPEC이 있으면 `Moai-Spec: <SPEC-ID>`, 그리고 `Moai-Session: <세션>:<워크트리 키>`. 손으로 치지 않습니다: `moai trailers`가 출력해 주고(SPEC 없는 카드는 `--no-spec`이 `Moai-Session` 줄만 출력), `moai trailer-check <base>..HEAD`가 리뷰를 청하기 전에 빠지거나 형태가 틀린 트레일러의 커밋을 보고합니다.
+
+다른 브랜치를 동기화하면 고쳐 쓸 수 없는 커밋이 함께 들어옵니다. 그 브랜치를 `.moai/project.yaml`의 `work_flow.sync_sources`에 적어 두면, 그 브랜치의 팁에서 도달할 수 있는 커밋은 보고만 하고 검사를 실패시키지 않습니다. 대상은 `Moai-Spec`, `Moai-Session`, `Moai-Verified` 트레일러가 없거나 형태가 틀린 경우와 읽히지 않는 트레일러 줄뿐입니다. 깨진 트레일러 문단과 커밋 메시지의 카드 번호는 전과 똑같이 판정합니다. 보고에는 이런 발견이 그대로 남고 `synced_from`에 브랜치 이름이 표시되며, `check affected`가 실패에서 뺀 것이 있으면 요약 줄에 그 커밋 수를 `from_sync=<branch>:<n>`으로 적습니다. 목록은 `<base>..<head>` 범위의 왼쪽 커밋에 담긴 프로젝트 프로필에서 읽으므로, 범위 안이나 작업 폴더에서 프로필을 고쳐도 아무것도 달라지지 않습니다. 목록의 브랜치는 로컬 브랜치보다 `origin`의 사본이 우선합니다. 그래서 `origin`에 그 브랜치가 있으면 아직 거기에 푸시하지 않은 커밋은 평소대로 판정하므로, 이런 발견이 있으면 그대로 실패합니다. CI 러너에는 푸시한 브랜치만 있으므로 원본 브랜치는 `origin`에 푸시해야 합니다.
 
 ## 릴리스 pull request
 

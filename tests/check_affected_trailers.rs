@@ -252,3 +252,90 @@ fn a_clean_range_keeps_the_summary_without_a_trailers_word() {
     assert!(!line.contains("trailers"), "{line}");
     assert!(line.ends_with(" clippy=0 test=0 result=PASS"), "{line}");
 }
+
+/// The branch a merge brings in, listed in `work_flow.sync_sources`.
+const SOURCE: &str = "develop";
+
+/// A commit message with every trailer line the rules read.
+fn full_message(subject: &str) -> String {
+    format!(
+        "{subject}\n\nMoai-Spec: {SPEC}\nMoai-Session: {SESSION}\nMoai-Verified: tests\n{ATTRIBUTION}"
+    )
+}
+
+impl Fixture {
+    /// [`Fixture::new`] whose base commit also holds a profile that lists `develop`.
+    fn synced() -> Fixture {
+        let mut fx = Fixture::new();
+        let profile = serde_json::json!({
+            "schema_version": 2, "project_id": "demo", "purpose": "fixture",
+            "tools": ["rust"], "development_methods": ["sdd"], "hosts": ["claude"],
+            "work_flow": {"flow": "next-flow", "integration_branch": "main",
+                          "sync_sources": [SOURCE]},
+        });
+        let rel = format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR);
+        put(fx.root(), &rel, &profile.to_string());
+        git_ok(fx.root(), &["add", "-A"]);
+        git_ok(fx.root(), &["commit", "-q", "-m", "base: profile"]);
+        fx.base = fx.head();
+        fx
+    }
+
+    /// Commits `messages` on `develop`, branched from the base, then merges it into the `spec/`
+    /// branch after one commit of that branch's own. The two sides change different files.
+    fn merge_source(&self, messages: &[&str]) {
+        git_ok(self.root(), &["checkout", "-q", "-b", SOURCE]);
+        let file = self.root().join("src/bundle_pack.rs");
+        for message in messages {
+            let mut text = fs::read_to_string(&file).unwrap();
+            text.push_str("// merged\n");
+            fs::write(&file, text).unwrap();
+            git_ok(self.root(), &["add", "-A"]);
+            git_ok(self.root(), &["commit", "-q", "-m", message]);
+        }
+        git_ok(self.root(), &["checkout", "-q", BRANCH]);
+        self.commit(&full_message("feat: own"));
+        git_ok(
+            self.root(),
+            &["merge", "-q", "--no-ff", "-m", "merge develop", SOURCE],
+        );
+    }
+}
+
+/// SPEC-20261224-synced-commit-trailers AC-5 (REQ-7): a merged commit of a listed branch without
+/// any trailer does not fail the run, and the line says how many commits were left out. It has
+/// two such findings (`missing_spec`, `missing_verified`) and counts once.
+#[test]
+fn a_merged_synced_branch_passes_and_the_line_names_it() {
+    let fx = Fixture::synced();
+    let carrying = full_message("feat: a");
+    fx.merge_source(&[carrying.as_str(), "fix: b"]);
+    let r = Run::new();
+    let v = r.go(&fx);
+    let line = summary(&v);
+    assert!(line.ends_with(" result=PASS"), "{line}");
+    assert!(
+        line.split(' ').any(|w| w == "from_sync=develop:1"),
+        "{line}"
+    );
+    assert!(!line.contains(" trailers="), "{line}");
+    assert!(!line.contains(" stopped_at="), "{line}");
+    assert_eq!(v["stopped_at"], Value::Null, "{v}");
+    let judged = moai_cli::card::ready_receipt::full_run_base(&line, &fx.head());
+    assert!(judged.is_ok(), "{judged:?}: {line}");
+}
+
+/// SPEC-20261224-synced-commit-trailers AC-5 (REQ-8): with nothing to leave out the line is the
+/// one the run always had.
+#[test]
+fn a_range_with_no_synced_finding_keeps_the_same_line() {
+    let fx = Fixture::synced();
+    let (a, b) = (full_message("feat: a"), full_message("fix: b"));
+    fx.merge_source(&[a.as_str(), b.as_str()]);
+    let r = Run::new();
+    let v = r.go(&fx);
+    let line = summary(&v);
+    assert!(!line.contains("from_sync="), "{line}");
+    assert!(!line.contains("trailers"), "{line}");
+    assert!(line.ends_with(" clippy=0 test=0 result=PASS"), "{line}");
+}

@@ -28,7 +28,7 @@ use crate::session_current;
 use crate::spec_doc::{self, IdForm};
 use crate::spec_take::spec_branch;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
@@ -550,9 +550,148 @@ pub fn check(
     check_rules(dir, range, branch, verified_since, None)
 }
 
+/// Runs git in `dir` with a scrubbed environment and answers its standard output.
+fn git_in(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = crate::audit_delta::command(dir)
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot execute git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.first().unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The finding kinds a synced commit reports without failing (SPEC-20261224-synced-commit-trailers
+/// REQ-2); `malformed_trailers` and `card_number` are never among them.
+const SYNCED_KINDS: [&str; 6] = [
+    "missing_spec",
+    "malformed_spec",
+    "malformed_session",
+    "missing_verified",
+    "malformed_verified",
+    "unread_trailer_line",
+];
+
+/// The commits after `<base>` that the tip of a `work_flow.sync_sources` branch reaches, each
+/// with the first listed branch that does. The list is the one the profile holds at `<base>`,
+/// never the working tree's, and `origin`'s copy of a branch wins over the local one
+/// (SPEC-20261224-synced-commit-trailers REQ-1, REQ-4, REQ-5, REQ-6). `None`, which makes no
+/// commit synced, when the range is not `<base>..<head>` or the list cannot be read.
+fn synced_commits(dir: &Path, range: &str) -> Option<HashMap<String, String>> {
+    let (base, head) = range.split_once("..")?;
+    if base.is_empty() || head.is_empty() || head.starts_with('.') {
+        return None;
+    }
+    let top = git_in(dir, &["rev-parse", "--show-toplevel"])
+        .map_or_else(|_| dir.to_path_buf(), |s| s.trim_end().into());
+    let base = git_in(
+        &top,
+        &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
+    )
+    .ok()?;
+    let base = base.trim();
+    let text = [
+        crate::state_root::MOAI_DIR,
+        crate::state_root::EARLIER_PROJECT_DIR,
+    ]
+    .iter()
+    .find_map(|folder| {
+        crate::gate::regular_file_text(
+            |args| git_in(&top, args).ok(),
+            base,
+            &format!("{folder}/project.yaml"),
+        )
+    })?;
+    let profile: Value = serde_json::from_str(&text).ok()?;
+    let work = &profile["work_flow"];
+    let names: Vec<&str> = work["sync_sources"]
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<_>>()?;
+    // The list the profile's own validation refuses names no branch here either.
+    let mut seen = HashSet::new();
+    if names.len() > crate::profile::SYNC_SOURCES_LIMIT
+        || !names.iter().all(|n| {
+            crate::profile::branch_name(n)
+                && seen.insert(*n)
+                && work["integration_branch"].as_str() != Some(*n)
+        })
+    {
+        return None;
+    }
+    let not_base = format!("^{base}");
+    let mut synced = HashMap::new();
+    for name in names {
+        let tip = [
+            format!("refs/remotes/origin/{name}"),
+            format!("refs/heads/{name}"),
+        ]
+        .into_iter()
+        .find(|r| git_in(&top, &["show-ref", "--verify", "--quiet", r]).is_ok());
+        let Some(tip) = tip else { continue };
+        let listed = git_in(&top, &["rev-list", "--no-merges", &tip, &not_base, "--"]).ok()?;
+        for sha in listed.lines() {
+            synced
+                .entry(sha.to_string())
+                .or_insert_with(|| name.to_string());
+        }
+    }
+    Some(synced)
+}
+
+/// Turns the [`SYNCED_KINDS`] findings of synced commits into reports: `fails: false` and
+/// `synced_from`, with `failing` and `ok` counted again. `from_sync` counts, per branch, the
+/// commits that had a failing finding excused; it is absent when there is none.
+fn excuse_synced(answer: &mut Value, dir: &Path, range: &str) {
+    let of_kind = |f: &Value| {
+        f["kind"]
+            .as_str()
+            .is_some_and(|k| SYNCED_KINDS.contains(&k))
+    };
+    let Some(findings) = answer["findings"].as_array_mut() else {
+        return;
+    };
+    if !findings.iter().any(of_kind) {
+        return;
+    }
+    let synced = synced_commits(dir, range).unwrap_or_default();
+    let mut excused: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+    for f in findings.iter_mut().filter(|f| of_kind(f)) {
+        let Some((sha, branch)) = f["sha"].as_str().and_then(|s| synced.get_key_value(s)) else {
+            continue;
+        };
+        if f["fails"] == json!(true) {
+            excused.entry(branch).or_default().insert(sha);
+        }
+        f["fails"] = json!(false);
+        f["synced_from"] = json!(branch);
+    }
+    let failing = findings
+        .iter()
+        .filter(|f| f["fails"] == json!(true))
+        .count();
+    answer["failing"] = json!(failing);
+    answer["ok"] = json!(failing == 0);
+    if !excused.is_empty() {
+        answer["from_sync"] = excused
+            .into_iter()
+            .map(|(branch, commits)| (branch.to_string(), json!(commits.len())))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+}
+
 /// [`check`] with the card-number rule: `card_numbers_since` records the rule's start (that
 /// commit itself exempt; a start outside the range covers the whole range), `None` keeps the
-/// rule off.
+/// rule off. A commit that a `work_flow.sync_sources` branch already holds keeps its trailer
+/// findings but does not fail on them (SPEC-20261224-synced-commit-trailers, see
+/// `excuse_synced`).
 pub fn check_rules(
     dir: &Path,
     range: &str,
@@ -565,20 +704,7 @@ pub fn check_rules(
             "the range must be a revision range such as <base>..HEAD, not an option".into(),
         );
     }
-    let git = |args: &[&str]| -> Result<String> {
-        let out = crate::audit_delta::command(dir)
-            .args(args)
-            .output()
-            .map_err(|e| format!("cannot execute git: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "git {} failed: {}",
-                args.first().unwrap_or(&""),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
+    let git = |args: &[&str]| git_in(dir, args);
     let log = log_trailers(&git, range)?;
     let since_sha = match verified_since {
         None => None,
@@ -616,14 +742,16 @@ pub fn check_rules(
         Some(sha) => card_numbers_from(&commits, sha),
         None => None,
     };
-    Ok(judge_covered(
+    let mut answer = judge_covered(
         &commits,
         &branch,
         from,
         &covered,
         cards_from,
         Some(&dir.join(".moai/specs")),
-    ))
+    );
+    excuse_synced(&mut answer, dir, range);
+    Ok(answer)
 }
 
 /// Which of `commits` the `Moai-Verified` rule covers: those that descend from the rule's start,
