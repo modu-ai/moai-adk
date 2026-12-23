@@ -67,7 +67,7 @@ NeXT `b6838d102d`에서 읽은 것(2026-12-24)이에요.
 
 ## Scope
 
-- write: `src/trailers.rs`, `src/check_affected.rs`(`trailers_step`과 결과 줄의 단어 하나), `src/ops/trailer_check.rs`(도움말), `tests/card/trailer_verified_cli.rs`, `tests/card/card_verdict_cli.rs`, `tests/check_affected_trailers.rs`, `tests/sdd_guidance.rs`, `skills/moai/references/internal/commit-trailers.md`, `skills/moai/references/source-manifest.json`(글이 바뀌어 필요할 때만), `docs-site/src/content/docs/workflow/review-and-merge.md`와 `ko/`·`ja/`·`zh/`의 같은 파일, 이 SPEC의 Result
+- write: `src/trailers.rs`, `src/check_affected.rs`(`trailers_step`과 결과 줄의 단어 하나), `src/ops/trailer_check.rs`(도움말), `tests/card/trailer_verified_cli.rs`, `tests/card/card_verdict_cli.rs`, `tests/check_affected_trailers.rs`, `tests/sdd_guidance.rs`, `skills/moai/references/internal/commit-trailers.md`, `skills/moai/references/source-manifest.json`(글이 바뀌어 필요할 때만), `docs-site/src/content/docs/workflow/review-and-merge.md`와 `ko/`·`ja/`·`zh/`의 같은 파일, `tools/repo_scans.json`(shared file, `card line-lease`; `reads-docs-site-links`에 `sdd_guidance` 등록만), 이 SPEC의 Result
 - read-only: `src/profile.rs`, `src/landcore/**`, `src/card/**`
 - forbidden: `.github/**`, `CLAUDE.md`, `.moai/project.yaml`
 

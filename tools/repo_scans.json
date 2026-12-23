@@ -3833,13 +3833,15 @@
       "test_targets": [
         "docs_site_rules",
         "integration_guard_modes",
-        "repo_scans_table"
+        "repo_scans_table",
+        "sdd_guidance"
       ],
       "rules": [
         "tests/docs_site_rules.rs",
         "tests/integration_guard_modes.rs",
         "docs-site/astro.config.mjs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/sdd_guidance.rs"
       ],
       "scope": [
         {
