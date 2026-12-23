@@ -101,4 +101,29 @@ NeXT `b6838d102d`에서 읽은 것(2026-12-24)이에요.
 
 ## Result
 
-아직 구현하지 않았어요.
+구현 커밋은 `ea5368a7353ecb6223c817ae2b51ef9379b28272`예요.
+
+- 바꾸기 전(소스는 그대로, 새 테스트만 추가): 11개 실행, 7개 실패, 4개 통과, 종료 코드 100(`target/c1188/red.log`).
+- 바꾼 뒤(커밋 전 작업 트리): `--test card`, `check_affected_trailers`, `sdd_guidance`를 묶은 한 번의 `cargo nextest run`에서 67개 실행, 67개 통과, 종료 코드 0(`target/c1188/green.log`). AC의 `verify:` 명령을 적힌 그대로 하나씩 돌린 것은 아니에요.
+
+- AC-1: met — `trailer_verified_cli::synced_commits_are_reported_and_do_not_fail` 통과(`green.log`).
+- AC-2: met — `trailer_verified_cli::synced_rule_leaves_every_other_commit_failing` 통과(`green.log`).
+- AC-3: met — `trailer_verified_cli::synced_list_is_read_from_the_left_commit_only` 통과(`green.log`).
+- AC-4: met — `trailer_verified_cli::synced_tip_prefers_the_origin_copy` 통과(`green.log`).
+- AC-5: met — `check_affected_trailers::a_merged_synced_branch_passes_and_the_line_names_it`, `check_affected_trailers::a_range_with_no_synced_finding_keeps_the_same_line`, `card_verdict_cli::synced_summary_line_of_a_merge_is_a_passing_receipt_for_tier_two` 통과(`green.log`).
+- AC-6: met — 임시 저장소와 임시 HOME에서 `ea5368a735` 빌드로 실행했어요. 명령과 출력은 카드 노트 16093(ref `ac6-run`)과 READY 노트에 있어요. `card land-sync develop`은 `moved: true`였고 검사 줄은 `... check=0 from_sync=develop:1 result=PASS`예요(`target/c1188-ac6/proj/target/land-batch/bbeb90e82bdc-1.log`). `trailer-check <이전 팁>..integ`는 `missing_verified` 하나를 `fails: false`, `synced_from: develop`으로 보였어요. 목록에 없는 `card land-sync other`는 거절됐고 `integ`는 움직이지 않았어요(스크립트 `target/c1188-ac6/run.sh`, 출력 `target/c1188-ac6/output.log`).
+- AC-7: met — `sdd_guidance::the_trailer_guidance_names_the_synced_commit_rule` 통과(`green.log`). `docs-site` `npm run build` 종료 코드 0, 내부 링크 135개 가운데 깨진 링크 0개예요(앵커는 확인하지 않았어요).
+- AC-8: met — `green.log`의 `moai::card trailer_*` 테스트 32개(새 `synced_` 테스트 4개 포함)가 통과했어요. 테스트 diff는 줄 추가만 있고, 기존 기대값·허용 목록·타임아웃은 바꾸지 않았어요.
+
+그 밖의 확인이에요.
+
+- 가드 뮤턴트: 코드를 뺀 두 번의 실행에서 각각 4개 실행, 4개 실패, 종료 코드 100이었고 모두 되돌렸어요(`target/c1188/mutant-a.log`, `mutant-b.log`).
+- `cargo clippy --all-targets -- -D warnings` 종료 코드 0(`target/c1188/clippy.log`), `cargo fmt` 검사 종료 코드 0.
+- GitHub Actions 카드 검사(`moai card ci-check`): 이 커밋을 확정한 뒤에 돌려요. 결과는 READY 노트에 적어요.
+
+남은 빈틈이에요.
+
+1. 무거운 단계가 없는 실행이 기록해 둔 영수증을 일찍 재사용하면, 트레일러 판정을 결과에 다시 반영하지 않고 그 영수증을 돌려줘요. 기존 동작이고 바꾸지 않았어요.
+2. 문서만 바뀐 범위의 영수증은 base 줄의 `from_sync` 단어를 그대로 옮겨 적어요.
+3. 프로필은 저장소 최상위 폴더에서 읽어요. 하위 폴더에 있는 프로젝트는 목록을 얻지 못해 전처럼 실패해요.
+4. 왼쪽 커밋의 프로필에 `work_flow.sync_sources`가 없는 저장소는 전처럼 실패해요. 사용자가 브랜치를 목록에 더해야 해요.
