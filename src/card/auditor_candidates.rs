@@ -13,6 +13,7 @@ use super::command::open_for_write;
 use super::input;
 use super::orchestrate::{hands_back, held_by, hex40_after, lane_key, HOLDING, NOTE_READ_CHARS};
 use super::roles;
+use crate::host_wake::HostSession;
 use crate::lane_registry::{self, SessionEntry};
 use crate::ledger::workflow::{self, AUDIT_ASSIGNED_KIND, VERDICT_KIND};
 use crate::ledger::{self, LedgerError};
@@ -279,13 +280,30 @@ pub fn evaluate(
     now: i64,
     entries: &std::result::Result<Vec<SessionEntry>, String>,
 ) -> Result<Evaluation> {
-    evaluate_with(project, conn, card_id, now, entries, None, &[])
+    evaluate_with(
+        project,
+        conn,
+        card_id,
+        now,
+        entries,
+        None,
+        &[],
+        unread_host_state,
+    )
+}
+
+/// The host state reader the rule is given while no host folder is read: every lane is `unknown`,
+/// so the host changes no answer (SPEC-20261222-auditor-live-lanes, the seam the rule's tests
+/// are written against).
+fn unread_host_state(_entry: &SessionEntry) -> HostSession {
+    HostSession::Unknown
 }
 
 /// [`evaluate`] with the range given instead of read from the card's notes, and with sessions
 /// that count as authors beside the card's own holders: the rule of a join's reviewer
 /// (SPEC-20261219-land-queue-auto-rejoin), whose range is `tip..join` and whose builder never
-/// reviews it.
+/// reviews it. The last argument reads what the host says about the session of an entry.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn evaluate_with(
     project: &Path,
     conn: &Connection,
@@ -294,6 +312,7 @@ pub(super) fn evaluate_with(
     entries: &std::result::Result<Vec<SessionEntry>, String>,
     range_override: Option<Range>,
     extra_authors: &[String],
+    _host_state: fn(&SessionEntry) -> HostSession,
 ) -> Result<Evaluation> {
     let assigned = assigned_auditor(conn, card_id)?;
     let range = match range_override {
@@ -591,6 +610,7 @@ pub(super) fn assign_for_join(
             &entries,
             Some(range.clone()),
             extra_authors,
+            unread_host_state,
         )?;
         return Ok(match pick(&ev) {
             Ok((lane, session)) => json!({"assigned": session, "lane": lane, "by": AUTO_BY}),
@@ -610,6 +630,7 @@ pub(super) fn assign_for_join(
         &entries,
         Some(range.clone()),
         extra_authors,
+        unread_host_state,
     )?;
     let (lane, session) = match pick(&ev) {
         Ok(found) => found,
