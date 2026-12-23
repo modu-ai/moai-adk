@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261224-synced-commit-trailers
 title: "다른 브랜치를 합칠 때, 그 브랜치에 이미 있던 커밋의 트레일러는 알리기만 하고 실패로 세지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-24
 branch: spec/synced-commit-trailers-20261224
+approval: {by: user, at: 2026-12-23, basis: "사용자 승인 2026-12-24 00:37 KST: SPEC-20261224-synced-commit-trailers 개정 1 그대로, 리더 채팅 AskUserQuestion 승인 (Recommended), 4.2652.1 패치에 포함", digest: "sha256:5e1792d323d36a32266cdbc7d7cfd5160225ac4321fc06bebf128d90a65d70d3"}
 ---
 
 # 합쳐서 들어온 예전 커밋 때문에 검사가 실패하지 않게 해요
