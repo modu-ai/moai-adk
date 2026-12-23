@@ -131,6 +131,7 @@ GitHub #3275(4.2652.0, Linux)와 #3272의 추가 글(2026-12-22)이에요. 아�
 ## Scope
 
 - write: `src/card/auditor_candidates.rs`, `src/card/orchestrate.rs`(모듈 설명 주석 포함. 호스트 판정은 `ps`를 부를 수 있어요), `src/lane_registry.rs`(`SessionEntry`와 항목 읽기·쓰기, 새 목록, release와 등록의 `.sessions` 기록), `skills/moai/workflows/agent.md`(등록 단계와 대기 단계 문구만), `tests/session_live_lanes_cli.rs`(새 파일), `tests/card/orchestrate_cli.rs`(위 두 테스트의 픽스처만). `skills/moai/references/source-manifest.json`은 `workflows/agent.md` 항목의 `origin` 설명이 바뀌는 문구를 가리킬 때만 고쳐요(그 항목에는 체크섬 키가 없고 `origin`만 있어요. 구현 때 `moai bundle check`와 `agent_defs_package`로 확인해요).
+- write(공유 파일, line lease로 두 줄만): `tools/repo_scans.json`의 `reads-skills`에 새 테스트 파일을 올려요(그 테스트가 `agent.md`를 실행 중에 읽어서, `check affected`의 `test_tables`가 등록을 요구해요).
 - read-only: `src/host_wake.rs`(`host_session_state`만 불러요), `src/card/work.rs`(`auto_assign` 호출), `src/card/health.rs`, `src/ledger/workflow.rs`(`VerdictEvent`를 읽기만 해요. 판정 시각은 `event.at`에서 읽어요)
 - forbidden: `tests/card/**`의 다른 파일, `tests/common/**`, `skills/**`의 다른 파일, `CLAUDE.md`, `.github/**`, `src/host_wake.rs`의 수정
 - 선행 조건: `tests/card/orchestrate_cli.rs`는 SPEC-20261221-docs-only-receipt-reuse의 카드가 `tests/card`로 쥐고 있어요(2026-12-23 상태 `review`). 그 예약이 끝난 뒤에 고쳐요.
@@ -198,7 +199,7 @@ base `6e9e9ddc4b8c40348e7f45a8577c1271086d376d`, 코드 head `5f496459cb8b3c06b8
 | `1c4e399278` | 레지스트리의 세션 이력과 후보 규칙 |
 | `5f496459cb` | `orchestrate plan`(`gone`, clear 규칙, `auditor_gone`, `clear_withheld`), `agent.md` 문구, release 이력 수정 |
 
-바꾼 파일은 이 SPEC 말고 `skills/moai/workflows/agent.md`, `src/card/auditor_candidates.rs`, `src/card/orchestrate.rs`, `src/lane_registry.rs`, `tests/card/orchestrate_cli.rs`, `tests/session_live_lanes_cli.rs`(새 파일)예요. line lease는 잡지 않았고 `source-manifest.json`은 바꿀 필요가 없었어요.
+바꾼 파일은 이 SPEC 말고 `skills/moai/workflows/agent.md`, `src/card/auditor_candidates.rs`, `src/card/orchestrate.rs`, `src/lane_registry.rs`, `tests/card/orchestrate_cli.rs`, `tests/session_live_lanes_cli.rs`(새 파일)예요. 공유 파일 `tools/repo_scans.json`은 line lease로 두 줄을 넣었어요(`c006986296`, `reads-skills`에 새 테스트를 올려 스킬 파일이 바뀌면 다시 돌게 해요). `source-manifest.json`은 바꿀 필요가 없었어요.
 
 ### 인수 기준
 
@@ -230,7 +231,7 @@ base `6e9e9ddc4b8c40348e7f45a8577c1271086d376d`, 코드 head `5f496459cb8b3c06b8
 - 그때 통과한 10건은 "통과(고정용)"예요: `a_cardless_lane_continues_an_absent_entry_and_becomes_a_candidate`, `a_listed_entry_is_not_taken_by_continue`, `a_lane_registered_again_with_a_live_session_is_assigned`, `a_lane_whose_past_sessions_never_wrote_the_card_is_a_candidate`, `adopt_ignores_the_lane_sessions_list`, `listed_idle_lane_stays_free`, `assigned_auditor_of_a_live_lane_raises_nothing`, `a_verdict_on_an_open_card_raises_no_clear`, `a_listed_lane_carries_no_withheld_mark`, `the_release_answer_and_readers_are_unchanged`.
 - 새 테스트 파일 전체 42/42 통과, `cargo test --lib lane_registry` 23건 통과(lib 필터 `auditor_candidates`는 0건을 골라서 증거가 아니에요).
 - `cargo clippy` 경고 없음, `cargo fmt --check` 통과.
-- `moai check affected --card`: 이 절을 쓸 때는 아직 돌리지 않았어요. receipt는 READY 노트에 적어요.
+- `moai check affected --card`: 첫 실행은 `test_tables`(새 테스트가 스캔 표에 없음)와 `trailers`(문서 커밋에 `Moai-Verified` 없음)에서 FAIL이었고 둘 다 고쳤어요. 통과한 receipt는 READY 노트에 적어요.
 - Linux와 Windows: `not_run`.
 
 ### 위험 경로
