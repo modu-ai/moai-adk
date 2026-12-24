@@ -220,7 +220,9 @@ fn await_rename_registers_the_new_name_and_drops_the_provisional_entry() {
         .registry()
         .join(format!("{PROVISIONAL}.sessions"))
         .exists());
-    assert!(!fx.home.join(".moai").join("session-names").exists());
+    // REQ-5: no name record, nor anything else, is made under HOME.
+    let under_home = fs::read_dir(&fx.home).unwrap().count();
+    assert_eq!(under_home, 0, "the run wrote under HOME");
 }
 
 #[test]
