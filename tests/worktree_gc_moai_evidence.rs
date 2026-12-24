@@ -1547,6 +1547,15 @@ mod loose_files {
         git(&wt, &["commit", "-q", "-m", "link"]);
         let head = git(&wt, &["rev-parse", "HEAD"]);
         git(&fx.project, &["update-ref", "refs/heads/integ", &head]);
+        // `age` follows the link, so the file behind it and the link itself are dated here.
+        for at in [outside.join("target"), wt.join("target")] {
+            assert!(std::process::Command::new("touch")
+                .args(["-h", "-t", "202001010000"])
+                .arg(&at)
+                .status()
+                .unwrap()
+                .success());
+        }
         age(&wt, 30);
 
         let plan = fx.plan();
