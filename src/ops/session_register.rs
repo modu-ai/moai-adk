@@ -2,6 +2,9 @@
 //! `moai_cli::lane_registry`.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use moai_cli::host_wake::{named_records_of, record_state, ProcessState};
 
 /// Register this session's lane name
 ///
@@ -96,12 +99,131 @@ pub struct Args {
     /// registration.
     #[arg(long = "continue", conflicts_with_all = ["instance", "release", "show", "liveness_of"])]
     continue_session: bool,
+    /// Wait until the host's session record of this session carries an `agent-` name, then
+    /// register that name in mode `agent` as an ordinary registration does
+    /// (SPEC-20261223-lane-rename-follow). Answers `no_rename` and writes nothing when the wait
+    /// time ends (`reason: timeout`) or no record of this session with a running process is left
+    /// (`reason: session_gone`). Refused without a host session id.
+    #[arg(long, conflicts_with_all = ["instance", "release", "show", "mode", "name", "liveness_of", "lane_check", "names", "list", "continue_session"])]
+    await_rename: bool,
+    /// Seconds `--await-rename` waits, 1 to 86400.
+    #[arg(long, requires = "await_rename", default_value_t = 14_400, value_parser = clap::value_parser!(u64).range(1..=86_400))]
+    wait_secs: u64,
     /// `YYYY-MM-DDTHH:MM:SSZ` to judge leases against; the system clock when absent.
     #[arg(long)]
     now: Option<String>,
 }
 
 pub const OPERATION: &str = "session.register";
+
+/// How often `--await-rename` reads the host's session records.
+const RECORD_EVERY: Duration = Duration::from_secs(1);
+/// Every how many reads it asks whether the recorded processes still run.
+const PROBE_EVERY: u64 = 5;
+/// How many answers in a row that the session is gone end the wait; one read can fall on a
+/// record the host is rewriting.
+const GONE_AFTER: u32 = 3;
+
+/// How a wait for the new name ends.
+enum Waited {
+    Named(String),
+    TimedOut,
+    SessionGone,
+}
+
+/// Reads the host's records of `session` until one of a process that has not exited carries an
+/// `agent-` registry name. A folder that cannot be read and a process that cannot be probed are
+/// no sign that the session is gone.
+fn wait_for_lane_name(config_dir: &Path, session: &str, wait: Duration) -> Waited {
+    let started = Instant::now();
+    let (mut missing, mut exited) = (0u32, 0u32);
+    for tick in 0u64.. {
+        match named_records_of(config_dir, session) {
+            Err(_) => (missing, exited) = (0, 0),
+            Ok(records) if records.is_empty() => missing += 1,
+            Ok(records) => {
+                missing = 0;
+                // The record of an earlier process of this session keeps its old name.
+                let renamed = records.iter().rev().find_map(|r| {
+                    let name = r.name.as_deref()?;
+                    (name.starts_with("agent-")
+                        && moai_cli::lane_registry::valid_name(name)
+                        && record_state(&r.record) != ProcessState::Exited)
+                        .then(|| name.to_string())
+                });
+                if let Some(name) = renamed {
+                    return Waited::Named(name);
+                }
+                if tick % PROBE_EVERY == 0 {
+                    let all_exited = records
+                        .iter()
+                        .all(|r| record_state(&r.record) == ProcessState::Exited);
+                    exited = if all_exited { exited + 1 } else { 0 };
+                }
+            }
+        }
+        if missing >= GONE_AFTER || exited >= GONE_AFTER {
+            return Waited::SessionGone;
+        }
+        let left = wait.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(left.min(RECORD_EVERY));
+    }
+    Waited::TimedOut
+}
+
+/// SPEC-20261223-lane-rename-follow REQ-1 to REQ-5: `/rename` gives the model no turn, so this
+/// waiting command registers the new name itself. Nothing is written before the name appears.
+fn await_rename(args: Args) -> Result<serde_json::Value, String> {
+    use moai_cli::lane_registry::{MAX_LEASE_SECS, MIN_LEASE_SECS};
+    let project = args.project.ok_or("PROJECT is required with --await-rename")?;
+    let resolved = moai_cli::session_current::resolve(|name| std::env::var(name).ok());
+    let session = resolved["source_session_id"].as_str().ok_or(
+        "session-register --await-rename refused: there is no host session id, so no record of this session can be found",
+    )?;
+    // Both are refused now rather than after the wait.
+    moai_cli::lane_registry::registry_dir(&project)?;
+    if !(MIN_LEASE_SECS..=MAX_LEASE_SECS).contains(&args.lease_secs) {
+        return Err(format!(
+            "lease must be {MIN_LEASE_SECS} to {MAX_LEASE_SECS} seconds, got {}",
+            args.lease_secs
+        ));
+    }
+    let config_dir = moai_cli::host_wake::host_config_dir();
+    let wait = Duration::from_secs(args.wait_secs);
+    let reason = match wait_for_lane_name(&config_dir, session, wait) {
+        Waited::Named(name) => {
+            // Read after the wait: the lease starts when the entry is written.
+            let now = parse_now(args.now)?;
+            return moai_cli::lane_registry::register_with(
+                &project,
+                &name,
+                None,
+                args.lease_secs,
+                Some("agent"),
+                now,
+                false,
+            );
+        }
+        Waited::TimedOut => "timeout",
+        Waited::SessionGone => "session_gone",
+    };
+    Ok(serde_json::json!({
+        "action": "session.await_rename",
+        "status": "no_rename",
+        "reason": reason,
+        "writes": false,
+    }))
+}
+
+/// The time leases are judged against: `--now`, else the system clock.
+fn parse_now(given: Option<String>) -> Result<i64, String> {
+    let text = given.unwrap_or_else(moai_cli::audit::utc_now);
+    moai_cli::forge::policy::parse_utc(&text)
+        .ok_or_else(|| format!("invalid --now `{text}`: expected YYYY-MM-DDTHH:MM:SSZ"))
+}
 
 /// SPEC-20261215-leader-lookup: `leader` means the launcher's `leader-<project>` while that
 /// entry is held and no literal `leader` entry is.
@@ -120,9 +242,10 @@ fn resolve_name(project: &Path, name: String, now: i64) -> Result<String, String
 }
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
-    let now_text = args.now.unwrap_or_else(moai_cli::audit::utc_now);
-    let now = moai_cli::forge::policy::parse_utc(&now_text)
-        .ok_or_else(|| format!("invalid --now `{now_text}`: expected YYYY-MM-DDTHH:MM:SSZ"))?;
+    if args.await_rename {
+        return await_rename(args);
+    }
+    let now = parse_now(args.now)?;
     // BOARD 03 (가), SPEC-20261120-launcher-liveness REQ-2: a read-only liveness answer for a
     // holder session id; nothing is written. It needs no --name and reads the clone of the
     // current folder unless PROJECT is given (B1 of the audit: the workflow document spells

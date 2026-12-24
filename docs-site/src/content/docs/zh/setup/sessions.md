@@ -56,6 +56,7 @@ flowchart TB
 - `moai session-register --name agent-<name> .`：把本会话以通道名登记到这份克隆的注册表。另一个仍然存活的会话持有的名字会被拒绝。条目带四小时的租约：每次领取和唤醒时续约（`--instance` 用这条命令第一次回答给出的值），通道结束时用 `--release` 释放名字，并在每次续约时用 `--mode leader|agent` 记录模式。
 - `moai session-register --show --name agent-<name> .`：打印当前持有者、租约结束时间和宿主会话，或者 `free`；`--list` 列出所有条目。
 - `moai session-register --lane-check <name>`：只读。回答一个名字是否是这份克隆的通道；leader 在向通道发送消息之前会运行它。
+- `moai session-register --await-rename .`：等到宿主的会话列表中本会话的名字以 `agent-` 开头，然后以 `agent` 模式登记。`/moai agent` 会启动这条命令，因此 `/rename` 之后无需再输入任何内容。等待时间（`--wait-secs`，默认 14400 秒）结束或会话消失时，回答 `no_rename`，并且不写入任何东西。
 - `moai session-current`：打印本会话自己的宿主会话 id，没有设置时打印 `null`。
 
 `moai session` 是为兼容而保留的旧版启动器：只运行 Claude，必须带 `--name`，接受 `--role leader|agent`（默认 `agent`）以及同样的模型、effort 和顾问标志。请优先使用 `cc` 和 `glm`。

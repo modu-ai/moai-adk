@@ -55,6 +55,7 @@ Names are held machine-wide: a HOME-level lock means a name no other session on 
 - `moai session-register --name agent-<name> .`: registers this session under its lane name in the clone's registry. A name another live session holds is refused. The entry carries a four-hour lease: renew it (`--instance` from this command's first answer) at every take and wake, free the name with `--release` when the lane ends, and record the mode with `--mode leader|agent` at every renewal.
 - `moai session-register --show --name agent-<name> .`: the current holder, lease end and host session, or `free`; `--list` lists every entry.
 - `moai session-register --lane-check <name>`: read-only. Says whether a name is a lane of this clone; the leader runs it before it messages a lane.
+- `moai session-register --await-rename .`: waits until the host lists this session under an `agent-` name, then registers it in mode `agent`; `/moai agent` starts it, so `/rename` needs no further line. When the wait time ends (`--wait-secs`, default 14400) or the session is gone, it answers `no_rename` and writes nothing.
 - `moai session-current`: prints this session's own host session id, or `null` when none is set.
 
 `moai session` is the legacy launcher kept for compatibility: Claude only, requires `--name`, takes `--role leader|agent` (default `agent`) plus the same model, effort and advisor flags. Prefer `cc` and `glm`.

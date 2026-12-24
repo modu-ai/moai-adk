@@ -166,4 +166,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-아직 구현하지 않았어요.
+2026-12-24, agent-elisha, macOS에서 구현했어요. 카드 검사와 뮤턴트 결과는 READY 노트에 적어요.
+
+- 바꾼 곳: `src/ops/session_register.rs`(`--await-rename`, `--wait-secs`), `src/host_wake.rs`(`named_records_of`, `record_state`), `skills/moai/workflows/agent.md`의 plain 세션 문장, `setup/sessions.md` 4개 언어의 명령 한 줄, `tests/session_await_rename_cli.rs`(새 파일, 9개), `tests/lane_team_names.rs`(테스트 1개 교체).
+- 구현하며 정한 것: 끝난 프로세스가 남긴 기록의 이름은 읽지 않아요(`await_rename_ignores_the_name_of_an_exited_record`).
+- 수정 전: 27개 중 17개 통과, 새 테스트 10개 실패.
+- 수정 후: `cargo nextest run`의 8개 타깃(`session_await_rename_cli`, `lane_team_names`, `agent_delegation_text`, `agent_defs_package`, `skill_structure`, `session_registry_cli`, `session_registry_owner_id`, `session_lane_check_cli`)에서 162개 모두 통과했어요.
+- 일회용 저장소와 일회용 HOME에서 직접 실행: `no_rename`(`reason: timeout`)은 `--wait-secs 3`으로 약 3초, `no_rename`(`reason: session_gone`)은 약 2초 뒤에 끝났어요. 레지스트리 폴더와 HOME에 쓴 것이 없고 남은 프로세스가 없었어요.
+- `not_run`: AC-11(실제 창 세 가지), Linux와 Windows.
