@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261223-lane-rename-follow
 title: "/moai agent만 실행해도 바로 레인으로 등록되고, /rename 뒤에는 더 입력하지 않아도 새 이름으로 이어져요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-23
 branch: spec/lane-rename-follow-20261223
+approval: {by: user, at: 2026-12-24, basis: "사용자 승인 2026-12-23 16:52 KST: SPEC-20261223-lane-rename-follow, 리더 채팅 AskUserQuestion 승인하고 바로 시작 (Recommended)", digest: "sha256:b6b58084edccef67d8bdb688d229918d60ac5661c2c0fcd8e917716984862a5e"}
 ---
 
 # /rename 뒤에 한 줄을 더 입력하지 않아도 레인이 등록돼요
