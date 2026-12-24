@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261222-worktree-remove-merged-records
 title: "병합된 워크트리에 남은 기록을 옮긴 뒤 지울 수 있게 해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-22
 parent: SPEC-20261222-worktree-remove-apply-recheck
+approval: {by: user, at: 2026-12-24, basis: "사용자 승인 2026-12-22 23:21 KST: SPEC-20261222-worktree-remove-merged-records 기본값(D-1~D-5 모두 A), 리더 채팅 AskUserQuestion 기본값으로 승인 (Recommended). 시작 선택 2026-12-24 12:56 KST", digest: "sha256:d69b7749724959f7e04b4e6f5b9af47ce7d64b251cd415596fa757cd340a52ea"}
 ---
 
 # 병합된 워크트리에 남은 기록을 옮긴 뒤 지울 수 있게 해요
