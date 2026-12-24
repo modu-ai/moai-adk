@@ -1306,7 +1306,7 @@ mod receipt_forms {
             let e = entry(&plan, wt);
             assert_eq!(e["action"], json!("remove"), "{e}");
             assert_eq!(e["evidence_kinds"], json!(["check_affected"]), "{e}");
-            assert_eq!(move_sources(e), [rel.clone()], "{e}");
+            assert_eq!(move_sources(e), std::slice::from_ref(rel), "{e}");
         }
         let applied = fx.apply(&plan, "empty");
         assert_eq!(applied["ok"], json!(true), "{applied}");
@@ -1389,7 +1389,7 @@ mod receipt_forms {
         for (wt, rel) in [(&art, &art_rel), (&reused, &reused_rel)] {
             let e = entry(&plan, wt);
             assert_eq!(e["action"], json!("remove"), "{e}");
-            assert_eq!(move_sources(e), [rel.clone()], "{e}");
+            assert_eq!(move_sources(e), std::slice::from_ref(rel), "{e}");
             assert_eq!(e["disposable_rules"], json!(["flycheck_cache"]), "{e}");
         }
         let applied = fx.apply(&plan, "empty");
