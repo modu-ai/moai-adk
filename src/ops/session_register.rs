@@ -178,7 +178,9 @@ fn wait_for_lane_name(config_dir: &Path, session: &str, wait: Duration) -> Waite
 /// waiting command registers the new name itself. Nothing is written before the name appears.
 fn await_rename(args: Args) -> Result<serde_json::Value, String> {
     use moai_cli::lane_registry::{MAX_LEASE_SECS, MIN_LEASE_SECS};
-    let project = args.project.ok_or("PROJECT is required with --await-rename")?;
+    let project = args
+        .project
+        .ok_or("PROJECT is required with --await-rename")?;
     let resolved = moai_cli::session_current::resolve(|name| std::env::var(name).ok());
     let session = resolved["source_session_id"].as_str().ok_or(
         "session-register --await-rename refused: there is no host session id, so no record of this session can be found",
