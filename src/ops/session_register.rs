@@ -154,7 +154,7 @@ fn wait_for_lane_name(config_dir: &Path, session: &str, wait: Duration) -> Waite
                 if let Some(name) = renamed {
                     return Waited::Named(name);
                 }
-                if tick % PROBE_EVERY == 0 {
+                if tick.is_multiple_of(PROBE_EVERY) {
                     let all_exited = records
                         .iter()
                         .all(|r| record_state(&r.record) == ProcessState::Exited);
