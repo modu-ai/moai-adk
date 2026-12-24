@@ -1280,10 +1280,13 @@ fn disposable_split(
 
 // ---- moai evidence recognition (SPEC-20261204-worktree-gc-moai-evidence REQ-1, REQ-2,
 // D-1, D-3). A kept entry is evidence only by its record, never its name alone; every entry
-// that fails its rule, and every entry the rules do not name (`check-fast-` folders, loose
-// files, `.git` marks, nested worktrees), stays a human kept entry — fail closed. The
-// summary word rules are re-implemented here because the receipt judge
-// (`src/card/ready_receipt.rs`) is private and outside this card's write scope.
+// that fails its rule, and every entry the rules do not name (`.git` marks, nested
+// worktrees), stays a human kept entry — fail closed. The removal preview of an
+// ancestor-merged worktree alone (`notes`) also takes a lane's records: a loose file of
+// `target/`, a notes folder and the later receipt forms
+// (SPEC-20261222-worktree-remove-merged-records). The summary word rules are re-implemented
+// here because the receipt judge (`src/card/ready_receipt.rs`) is private and outside this
+// card's write scope.
 
 /// One recognized evidence entry of a worktree and where the apply of its plan moves it
 /// (REQ-2).
@@ -1307,8 +1310,10 @@ fn short_hash(s: &str) -> bool {
 /// the 12-hex suffix of the receipt folder: one line, first word `check-affected`, a `head=`
 /// word equal to the suffix, a 12-hex `base=` word, the `result=` word last, and never
 /// `selection=lane` (a `--lane` run checks only a part — the same rule the receipt judge of
-/// `src/card/ready_receipt.rs` applies).
-fn is_receipt_summary(text: &str, head12: &str) -> bool {
+/// `src/card/ready_receipt.rs` applies). With `later`, a reused result also reads: exactly one
+/// `result=` word with only `reused_of=` and `reuse_wait=` words after it
+/// (SPEC-20261222-worktree-remove-merged-records REQ-2).
+fn is_receipt_summary(text: &str, head12: &str, later: bool) -> bool {
     let line = text.strip_suffix('\n').unwrap_or(text);
     if line.contains('\n') {
         return false;
@@ -1319,12 +1324,19 @@ fn is_receipt_summary(text: &str, head12: &str) -> bool {
     }
     let head = words.iter().find_map(|w| w.strip_prefix("head="));
     let base = words.iter().find_map(|w| w.strip_prefix("base="));
-    head == Some(head12)
-        && base.is_some_and(short_hash)
-        && words
-            .last()
-            .and_then(|w| w.strip_prefix("result="))
-            .is_some_and(|verdict| !verdict.is_empty())
+    let verdict_last = words
+        .last()
+        .and_then(|w| w.strip_prefix("result="))
+        .is_some_and(|verdict| !verdict.is_empty());
+    let reused = || {
+        crate::card::ready_receipt::result_of(&words).is_ok_and(|v| !v.is_empty())
+            && words
+                .iter()
+                .skip_while(|w| !w.starts_with("result="))
+                .skip(1)
+                .all(|w| w.starts_with("reused_of=") || w.starts_with("reuse_wait="))
+    };
+    head == Some(head12) && base.is_some_and(short_hash) && (verdict_last || (later && reused()))
 }
 
 /// The labels a `submit-<12hex>` gate log of any generation may carry
@@ -1359,8 +1371,11 @@ fn is_submit_gate_log(name: &str) -> bool {
 /// digits, underscores; the writer maps `:` and `/` to `_`), the `summary.txt` the word
 /// rules read, the optional `heavy-slot.log` and `flaky.txt`, and the optional
 /// `windows-stand-ins/` folder. Files must be real files and the folder a real directory —
-/// no link on the way. Anything else makes the receipt folder a human entry.
-fn is_receipt_child(entry: fs::DirEntry) -> bool {
+/// no link on the way. With `later`, also the downloaded `actions-artifacts/` and
+/// `os-artifacts/` folders, the `merged-NN.log` files and a step label holding `-`
+/// (SPEC-20261222-worktree-remove-merged-records REQ-1); what those folders hold is the
+/// caller's walk ([`receipt_folder`]). Anything else makes the receipt folder a human entry.
+fn is_receipt_child(entry: fs::DirEntry, later: bool) -> bool {
     let path = entry.path();
     let real = |file: bool| {
         fs::symlink_metadata(&path).is_ok_and(|m| if file { m.is_file() } else { m.is_dir() })
@@ -1377,19 +1392,50 @@ fn is_receipt_child(entry: fs::DirEntry) -> bool {
     if name == "windows-stand-ins" {
         return real(false);
     }
+    if later && (name == "actions-artifacts" || name == "os-artifacts") {
+        return real(false);
+    }
     let Some(step) = name.strip_suffix(".log") else {
         return false;
     };
     let Some((num, label)) = step.split_once('-') else {
         return false;
     };
-    num.len() == 2
-        && num.bytes().all(|b| b.is_ascii_digit())
+    let two_digits = |n: &str| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit());
+    if later && num == "merged" {
+        return two_digits(label) && real(true);
+    }
+    two_digits(num)
         && !label.is_empty()
-        && label
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+        && label.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || b == b'_'
+                || b == b'.'
+                || (later && b == b'-')
+        })
         && real(true)
+}
+
+/// Whether the `check-affected-<head12>` folder `dir` is a receipt: a summary of its head, or
+/// for a folder without one a head on the integration line, and only receipt entries. `later`
+/// reads the forms of SPEC-20261222-worktree-remove-merged-records too.
+fn receipt_folder(dir: &Path, head12: &str, primary: &Path, tip: &str, later: bool) -> bool {
+    let summary = dir.join("summary.txt");
+    if fs::symlink_metadata(&summary).is_ok_and(|m| m.is_file()) {
+        let Ok(bytes) = fs::read(&summary) else {
+            return false;
+        };
+        if !is_receipt_summary(&String::from_utf8_lossy(&bytes), head12, later) {
+            return false;
+        }
+    } else if merged(primary, head12, tip) != Some(true) {
+        // An earlier generation wrote no summary: the head the folder names must be on the
+        // integration line, where its checked work is, and no other record is read
+        // (SPEC-20261221-gc-plan-merged-clean REQ-4).
+        return false;
+    }
+    fs::read_dir(dir).is_ok_and(|rd| rd.flatten().all(|e| is_receipt_child(e, later)))
 }
 
 /// The record one kept entry carries, or `None` when it stays a human kept entry (REQ-1,
@@ -1397,7 +1443,9 @@ fn is_receipt_child(entry: fs::DirEntry) -> bool {
 /// `audit-<name>` folder by a real `findings.json` that parses to the review-check schema
 /// (`schema_version` 1, a `findings` array); a `submit-<12hex>` folder when its commit is an
 /// ancestor of the integration `tip` and the folder holds exactly the five gate logs.
-/// `primary` is the primary checkout, for that ancestor test ([`merged`]).
+/// `primary` is the primary checkout, for that ancestor test ([`merged`]). With `notes`, a
+/// regular file directly in `target/`, a folder of plain files and an `audit-` folder without
+/// `findings.json` are a lane's notes. Nothing is read through a linked `target`.
 fn evidence_kind(
     wt: &Path,
     rel: &str,
@@ -1409,43 +1457,51 @@ fn evidence_kind(
     if name.contains('/') {
         return None; // preserved `target/` entries are direct children; a deeper path is human
     }
-    let dir = wt.join("target").join(name);
-    // The entry itself is a real directory: a link (or a loose file of the same name) is
-    // never recognized, so a plan never reads through one.
-    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+    // A `.git` mark is never a record, whether it is a file or a folder.
+    if name.eq_ignore_ascii_case(".git") {
+        return None;
+    }
+    let target = wt.join("target");
+    if !fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    let dir = target.join(name);
+    // A link or a special file is never recognized, so a plan never reads through one. A loose
+    // file is a record only for the removal preview.
+    let meta = fs::symlink_metadata(&dir).ok()?;
+    if meta.is_file() {
+        return notes.then_some("lane_notes");
+    }
+    if !meta.is_dir() {
         return None;
     }
     if let Some(head12) = name.strip_prefix("check-affected-") {
         if !short_hash(head12) {
             return None;
         }
-        let summary = dir.join("summary.txt");
-        if fs::symlink_metadata(&summary).is_ok_and(|m| m.is_file()) {
-            let bytes = fs::read(&summary).ok()?;
-            let text = String::from_utf8_lossy(&bytes);
-            if !is_receipt_summary(&text, head12) {
-                return None;
-            }
-        } else if merged(primary, head12, tip) != Some(true) {
-            // An earlier generation wrote no summary: the head the folder names must be on the
-            // integration line, where its checked work is, and no other record is read
-            // (SPEC-20261221-gc-plan-merged-clean REQ-4).
-            return None;
-        }
-        fs::read_dir(&dir)
-            .ok()?
-            .flatten()
-            .all(is_receipt_child)
-            .then_some("check_affected")
+        // A folder that needs a later form is walked whole: a link, a special file or a
+        // `.git` entry anywhere in it keeps it.
+        (receipt_folder(&dir, head12, primary, tip, false)
+            || (notes
+                && receipt_folder(&dir, head12, primary, tip, true)
+                && lane_notes_folder(&dir)))
+        .then_some("check_affected")
     } else if name.starts_with("audit-") {
         let findings = dir.join("findings.json");
-        if !fs::symlink_metadata(&findings).is_ok_and(|m| m.is_file()) {
-            return None;
+        match fs::symlink_metadata(&findings) {
+            Ok(m) if m.is_file() => {
+                let parsed: Value = serde_json::from_slice(&fs::read(&findings).ok()?).ok()?;
+                let schema = parsed.get("schema_version").and_then(Value::as_u64);
+                (schema == Some(1)
+                    && parsed.get("findings").is_some_and(Value::is_array)
+                    && (!notes || lane_notes_folder(&dir)))
+                .then_some("audit")
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (notes && lane_notes_folder(&dir)).then_some("lane_notes")
+            }
+            _ => None,
         }
-        let parsed: Value = serde_json::from_slice(&fs::read(&findings).ok()?).ok()?;
-        let schema = parsed.get("schema_version").and_then(Value::as_u64);
-        (schema == Some(1) && parsed.get("findings").is_some_and(Value::is_array))
-            .then_some("audit")
     } else if let Some(head12) = name.strip_prefix("submit-") {
         if !short_hash(head12) || merged(primary, head12, tip) != Some(true) {
             return None;
@@ -1513,8 +1569,18 @@ fn evidence_moves(
 ) -> Option<Vec<EvidenceMove>> {
     let reports = reports?;
     let folder = wt.file_name()?.to_str()?;
+    // Moving a file git tracks would leave the worktree changed, so one keeps it. An unread
+    // index keeps it too.
+    let tracked = if notes {
+        git_out(wt, &["ls-files", "-z", "--", "target"])?
+    } else {
+        String::new()
+    };
     let mut out = Vec::with_capacity(kept.len());
     for rel in kept {
+        if tracked.split('\0').any(|t| Path::new(t).starts_with(rel)) {
+            return None;
+        }
         let kind = evidence_kind(wt, rel, primary, tip, notes)?;
         let destination = reports.join("worktree-evidence").join(folder).join(rel);
         out.push(EvidenceMove {
@@ -2685,9 +2751,9 @@ fn move_evidence(wt: &Path, moves: &[&Value]) -> std::result::Result<(), String>
     Ok(())
 }
 
-/// Moves one evidence entry (a `target/` folder of `wt`) to `destination`: every regular file
-/// hard-linked when possible, else copied `create_new` 0600, under destination folders made
-/// private (0700); an existing destination name refuses the whole entry before anything is
+/// Moves one evidence entry (a `target/` folder or loose file of `wt`) to `destination`: every
+/// regular file hard-linked when possible, else copied `create_new` 0600, under destination
+/// folders made private (0700); an existing destination name refuses the whole entry before anything is
 /// written for it; a source file goes only after the destination holds the same bytes; and
 /// the emptied source tree is taken down so a worktree whose removal still fails re-plans as
 /// a plain `remove` candidate (REQ-3). The rules are the verified move of
@@ -2715,8 +2781,18 @@ fn move_evidence_entry(
         ));
     }
     let entry = wt.join(rel);
-    if !fs::symlink_metadata(&entry).is_ok_and(|m| m.is_dir()) {
-        return Err(format!("{} is gone or no folder", entry.display()));
+    let gone = || format!("{} is gone or no file or folder", entry.display());
+    let meta = fs::symlink_metadata(&entry).map_err(|_| gone())?;
+    if meta.is_file() {
+        if let Some(parent) = destination.parent() {
+            create_private_dirs(parent)?;
+        }
+        return move_one_report(&entry, destination)?
+            .then_some(())
+            .ok_or_else(|| format!("destination name exists: {}", destination.display()));
+    }
+    if !meta.is_dir() {
+        return Err(gone());
     }
     let (mut files, mut dirs) = (Vec::new(), Vec::new());
     entry_files(&entry, &mut files, &mut dirs)?;

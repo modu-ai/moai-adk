@@ -1755,6 +1755,112 @@ fn the_dangerous_path_runs_for_real_and_keeps_what_the_guards_name() {
     }
 }
 
+// SPEC-20261222-worktree-remove-merged-records AC-6 (REQ-6, REQ-7, REQ-12): the machine's own
+// process table. The loose-file worktree goes with its records at the destination; a held-open
+// record, a reservation, the current directory and a link each keep theirs.
+#[test]
+fn the_dangerous_path_of_loose_records_runs_for_real() {
+    let fx = fixture();
+    let outside = outside_file(&fx, "note.md");
+    let records = [
+        "target/note.md",
+        "target/run.log",
+        "target/audit-q/clippy.log",
+    ];
+    let made = |name: &str| {
+        let wt = fx.landed_with_build(name);
+        put_files(&wt, &records, 30);
+        wt
+    };
+    let removed = made("loose-removed");
+    let held = made("loose-held");
+    let reserved = made("loose-reserved");
+    let cwd = made("loose-cwd");
+    let linked = made("loose-linked");
+    std::os::unix::fs::symlink(&outside, linked.join("target/away")).unwrap();
+    old_link(&linked.join("target/away"));
+    for wt in [&removed, &held, &reserved, &cwd, &linked] {
+        age(wt, 30);
+    }
+    // A live child holds a record of `held` open; another has `cwd` as its working directory.
+    let _opener = Child(
+        Command::new("sh")
+            .args(["-c", "exec 3<\"$1\"; exec sleep 120", "sh"])
+            .arg(held.join("target/run.log"))
+            .spawn()
+            .expect("spawn the opener"),
+    );
+    let _worker = Child(
+        Command::new("sleep")
+            .arg("120")
+            .current_dir(&cwd)
+            .spawn()
+            .expect("spawn the worker"),
+    );
+    fx.take(&["--worktree", reserved.to_str().unwrap()]);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let at = now().to_string();
+    let project = fx.project.to_str().unwrap();
+    let planned = fx.moai_real(&[
+        "worktree-remove-plan",
+        project,
+        "--integration-ref",
+        "integ",
+        "--now-unix",
+        &at,
+    ]);
+    assert_eq!(planned["ok"], json!(true), "{planned}");
+    let plan = planned["result"].clone();
+    println!("plan: {plan}");
+    assert_eq!(entry(&plan, &removed)["action"], json!("remove"), "{plan}");
+    for (wt, why) in [
+        (&held, "file_open_in_use"),
+        (&reserved, "live_claim"),
+        (&cwd, "process_in_use"),
+        (&linked, "ignored_files_outside_build_output"),
+    ] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{why}: {e}");
+        assert!(reasons(e).contains(&why.to_string()), "{why}: {e}");
+    }
+
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    let applied = fx.moai_real(&[
+        "worktree-remove-apply",
+        project,
+        "--integration-ref",
+        "integ",
+        "--now-unix",
+        &at,
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        "fixture-approved",
+    ]);
+    println!("apply: {applied}");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert!(!removed.exists(), "the clean worktree stayed: {applied}");
+    for rel in records {
+        assert_eq!(
+            fs::read_to_string(fx.moved_records("loose-removed").join(rel))
+                .unwrap_or_else(|e| panic!("{rel}: {e}: {applied}")),
+            "ignored\n"
+        );
+        for wt in [&held, &reserved, &cwd, &linked] {
+            assert!(
+                wt.join(rel).is_file(),
+                "{} was moved: {applied}",
+                wt.display()
+            );
+        }
+    }
+    for wt in [&held, &reserved, &cwd, &linked] {
+        assert!(fx.registered(wt), "{} lost its registration", wt.display());
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+}
+
 // ---- SPEC-20261222-worktree-remove-apply-recheck: the apply classifies as the plan did, and
 // `.` names the same project as its full path
 

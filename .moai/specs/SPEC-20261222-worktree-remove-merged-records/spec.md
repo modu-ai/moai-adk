@@ -117,4 +117,17 @@ D-1 to D-5 are the user's picks. A blank answer takes the default.
 
 ## Result
 
-not_run: 초안이에요. 승인 전이라 구현하지 않았어요.
+진행 중(2026-12-24 14:22 KST). 코드는 `src/worktree_gc.rs`에 넣었어요. 아래는 커밋 전 작업 트리에서 돌린 결과라 커밋 head의 증거가 아니에요.
+
+SPEC보다 더한 동작(둘 다 워크트리를 남기는 쪽이에요):
+
+- git이 추적하는 `target/` 파일은 옮기지 않아요. 옮기면 워크트리가 변경 상태가 돼요.
+- `target/` 바로 아래의 이름이 `.git`인 파일·폴더는 기록으로 보지 않아요.
+
+- AC-1: not met. verify exit 100(3개 중 2개 통과). 실패한 테스트는 캐시 파일 시각을 과거로 돌리지 않은 준비 버그예요. 테스트만 고쳤고 다시 돌리지 않았어요.
+- AC-2, AC-3, AC-4: verify exit 0. AC-2에 링크 `target` 테스트를 하나 더했는데 그 테스트는 아직 안 돌렸어요.
+- AC-5: not met. verify exit 100. 140개 중 91개를 돌려 90개 통과, 1개(위와 같은 테스트) 실패, 49개 not_run.
+- AC-6: 위험 경로 `the_dangerous_path_of_loose_records_runs_for_real` exit 0(임시 저장소와 임시 HOME, 기기의 프로세스 표). 로그는 워크트리의 `target/c1189/ac6.log`예요.
+- AC-7: not_run. 랜딩 뒤에 리더가 해요.
+- lib 단위 테스트(`--lib worktree_gc`): not_run. 부하를 양보하려고 컴파일 중에 멈췄어요(exit 143).
+- 뮤턴트, `check affected --card`: not_run.
