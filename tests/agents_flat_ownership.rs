@@ -7,6 +7,7 @@
 
 use moai_cli::agent_defs::{package_agents, render};
 use moai_cli::agent_install::{self, FilePlan, Plan};
+use moai_cli::screen_text::ScreenLang;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -149,7 +150,11 @@ fn choose(plan: &Plan, answers: &str, korean: bool) -> (Vec<String>, String, Str
         &agents(),
         &mut input,
         &mut out,
-        korean,
+        if korean {
+            ScreenLang::Ko
+        } else {
+            ScreenLang::En
+        },
     )
     .unwrap();
     let mut rest = String::new();

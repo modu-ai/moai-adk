@@ -84,7 +84,8 @@ AC-1~AC-8은 카드 기준 1~8과 순서대로 대응해요.
 - write: `.moai/specs/SPEC-20261225-update-screen-language/**`
 - read-only: `tests/fixtures/ui/en/**`
 - read-only: `src/ui.rs`, `src/ui_text.rs`, `src/home_style.rs`, `src/participation.rs`
-- read-only: `tests/update_command_cli.rs`, `tests/update_screen_words_cli.rs` (고치지 않고 통과해야 해요)
+- write: `tests/update_command_cli.rs` (`a_korean_setting_keeps_the_english_screens` 하나만. #2825 R1의 영어 고정을 update 화면에서 REQ-1이 대신해요)
+- read-only: `tests/update_screen_words_cli.rs` (고치지 않고 통과해야 해요)
 - forbidden: `src/main.rs`
 - forbidden: `src/session.rs`, `src/model_effort_settings.rs`
 - forbidden: `tests/model_effort_questions.rs`, `tests/update_model_pick.rs`, `tests/role_models_config.rs`

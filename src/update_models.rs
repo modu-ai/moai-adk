@@ -11,6 +11,7 @@
 use crate::key_vault;
 use crate::model_effort_questions::{self as questions, Change, Outcome, Plan};
 use crate::model_effort_settings::{self as settings, Choice, TOOLS};
+use crate::screen_text::{self as tr, ScreenLang};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -139,12 +140,20 @@ fn unchanged(plan: &Plan) -> bool {
             .is_none_or(|a| a.from.as_deref() == Some(a.to.as_str()))
 }
 
+/// The language of the model step's sentences: the run's screen language, English without one.
+fn question_lang() -> ScreenLang {
+    tr::run_lang().unwrap_or(ScreenLang::En)
+}
+
 fn preview<W: Write>(out: &mut W, plan: &Plan, alias: Option<bool>) -> std::io::Result<()> {
-    writeln!(out, "Model settings that would be saved:")?;
+    let lang = question_lang();
+    let nothing = tr::PREVIEW_NOTHING_SAVED.in_lang(lang);
+    writeln!(out, "{}", tr::PREVIEW_HEAD.in_lang(lang))?;
     for c in &plan.changes {
-        let from = c.from.as_ref().map_or("nothing saved".to_string(), |f| {
-            format!("{} {}", f.model, f.effort)
-        });
+        let from = c
+            .from
+            .as_ref()
+            .map_or(nothing.to_string(), |f| format!("{} {}", f.model, f.effort));
         writeln!(
             out,
             "  {} {}: {from} -> {} {}",
@@ -152,34 +161,36 @@ fn preview<W: Write>(out: &mut W, plan: &Plan, alias: Option<bool>) -> std::io::
         )?;
     }
     if let Some(access) = &plan.access {
+        let from = access.from.as_deref().unwrap_or(nothing);
         writeln!(
             out,
-            "  permission mode of `moai cc`: {} -> {}",
-            access.from.as_deref().unwrap_or("nothing saved"),
-            access.to
+            "{}",
+            tr::PREVIEW_ACCESS.fill(lang, &[("from", from), ("to", &access.to)])
         )?;
     }
     for path in &plan.replaced {
-        writeln!(
-            out,
-            "  the single entry becomes a leader and an agent entry: {path}"
-        )?;
+        writeln!(out, "{}", tr::PREVIEW_SPLIT.fill(lang, &[("path", path)]))?;
     }
     if let Some(pin) = alias {
+        let value = if pin {
+            tr::PREVIEW_ALIAS_FOLLOW
+        } else {
+            tr::PREVIEW_ALIAS_DEFAULT
+        };
         writeln!(
             out,
-            "  glm model aliases (opus, sonnet, haiku, fable): {}",
-            if pin {
-                "follow the launch model"
-            } else {
-                "keep the default table"
-            }
+            "{}",
+            tr::PREVIEW_ALIASES.fill(lang, &[("value", value.in_lang(lang))])
         )?;
     }
     for path in &plan.kept_unsupported {
-        writeln!(out, "  saved but not supported, kept unchanged: {path}")?;
+        writeln!(
+            out,
+            "{}",
+            tr::PREVIEW_UNSUPPORTED_KEPT.fill(lang, &[("path", path)])
+        )?;
     }
-    write!(out, "Save these model settings? [y/N] ")?;
+    write!(out, "{}", tr::PREVIEW_SAVE.in_lang(lang))?;
     out.flush()
 }
 
@@ -317,12 +328,10 @@ fn ask_alias_pin<R: BufRead, W: Write>(
     saved: Option<bool>,
 ) -> std::io::Result<AliasAnswer> {
     let question = match saved {
-        Some(true) => {
-            "Keep the glm model aliases (opus, sonnet, haiku, fable) pinned to the launch model? [Y/n] "
-        }
-        _ => "Pin the glm model aliases (opus, sonnet, haiku, fable) to the launch model? [y/N] ",
+        Some(true) => tr::ALIAS_KEEP_PINNED,
+        _ => tr::ALIAS_PIN,
     };
-    write!(out, "{question}")?;
+    write!(out, "{}", question.in_lang(question_lang()))?;
     out.flush()?;
     let line = match questions::read_line_bounded(input) {
         Ok(Some(line)) => line,
@@ -605,8 +614,17 @@ pub fn config_models(
         if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
             return Err("--ask needs a terminal".into());
         }
+        // SPEC-20261225-update-screen-language REQ-8: the questions speak the screen language,
+        // for as long as they are asked; quiet output keeps its bytes (REQ-3). The JSON on
+        // stdout stays English.
+        let mode = crate::ui_summary::output_mode(std::env::var_os("MOAI_OUTPUT").as_deref());
+        if mode != crate::ui_summary::OutputMode::Quiet {
+            crate::update_tux::set_run_language(home);
+        }
         let stdin = std::io::stdin();
-        return Ok(stage(home, &mut stdin.lock(), &mut std::io::stderr()));
+        let asked = stage(home, &mut stdin.lock(), &mut std::io::stderr());
+        tr::clear_run_lang();
+        return Ok(asked);
     }
     if tool.is_none() && leader.is_none() && agent.is_none() {
         return models_shown(home);

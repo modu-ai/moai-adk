@@ -132,16 +132,28 @@ fn the_keys_rows_are_one_plain_line_each() {
     changes["keys"] = keys;
     for lang in [Lang::En, Lang::Ko] {
         let v = view(lang, Look::Plain, 100, None);
-        let (import, keep) = if lang == Lang::Ko {
-            ("금고로 가져오기(원본 유지)", "그대로 둠")
+        // A row's reason is a state sentence moai wrote, so the Korean screen shows it in Korean
+        // (SPEC-20261225-update-screen-language REQ-6).
+        let (import, keep, other, unknown) = if lang == Lang::Ko {
+            (
+                "금고로 가져오기(원본 유지)",
+                "그대로 둠",
+                "다른 glm 파일을 가져와요",
+                "알 수 없는 제공자예요. glm만 가져와요",
+            )
         } else {
-            ("import into the vault (original kept)", "keep")
+            (
+                "import into the vault (original kept)",
+                "keep",
+                "another glm file is imported",
+                "unknown provider: only glm is imported",
+            )
         };
         let q = question(&changes, &v);
         for want in [
             format!("glm .moai/.env.glm — {import}"),
-            format!("glm .moai-cli/.env.glm — {keep}: another glm file is imported"),
-            format!("openai .moai/.env.openai — {keep}: unknown provider: only glm is imported"),
+            format!("glm .moai-cli/.env.glm — {keep}: {other}"),
+            format!("openai .moai/.env.openai — {keep}: {unknown}"),
         ] {
             let lines: Vec<&str> = q.lines().filter(|l| l.contains(&want)).collect();
             assert_eq!(lines.len(), 1, "{want}: {q}");
@@ -1289,8 +1301,15 @@ fn the_waiting_notice_names_the_flow_file_once_per_real_file() {
             text.contains("~/.claude/rules/moai-flow.md"),
             "{lang:?}: the waiting notice names the flow file's folded path: {text}"
         );
+        // The waiting note is a state sentence, shown in the screen language
+        // (SPEC-20261225-update-screen-language REQ-6).
+        let waits = if lang == Lang::Ko {
+            "기다려요"
+        } else {
+            "waits"
+        };
         assert!(
-            text.contains("waits"),
+            text.contains(waits),
             "{lang:?}: the waiting wording stays: {text}"
         );
         assert_eq!(

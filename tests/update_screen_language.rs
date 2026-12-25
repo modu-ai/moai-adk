@@ -134,6 +134,24 @@ mod terminal {
             project
         }
 
+        /// `moai <args>` in a Korean Claude Code session with stdin and stdout on a terminal
+        /// and stderr a pipe, so a skipped question says its hint on the pipe.
+        pub fn with_stderr_piped(&self, args: &[&str]) -> common::pty::Screen {
+            common::pty::Terminal::new(&self.exe)
+                .args(args)
+                .cwd(&self.home)
+                .env("PATH", common::git::path_env())
+                .env("HOME", &self.home)
+                .env("LC_ALL", "C")
+                .env("TERM", "xterm-256color")
+                .env("NO_COLOR", "1")
+                .env("MOAI_AUTO_UPDATE", "0")
+                .env("MOAI_LANG", "ko")
+                .env("CLAUDECODE", "1")
+                .stderr_not_a_terminal()
+                .run()
+        }
+
         fn command(&self, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Command {
             let mut cmd = Command::new(&self.exe);
             cmd.args(args)
@@ -459,6 +477,19 @@ fn errors_and_help_stay_english_under_moai_lang_ko() {
         assert!(korean_text.contains(words), "{args:?}: {korean_text}");
         assert!(!has_cjk(&korean_text), "{args:?}: {korean_text}");
     }
+}
+
+/// REQ-3: a stream that is not a terminal keeps its bytes while the screen on the other stream
+/// is Korean; the skipped-question hint on a piped stderr stays English.
+#[cfg(unix)]
+#[test]
+fn a_piped_stderr_stays_english_beside_a_korean_screen() {
+    use terminal::*;
+    let world = World::new(Package::Bare);
+    let ran = world.with_stderr_piped(&["update"]);
+    assert!(has_cjk(&ran.text), "no Korean screen:\n{}", ran.text);
+    assert!(ran.stderr.contains("skipped a question"), "{}", ran.stderr);
+    assert!(!has_cjk(&ran.stderr), "{}", ran.stderr);
 }
 
 /// AC-5 (REQ-5): the permission question offers `auto` (the default) and `full` in four

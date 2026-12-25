@@ -2,9 +2,9 @@
 //! the check row, the candidates with the pick command, and the result of the tidy step. A line
 //! with a path or a command is never wrapped or cut, so it can be copied whole.
 
-use super::{count, row, w, Mark, Out, Row, W};
+use super::{count, row, Mark, Out, Row};
+use crate::screen_text::{self as tr, ScreenLang};
 use crate::ui::{visible, Token};
-use crate::ui_text::Lang;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -59,7 +59,7 @@ fn item_project(i: &Value) -> Option<String> {
 /// kept, each item counted once. The row names the scope the plan measures (REQ-7, D-6).
 /// Information only: its mark never counts as an open row, and the all-up-to-date screen shows
 /// it too.
-pub(super) fn check_row(v: &Value, lang: Lang) -> Option<Row> {
+pub(super) fn check_row(v: &Value, lang: ScreenLang) -> Option<Row> {
     let t = pending(v)?;
     let (mut archive, mut delete, mut held, mut kept) = (0, 0, 0, 0);
     for i in items(t) {
@@ -72,31 +72,21 @@ pub(super) fn check_row(v: &Value, lang: Lang) -> Option<Row> {
             _ => delete += 1,
         }
     }
-    let scope = if lang == Lang::Ko {
-        "~/.moai (모든 프로젝트)"
-    } else {
-        "~/.moai (all projects)"
-    };
-    let mut text = if lang == Lang::Ko {
-        format!(
-            "{scope}: 보관 {} · 삭제 {} · 보류 {} · 유지 {}",
-            count(lang, archive),
-            count(lang, delete),
-            count(lang, held),
-            count(lang, kept)
-        )
-    } else {
-        format!("{scope}: {archive} to archive · {delete} to delete · {held} held · {kept} kept")
-    };
+    let mut text = tr::TIDY_COUNTS.fill(
+        lang,
+        &[
+            ("scope", tr::TIDY_SCOPE_ALL.in_lang(lang)),
+            ("archive", &archive.to_string()),
+            ("delete", &delete.to_string()),
+            ("held", &held.to_string()),
+            ("kept", &kept.to_string()),
+        ],
+    );
     // REQ-4 (SPEC-20261204-update-progress-tidy): the scan stopped at its limit, so the
     // counts are what the walk reached; the row says so instead of passing them off as the
     // whole state folder.
     if t["partial"].as_bool() == Some(true) {
-        text.push_str(if lang == Lang::Ko {
-            " · 일부만 훑었어요"
-        } else {
-            " · partly scanned"
-        });
+        text.push_str(tr::TIDY_PARTLY_SCANNED.in_lang(lang));
     }
     Some(row(Mark::Skip, "tidy".into(), text))
 }
@@ -115,13 +105,9 @@ impl Out<'_> {
         if candidates.is_empty() {
             return;
         }
-        let ko = self.lang() == Lang::Ko;
+        let lang = self.lang();
         self.blank();
-        self.info(if ko {
-            "tidy가 보관하거나 지울 수 있는 항목:"
-        } else {
-            "what tidy can archive or delete:"
-        });
+        self.said(Token::Info, tr::TIDY_CANDIDATES.in_lang(lang));
         // REQ-5 (SPEC-20261204-update-progress-tidy): the first few candidates as rows, then
         // one per-project totals line for the rest, never every candidate.
         let rest = candidates.len().saturating_sub(SHOWN_CANDIDATES);
@@ -129,24 +115,15 @@ impl Out<'_> {
             let mut line = format!(
                 "  {} · {} · {} B",
                 visible(i["path"].as_str().unwrap_or("")),
-                visible(i["action"].as_str().unwrap_or("")),
+                visible(&action_word(i["action"].as_str().unwrap_or(""), lang)),
                 i["bytes"].as_u64().unwrap_or(0)
             );
             // REQ-8: the candidate's row names the project its file belongs to.
             if let Some(project) = item_project(i) {
-                let label = if ko {
-                    format!(" · 프로젝트 {project}")
-                } else {
-                    format!(" · project {project}")
-                };
-                line.push_str(&label);
+                line.push_str(&tr::TIDY_PROJECT_TAG.fill(lang, &[("project", &project)]));
             }
             if i["held"].is_string() {
-                line.push_str(if ko {
-                    " · 24시간 안에 바뀜"
-                } else {
-                    " · changed in the last 24 hours"
-                });
+                line.push_str(tr::TIDY_RECENT.in_lang(lang));
             }
             self.buf.push_str(&line);
             self.buf.push('\n');
@@ -165,26 +142,22 @@ impl Out<'_> {
                 g.2 += i["bytes"].as_u64().unwrap_or(0);
             }
             let ellipsis = if self.p().unicode { "…" } else { "..." };
-            let head = crate::ui_text::fill(
-                crate::ui_text::Msg::MoreRows,
-                self.lang(),
+            let head = tr::MORE_ROWS.fill(
+                lang,
                 &[("ellipsis", ellipsis), ("count", &rest.to_string())],
             );
             let parts: Vec<String> = groups
                 .into_iter()
                 .map(|(label, (is_project, n, bytes))| {
-                    let name = if is_project && ko {
-                        format!("프로젝트 {label}")
-                    } else if is_project {
-                        format!("project {label}")
+                    let name = if is_project {
+                        tr::TIDY_PROJECT_GROUP.fill(lang, &[("label", &label)])
                     } else {
                         label
                     };
-                    format!("{} {} · {} B", name, count(self.lang(), n), bytes)
+                    format!("{} {} · {} B", name, count(lang, n), bytes)
                 })
                 .collect();
-            let line = format!("  {head}: {}\n", parts.join(", "));
-            self.buf.push_str(&line);
+            self.indented(&format!("{head}: {}", parts.join(", ")));
         }
         let Some(command) = t["confirm_with"]
             .as_str()
@@ -193,19 +166,11 @@ impl Out<'_> {
             // REQ-5 (SPEC-20261207-update-tidy-stable): a partial walk has no digest to
             // confirm, so the reason stands where the command would be.
             if t["partial"].as_bool() == Some(true) {
-                self.info(if ko {
-                    "일부만 훑어서 이 목록은 확인할 수 없어요. 기계가 한가할 때 미리보기를 다시 해 주세요."
-                } else {
-                    "the walk reached only part of the folder, so this list cannot be confirmed; preview again when the machine is idle."
-                });
+                self.said(Token::Info, tr::TIDY_UNCONFIRMABLE.in_lang(lang));
             }
             return;
         };
-        self.info(if ko {
-            "고른 항목만 따로 실행해요(항목마다 --tidy-pick 하나씩):"
-        } else {
-            "the items you pick are run on their own (one --tidy-pick each):"
-        });
+        self.said(Token::Info, tr::TIDY_PICK.in_lang(lang));
         let line = format!("  {}\n", self.p().paint(Token::Code, &visible(command)));
         self.buf.push_str(&line);
     }
@@ -219,28 +184,13 @@ impl Out<'_> {
             return;
         }
         let lang = self.lang();
-        let ko = lang == Lang::Ko;
         let (mark, head) = match r["state"].as_str() {
-            Some("committed") => (Mark::Ok, if ko { "tidy 완료" } else { "Tidy done" }),
-            Some("partial") => (
-                Mark::Warn,
-                if ko {
-                    "tidy 일부만 완료"
-                } else {
-                    "Tidy partly done"
-                },
-            ),
-            _ => (
-                Mark::Error,
-                if ko {
-                    "tidy 실패"
-                } else {
-                    "Tidy did not finish"
-                },
-            ),
+            Some("committed") => (Mark::Ok, tr::TIDY_DONE),
+            Some("partial") => (Mark::Warn, tr::TIDY_PARTLY_DONE),
+            _ => (Mark::Error, tr::TIDY_NOT_FINISHED),
         };
         self.blank();
-        self.status(mark, head);
+        self.status(mark, head.in_lang(lang));
         // A message can name a path: its own line, never wrapped.
         if let Some(message) = r["message"].as_str() {
             self.buf.push_str(&format!("  {}\n", visible(message)));
@@ -249,7 +199,7 @@ impl Out<'_> {
             let mut line = format!(
                 "  {} · {}",
                 visible(i["path"].as_str().unwrap_or("")),
-                visible(i["state"].as_str().unwrap_or(""))
+                visible(&state_word(i["state"].as_str().unwrap_or(""), lang))
             );
             if let Some(reason) = i["reason"].as_str() {
                 line.push_str(&format!(" · {}", visible(reason)));
@@ -258,14 +208,7 @@ impl Out<'_> {
             self.buf.push('\n');
         }
         if r["receipt"].as_str() == Some("not_written") {
-            self.status(
-                Mark::Warn,
-                if ko {
-                    "tidy receipt 파일을 쓰지 못했어요"
-                } else {
-                    "The tidy receipt file was not written"
-                },
-            );
+            self.status(Mark::Warn, tr::TIDY_NO_RECEIPT.in_lang(lang));
         }
         let Some(command) = v["revert"]["tidy"].as_str().filter(|_| with_revert) else {
             return;
@@ -274,18 +217,35 @@ impl Out<'_> {
         let line = format!(
             "  {} {}\n",
             self.p()
-                .paint(Token::Muted, &format!("{}:", w(lang, W::Revert))),
+                .paint(Token::Muted, &format!("{}:", tr::REVERT.in_lang(lang))),
             self.p().paint(Token::Code, &visible(&command))
         );
         self.buf.push_str(&line);
         if command.contains("<reference>") {
-            self.muted(w(lang, W::ReferenceNote));
+            self.muted(tr::REFERENCE_NOTE.in_lang(lang));
         }
     }
+}
 
-    /// One line of the information mark and a sentence of ours.
-    fn info(&mut self, text: &str) {
-        let line = format!("{} {text}\n", self.p().mark(Token::Info));
-        self.buf.push_str(&line);
-    }
+/// The word of a candidate's action; an unrecognised one stays as it is.
+fn action_word(action: &str, lang: ScreenLang) -> String {
+    let word = match action {
+        "archive" => tr::TIDY_ARCHIVE,
+        "delete" => tr::TIDY_DELETE,
+        other => return other.to_string(),
+    };
+    word.in_lang(lang).to_string()
+}
+
+/// The word of a result item's state; an unrecognised one stays as it is.
+fn state_word(state: &str, lang: ScreenLang) -> String {
+    let word = match state {
+        "archived" => tr::TIDY_ARCHIVED,
+        "deleted" => tr::TIDY_DELETED,
+        "skipped" => tr::SKIPPED,
+        "kept" => tr::KEEP,
+        "failed" => tr::TIDY_ITEM_FAILED,
+        other => return other.to_string(),
+    };
+    word.in_lang(lang).to_string()
 }
