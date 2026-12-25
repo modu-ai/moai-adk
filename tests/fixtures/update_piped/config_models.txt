@@ -1,0 +1,7 @@
+exit: 0
+--- stdout: 499 bytes
+{"protocol_version":1,"operation":"config.models","ok":true,"result":{"state":"ok","values":[{"tool":"claude","role":"leader","model":"claude-opus-5-5","effort":"high","source":"saved_role"},{"tool":"claude","role":"agent","model":"claude-sonnet-5-5","effort":"low","source":"saved_role"},{"tool":"glm","role":"leader","model":"zai/glm-5.4[1m]","effort":"high","source":"saved_role"},{"tool":"glm","role":"agent","model":"zai/glm-5.3-flash","effort":"low","source":"saved_role"}],"unsupported":[]}}
+
+--- stderr: 0 bytes
+
+--- end
