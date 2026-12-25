@@ -179,6 +179,7 @@ pub mod review_names;
 pub mod run;
 pub mod scope;
 pub mod scopes;
+pub mod screen_text;
 pub mod search;
 pub mod secret_deny;
 pub mod self_audit;

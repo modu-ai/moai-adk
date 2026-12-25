@@ -1,8 +1,11 @@
 //! #2894 U-3 and U-6: the human `moai update` screens, drawn from saved `update.run` results
 //! (`tests/fixtures/update_tux/*.json`, taken from a temporary HOME and with the paths fixed),
 //! compared with `tests/fixtures/ui/{en,ko}/update-*.golden`. Regenerate the goldens with
-//! `MOAI_UPDATE_GOLDEN_WRITE=1 cargo test --test update_tux_golden` and review the diff.
+//! `MOAI_UPDATE_GOLDEN_WRITE=1 cargo test --test update_tux_golden` and review the diff. The
+//! screens in Japanese and Chinese (SPEC-20261225-update-screen-language) are kept the same way
+//! under `ja` and `zh`.
 
+use moai_cli::screen_text::{clear_run_lang, set_run_lang, ScreenLang};
 use moai_cli::state_root::MOAI_DIR;
 use moai_cli::ui::Painter;
 use moai_cli::ui_text::Lang;
@@ -370,6 +373,131 @@ fn the_update_screens_match_their_goldens() {
         &question(&changes, &view(Lang::En, Look::Ascii, 40, None)),
         40,
     );
+}
+
+/// Whether `line` may be wider than `width`: it keeps a command or a path whole.
+fn keeps_whole(line: &str, width: usize) -> bool {
+    let shown = strip_ansi(line);
+    let start = shown.trim_start();
+    let indent = shown.len() - start.len();
+    start.starts_with("moai ")
+        || start.starts_with("cd ")
+        || (shown.contains("moai ") && shown.contains(" --"))
+        || start
+            .split(|c: char| c.is_whitespace() || !c.is_ascii())
+            .any(|token| token.contains('/') && indent + token.len() > width)
+}
+
+/// The display column where the text of a marked row (`  <mark> <label>  <text>`) starts.
+fn text_column(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix("  ")?;
+    let mut chars = rest.chars();
+    let mark = chars.next()?;
+    if mark.is_alphanumeric() || mark == ' ' || chars.next() != Some(' ') {
+        return None;
+    }
+    let label_at = 2 + mark.len_utf8() + 1;
+    let after = &line[label_at..];
+    let gap = after.find("  ")?;
+    let text_at = label_at + gap + (after[gap..].len() - after[gap..].trim_start().len());
+    Some(UnicodeWidthStr::width(&line[..text_at]))
+}
+
+/// The rows of one block start their text in the same column, counted in cells.
+fn assert_label_columns(text: &str, case: &str) {
+    let mut column = None;
+    for line in text.lines() {
+        let line = strip_ansi(line).replace('\u{a0}', " ");
+        match text_column(&line) {
+            Some(here) => {
+                assert_eq!(
+                    *column.get_or_insert(here),
+                    here,
+                    "{case}: {line:?}\n{text}"
+                )
+            }
+            // A wrapped row's next line is indented past the label; it keeps the block.
+            None if line.starts_with("      ") => {}
+            None => column = None,
+        }
+    }
+}
+
+/// SPEC-20261225-update-screen-language AC-7 (REQ-9): the preview, the up-to-date, the applied
+/// and the blocked screens of the four languages at 80 and 40 columns. The run's language picks
+/// the words, the goldens hold the screens, and no Korean, Japanese or Chinese line is wider
+/// than the screen but a command or path kept whole. The English goldens are only compared,
+/// never written here.
+#[test]
+fn the_screens_of_four_languages_match_their_goldens_within_width() {
+    let changes = fixture("preview-changes");
+    let latest = fixture("preview-latest");
+    let applied = fixture("applied");
+    let blocked = fixture("preview-blocked");
+    let draw = |lang: ScreenLang, which: &str, width: usize| {
+        set_run_lang(lang);
+        let v = view(Lang::En, Look::Plain, width, None);
+        let text = match which {
+            "question" => question(&changes, &v),
+            "latest" => screen(&latest, Asked::NotAsked, &v),
+            "applied" => screen(&applied, Asked::Yes, &v),
+            _ => screen(&blocked, Asked::NotAsked, &v),
+        };
+        clear_run_lang();
+        text
+    };
+    for lang in [
+        ScreenLang::Ko,
+        ScreenLang::Ja,
+        ScreenLang::Zh,
+        ScreenLang::En,
+    ] {
+        let code = lang.code();
+        for which in ["question", "latest", "applied", "blocked"] {
+            for width in [80, 40] {
+                let case = format!("{code} {which} at {width}");
+                let text = draw(lang, which, width);
+                if lang != ScreenLang::En {
+                    assert_ne!(
+                        text,
+                        draw(ScreenLang::En, which, width),
+                        "{case} is drawn in English"
+                    );
+                    for line in text.lines().filter(|l| !keeps_whole(l, width)) {
+                        let shown = strip_ansi(line);
+                        assert!(
+                            UnicodeWidthStr::width(shown.as_str()) <= width,
+                            "{case}: line wider than {width}: {shown:?}"
+                        );
+                    }
+                    if width == 80 {
+                        assert_label_columns(&text, &case);
+                    }
+                }
+                let name = match (which, width) {
+                    ("question", 80) => "question",
+                    ("question", 40) => "question-40",
+                    ("latest", 80) => "latest",
+                    ("applied", 80) => "applied",
+                    ("blocked", 40) => "blocked-40",
+                    _ => continue,
+                };
+                let path = root().join(format!("tests/fixtures/ui/{code}/update-{name}.golden"));
+                let stored = format!("{}\n", text.trim_end_matches('\n'));
+                if lang != ScreenLang::En && std::env::var_os("MOAI_UPDATE_GOLDEN_WRITE").is_some()
+                {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, &stored).unwrap();
+                }
+                assert_eq!(
+                    stored,
+                    fs::read_to_string(&path).unwrap_or_default(),
+                    "{} differs; regenerate and review",
+                    path.display()
+                );
+            }
+        }
+    }
 }
 
 /// U-6: text read from the result (a path, a reason) cannot reach the terminal as a control
