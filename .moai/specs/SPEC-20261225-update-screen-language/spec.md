@@ -82,6 +82,8 @@ AC-1~AC-8은 카드 기준 1~8과 순서대로 대응해요.
 - write: `docs-site/src/content/docs/ja/setup/update.md`
 - write: `docs-site/src/content/docs/zh/setup/update.md`
 - write: `.moai/specs/SPEC-20261225-update-screen-language/**`
+- write: `tools/repo_scans.json` (공유 파일, 새 읽기 검사 항목만 `card line-lease`로)
+- write: `tests/repo_scans_table.rs` (`update_piped_bytes_cli`의 읽기 면제 행 하나만)
 - read-only: `tests/fixtures/ui/en/**`
 - read-only: `src/ui.rs`, `src/ui_text.rs`, `src/home_style.rs`, `src/participation.rs`
 - write: `tests/update_command_cli.rs` (`a_korean_setting_keeps_the_english_screens` 하나만. #2825 R1의 영어 고정을 update 화면에서 REQ-1이 대신해요)

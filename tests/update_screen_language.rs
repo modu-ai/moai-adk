@@ -912,12 +912,25 @@ fn names_it(text: &str, word: &str) -> bool {
 /// English fallback and what stays English, in one section and with the same headings.
 #[test]
 fn the_update_page_names_the_screen_language_in_four_locales() {
-    // The locale's page, then its words for English, a pipe and an error.
+    // The locale's page, then its words for English, a pipe and an error. Each page is named in
+    // full, so tools/repo_scans.json lists these four pages and no other documentation.
     let pages = [
-        ("setup/update.md", ["English", "pipe", "error"]),
-        ("ko/setup/update.md", ["영어", "파이프", "오류"]),
-        ("ja/setup/update.md", ["英語", "パイプ", "エラー"]),
-        ("zh/setup/update.md", ["英语", "管道", "错误"]),
+        (
+            "docs-site/src/content/docs/setup/update.md",
+            ["English", "pipe", "error"],
+        ),
+        (
+            "docs-site/src/content/docs/ko/setup/update.md",
+            ["영어", "파이프", "오류"],
+        ),
+        (
+            "docs-site/src/content/docs/ja/setup/update.md",
+            ["英語", "パイプ", "エラー"],
+        ),
+        (
+            "docs-site/src/content/docs/zh/setup/update.md",
+            ["英语", "管道", "错误"],
+        ),
     ];
     let names = [
         "MOAI_LANG",
@@ -930,8 +943,7 @@ fn the_update_page_names_the_screen_language_in_four_locales() {
     ];
     let mut shapes = Vec::new();
     for (page, words) in pages {
-        let path = repository().join("docs-site/src/content/docs").join(page);
-        let source = std::fs::read_to_string(&path).unwrap();
+        let source = std::fs::read_to_string(repository().join(page)).unwrap();
         let section = source
             .split("\n## ")
             .skip(1)
