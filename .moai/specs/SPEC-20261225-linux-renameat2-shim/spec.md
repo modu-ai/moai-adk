@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261225-linux-renameat2-shim
 title: "배포하는 Linux 바이너리의 renameat2 대체 함수를 고치고, 릴리스 빌드가 그 바이너리로 홈 옮기기를 실제로 확인해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-25
 branch: spec/linux-renameat2-shim-20261225
+approval: {by: user, at: 2026-12-25, basis: "사용자 승인 2026-12-25: SPEC-20261225-linux-renameat2-shim 개정 1 그대로, 리더 채팅 AskUserQuestion 승인 (Recommended), 4.2652.1 패치에 포함", digest: "sha256:59afc5a54ef8ebce64964c8e27a62d821388bd8fcac5ea34b0c5124ca2e0ef4c"}
 ---
 
 # 배포된 Linux 바이너리가 `update --confirm-home`에서 죽지 않게 해요
@@ -100,4 +101,9 @@ NeXT `57f70accf7`에서 읽고 이 Mac에서 실행한 것(2026-12-25)이에요.
 
 ## Result
 
-아직 없어요.
+- AC-1: not_run (구현 전)
+- AC-2: not_run (구현 전)
+- AC-3: not_run (구현 전)
+- AC-4: not_run (구현 전)
+- AC-5: not_run (구현 전)
+- AC-6: not_run (구현 전)
