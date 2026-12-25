@@ -161,16 +161,23 @@ fn a_plain_session_gets_the_rename_line_and_the_short_id_fallback() {
     }
 }
 
-/// GitHub #3255: `/rename` is a local command that gives the model no turn, so the agent workflow
-/// tells the user with the rename line, in the user's conversation language, to type any line after
-/// the rename and that a session started with `moai cc -a` needs no rename.
+/// SPEC-20261223-lane-rename-follow REQ-6 to REQ-10 (GitHub #3268 item 4, after #3255):
+/// `/rename` gives the model no turn, so the session registers under the name it has, waits for
+/// the new one in the background and asks the user for no further line.
 #[test]
-fn a_plain_session_is_told_to_type_a_line_after_the_rename() {
-    assert_has(
-        WORK,
-        &package(WORK),
-        "With that line it tells the user, in the user's conversation language, to type any line after the rename, because `/rename` gives the model no turn, and that a session started with `moai cc -a` needs no rename.",
-    );
+fn a_plain_session_registers_first_and_waits_for_the_rename() {
+    let work = package(WORK);
+    for needle in [
+        "first registers under the name it has: it reads its own name from the first line of `ListAgents` and runs `moai session-register . --name <its name> --mode agent`, or, when that name is no registry name (1 to 64 of A-Z a-z 0-9 . _ -, starting with a letter or digit), says so in one line.",
+        "tells the user with it that no further line is needed and that a session started with `moai cc -a` needs no rename.",
+        "It then starts `moai session-register . --await-rename` in the background, or under Monitor where background tasks are off, and ends that turn without taking a card or running a lane-run step.",
+        "When any later turn arrives, before any other work of that turn, it stops that command, reads its name from the first line of `ListAgents` and runs `moai session-register . --name <its name> --mode agent`, which renews an entry this session already holds.",
+        "If that turn is `/moai agent` again, it stops the command and then runs this plain-session step from its start.",
+        "If it is not and the name does not start with `agent-`, go on under the name the session has and write one ledger note that says so and names the short id of its `ListAgents` row.",
+    ] {
+        assert_has(WORK, &work, needle);
+    }
+    assert!(!work.contains("to type any line after the rename"));
 }
 
 /// REQ-18: the leader is addressed by the session id of `moai session-register --show` matched to

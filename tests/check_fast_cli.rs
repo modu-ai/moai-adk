@@ -318,6 +318,67 @@ fn check_fast_refuses_a_moved_or_dirty_checkout() {
     );
 }
 
+/// A profile as the interview writes it, declaring one check.
+const DECLARING: &[u8] = b"{\"schema_version\": 2, \"project_id\": \"demo\", \
+    \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"TDD\"], \
+    \"hosts\": [\"claude\"], \"checks\": [{\"id\": \"lint\", \"command\": \"echo lint\"}]}\n";
+
+/// SPEC-20261221-declared-checks-with-rust AC-7 (REQ-11, REQ-12): with a root `Cargo.toml` and
+/// declared checks, `check fast` plans the cargo steps and no `check:*` step.
+#[test]
+#[cfg(unix)]
+fn a_mixed_repository_plans_cargo_and_no_declared_check() {
+    let fx = Fixture::new(&[(moai_cli::project_state!("project.yaml"), DECLARING)]);
+    let tools = tempfile::tempdir().unwrap();
+    let slots = slot_dir();
+    let out = tempfile::tempdir().unwrap();
+    let opts = options(tools.path(), slots.path(), out.path(), false);
+    let answer = check_fast::run(fx.root(), &fx.range(), &opts).expect("the run answers");
+    assert_eq!(
+        labels(&answer, "steps"),
+        ["diff_check", "fmt", "endline", "ledger"],
+        "{answer}"
+    );
+    assert_eq!(answer["result"], "PASS", "{answer}");
+}
+
+/// SPEC-20261221-declared-checks-with-rust AC-7 (REQ-12): a repository that only declares checks
+/// keeps its fast plan, with no cargo step and no declared step, and starts no cargo.
+#[test]
+#[cfg(unix)]
+fn a_declared_only_repository_keeps_its_fast_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git_ok(p, &["init", "-q", "-b", "main"]);
+    git_ok(p, &["config", "user.email", "t@example.invalid"]);
+    git_ok(p, &["config", "user.name", "t"]);
+    put(p, "package.json", b"{}\n");
+    put(p, moai_cli::project_state!("project.yaml"), DECLARING);
+    put(p, "src/a.ts", b"export const a = 1;\n");
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "base"]);
+    let base = git(p, &["rev-parse", "HEAD"]);
+    put(p, "src/a.ts", b"export const a = 2;\n");
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "change"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let tools = tempfile::tempdir().unwrap();
+    let slots = slot_dir();
+    let out = tempfile::tempdir().unwrap();
+    let opts = options(tools.path(), slots.path(), out.path(), false);
+    let answer = check_fast::run(p, &format!("{base}..{head}"), &opts).expect("the run answers");
+    assert_eq!(
+        labels(&answer, "steps"),
+        ["diff_check", "endline"],
+        "{answer}"
+    );
+    assert_eq!(answer["result"], "PASS", "{answer}");
+    assert!(
+        !tools.path().join("calls.log").exists(),
+        "no cargo was started"
+    );
+}
+
 /// AC-2: a file without a final newline is named; an empty file, a file with a NUL byte, a file
 /// under `templates/bundle-packs/`, a link, a file that is gone and a file that ends in a newline
 /// (or a CRLF) are not; a file that cannot be read is named as a failure of the check.

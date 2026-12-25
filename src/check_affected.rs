@@ -2436,15 +2436,38 @@ pub struct Step {
     pub report: Option<Vec<String>>,
 }
 
-/// How a repository is verified (SPEC-20261125-check-affected-non-rust).
+/// How a repository is verified (SPEC-20261125-check-affected-non-rust, and
+/// SPEC-20261221-declared-checks-with-rust for cargo beside declared checks).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stack {
-    /// A `Cargo.toml` at the top folder or a `.rs` file at the head: the cargo steps, as always.
+    /// The cargo steps and no declared check: a `Cargo.toml` at the top folder, or a `.rs` file at
+    /// the head with no declared check.
     Rust,
-    /// No Rust code, and the profile declares these checks.
+    /// A `Cargo.toml` at the top folder and these declared checks: both run.
+    RustAndDeclared(Vec<CheckEntry>),
+    /// No `Cargo.toml` at the top folder, and the profile declares these checks: only they run.
     Declared(Vec<CheckEntry>),
-    /// No Rust code and no declared check can be read; the text says why.
+    /// No cargo step and no declared check can be read; the text says why.
     Undeclared(String),
+}
+
+impl Stack {
+    /// Whether the plan holds the cargo steps.
+    pub(crate) fn has_cargo(&self) -> bool {
+        matches!(self, Stack::Rust | Stack::RustAndDeclared(_))
+    }
+
+    /// Whether the plan holds declared checks. No Rust target names them, so a caller that
+    /// narrows a run by targets has to run them anyway.
+    pub(crate) fn has_declared(&self) -> bool {
+        matches!(self, Stack::RustAndDeclared(_) | Stack::Declared(_))
+    }
+
+    /// Whether the cargo steps are all the plan verifies, so a result may stand on the Rust
+    /// toolchain and the tree alone (the reuse record and the docs-only receipt).
+    fn is_pure_rust(&self) -> bool {
+        matches!(self, Stack::Rust)
+    }
 }
 
 /// What the answer says when nothing could be verified: the result is `not_run`, never `PASS`.
@@ -2455,6 +2478,7 @@ const NOT_RUN_NEXT: &str = "declare the project's check commands as `checks` (a 
 fn stack_word(stack: &Stack) -> &'static str {
     match stack {
         Stack::Rust => "rust",
+        Stack::RustAndDeclared(_) => "rust+declared",
         Stack::Declared(_) => "declared",
         Stack::Undeclared(_) => "undeclared",
     }
@@ -2481,34 +2505,83 @@ fn not_run_note(stack: &Stack, detected: &[String]) -> serde_json::Value {
     }
 }
 
-/// Whether `head` tracks a `.rs` file. A git that cannot answer reads as `true`, so the Rust steps
-/// stay as they were.
-fn tracks_rust(root: &Path, head: &str) -> bool {
+/// Whether `head` tracks a path `wanted` accepts. A git that cannot answer reads as `true`, so the
+/// Rust steps stay and a skipped one is still named.
+fn tracks(root: &Path, head: &str, wanted: impl Fn(&str) -> bool) -> bool {
     git(root, &["ls-tree", "-r", "--name-only", "-z", head])
-        .map(|out| out.split('\0').any(|p| p.ends_with(".rs")))
+        .map(|out| out.split('\0').any(wanted))
         .unwrap_or(true)
 }
 
-/// The stack of the checkout at `root`: a `Cargo.toml` or a tracked `.rs` file makes it Rust
-/// (D-1); otherwise the profile's declared `checks`, or why there are none (D-4).
-fn read_stack(root: &Path, head: &str) -> Stack {
-    if root.join("Cargo.toml").is_file() || tracks_rust(root, head) {
-        return Stack::Rust;
-    }
-    match crate::profile::read_profile(root) {
-        Ok((profile, _)) => match profile.checks.filter(|c| !c.is_empty()) {
-            Some(checks) => Stack::Declared(checks),
-            None => Stack::Undeclared("the profile declares no `checks`".to_string()),
-        },
-        Err(e) if e == crate::profile::PROFILE_MISSING => {
-            Stack::Undeclared("the project has no profile".to_string())
-        }
-        Err(e) => Stack::Undeclared(format!("the profile cannot be read ({e})")),
-    }
+/// Whether the merge base of the range, the one its diff starts at, holds a `Cargo.toml` at the
+/// top folder. A git that cannot answer reads as `true`.
+fn base_holds_manifest(root: &Path, base: &str, head: &str) -> bool {
+    git(root, &["merge-base", base, head])
+        .and_then(|mb| {
+            git(
+                root,
+                &["ls-tree", "--name-only", mb.trim(), "--", "Cargo.toml"],
+            )
+        })
+        .map(|out| !out.trim().is_empty())
+        .unwrap_or(true)
 }
 
-/// The steps of a repository without Rust code: `git diff --check`, `bash -n` of each changed
-/// script and one heavy `sh -c` step per declared check, in the declared order (REQ-2).
+/// The stack of the checkout at `root` for the range `base`..`head`, and the summary word that
+/// names what no step verifies (SPEC-20261221-declared-checks-with-rust). The cargo steps are
+/// planned for a `Cargo.toml` at the top folder, for one the merge base held and the range deletes,
+/// and, when no check is declared, for a tracked `.rs` file (D-1). The profile's declared `checks`
+/// run beside them, or alone.
+fn read_stack(root: &Path, base: &str, head: &str) -> (Stack, Option<&'static str>) {
+    let manifest = root.join("Cargo.toml").is_file();
+    let mut unreadable = false;
+    let declared = match crate::profile::read_profile(root) {
+        Ok((profile, _)) => profile
+            .checks
+            .filter(|c| !c.is_empty())
+            .ok_or_else(|| "the profile declares no `checks`".to_string()),
+        Err(e) if e == crate::profile::PROFILE_MISSING => {
+            Err("the project has no profile".to_string())
+        }
+        Err(e) => {
+            unreadable = true;
+            Err(format!("the profile cannot be read ({e})"))
+        }
+    };
+    // @cc:careful without the merge base's manifest a range could drop its cargo steps by
+    // deleting `Cargo.toml` (REQ-8).
+    let cargo = manifest
+        || base_holds_manifest(root, base, head)
+        || (declared.is_err() && tracks(root, head, |p| p.ends_with(".rs")));
+    let stack = match (cargo, declared) {
+        (true, Ok(checks)) => Stack::RustAndDeclared(checks),
+        (true, Err(_)) => Stack::Rust,
+        (false, Ok(checks)) => Stack::Declared(checks),
+        (false, Err(why)) => Stack::Undeclared(why),
+    };
+    let note = if manifest && unreadable {
+        Some("declared=unreadable")
+    } else if matches!(stack, Stack::Declared(_))
+        && tracks(root, head, |p| {
+            p.ends_with(".rs") || p.ends_with("/Cargo.toml")
+        })
+    {
+        Some("rust=not_run")
+    } else {
+        None
+    };
+    (stack, note)
+}
+
+/// One heavy `sh -c` step per declared check, labeled `check:<id>`, in the declared order.
+fn declared_steps(checks: &[CheckEntry]) -> impl Iterator<Item = Step> + '_ {
+    checks
+        .iter()
+        .map(|c| step(&format!("check:{}", c.id), "sh", &["-c", &c.command], true))
+}
+
+/// The steps of a range that has no cargo step: `git diff --check`, `bash -n` of each changed
+/// script and the declared checks (REQ-2 of SPEC-20261125-check-affected-non-rust).
 fn other_steps(checks: &[CheckEntry], present: &[String], range: &str) -> Vec<Step> {
     let mut out = vec![step(
         "diff_check",
@@ -2524,19 +2597,13 @@ fn other_steps(checks: &[CheckEntry], present: &[String], range: &str) -> Vec<St
             false,
         ));
     }
-    for c in checks {
-        out.push(step(
-            &format!("check:{}", c.id),
-            "sh",
-            &["-c", &c.command],
-            true,
-        ));
-    }
+    out.extend(declared_steps(checks));
     out
 }
 
-/// The steps of a range for the repository's stack: [`steps_for`] for a Rust repository, the
-/// declared checks otherwise. `card` is true for a `--card` request: when the range then changes
+/// The steps of a range for the repository's stack: [`steps_for`] for a repository with cargo,
+/// followed by its declared checks when it declares any, and the declared checks alone otherwise.
+/// `card` is true for a `--card` request: when the range then changes
 /// no Rust path ([`windows::rust_path`]), the plan holds no `clippy` step and no library or binary
 /// unit tests (SPEC-20261206-cheap-checks-first REQ-7). A bare, `--lane` or `--full` request, and
 /// the landing check, pass `false` and keep every step (REQ-8).
@@ -2549,7 +2616,7 @@ pub fn plan_steps(
     card: bool,
 ) -> Vec<Step> {
     match &facts.stack {
-        Stack::Rust => {
+        Stack::Rust | Stack::RustAndDeclared(_) => {
             let names = crate_names(&facts.root);
             let rust_free = card && !facts.changed.iter().any(|p| windows::rust_path(p));
             let mut planned = steps_for(
@@ -2573,6 +2640,9 @@ pub fn plan_steps(
                 .into_iter()
                 .chain(crate::check_fast::ledger_step(facts, runner));
             planned.splice(at..at, early);
+            if let Stack::RustAndDeclared(checks) = &facts.stack {
+                planned.extend(declared_steps(checks));
+            }
             planned
         }
         Stack::Declared(checks) => other_steps(checks, &facts.present, range),
@@ -2675,22 +2745,39 @@ fn table_step(facts: &Facts) -> Option<Step> {
 /// fails, so the plan, the log and the summary of every other run stay as they were. A range that
 /// cannot be read fails the step: an unread range is not a clean one.
 pub(crate) fn trailers_step(facts: &Facts) -> Option<Step> {
+    range_trailers(facts).0
+}
+
+/// [`trailers_step`] with the summary word `from_sync=<branch>:<commits>` of the commits a synced
+/// branch's findings were not failed for (SPEC-20261224-synced-commit-trailers REQ-7), several
+/// branches joined by commas; no word when none was left out.
+fn range_trailers(facts: &Facts) -> (Option<Step>, Option<String>) {
     let range = format!("{}..{}", facts.base, facts.head);
+    let mut from_sync = None;
     let lines: Vec<String> = match crate::trailers::check(&facts.root, &range, None, None) {
-        Ok(answer) => answer["findings"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|f| f["fails"] == serde_json::json!(true))
-            .map(|f| {
-                let text = |k: &str| f[k].as_str().unwrap_or_default().to_string();
-                format!("{} {}: {}", text("sha"), text("kind"), text("detail"))
-            })
-            .collect(),
+        Ok(answer) => {
+            from_sync = answer["from_sync"].as_object().map(|branches| {
+                let counts: Vec<String> = branches
+                    .iter()
+                    .map(|(branch, commits)| format!("{branch}:{commits}"))
+                    .collect();
+                format!("from_sync={}", counts.join(","))
+            });
+            answer["findings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|f| f["fails"] == serde_json::json!(true))
+                .map(|f| {
+                    let text = |k: &str| f[k].as_str().unwrap_or_default().to_string();
+                    format!("{} {}: {}", text("sha"), text("kind"), text("detail"))
+                })
+                .collect()
+        }
         Err(e) => vec![format!("the trailers of {range} cannot be checked: {e}")],
     };
     if lines.is_empty() {
-        return None;
+        return (None, from_sync);
     }
     let mut s = step(
         "trailers",
@@ -2699,15 +2786,15 @@ pub(crate) fn trailers_step(facts: &Facts) -> Option<Step> {
         false,
     );
     s.report = Some(lines);
-    Some(s)
+    (Some(s), from_sync)
 }
 
-/// The in-process steps of a run, each present only when it has something to report.
-fn in_process_steps(facts: &Facts) -> Vec<Step> {
-    table_step(facts)
-        .into_iter()
-        .chain(trailers_step(facts))
-        .collect()
+/// The in-process steps of a run, each present only when it has something to report, and the
+/// `from_sync=` word of [`range_trailers`].
+fn in_process_steps(facts: &Facts) -> (Vec<Step>, Option<String>) {
+    let (trailers, from_sync) = range_trailers(facts);
+    let steps = table_step(facts).into_iter().chain(trailers).collect();
+    (steps, from_sync)
 }
 
 /// `steps` with the in-process steps placed after the last cheap step and before the first heavy
@@ -2938,8 +3025,11 @@ pub struct Facts {
     pub tracked: Option<Vec<String>>,
     /// The test folders that hold a `main.rs` (the moved areas).
     pub moved: Vec<String>,
-    /// How the repository is verified: the cargo steps, or the profile's declared checks.
+    /// How the repository is verified: the cargo steps, the profile's declared checks, or both.
     pub stack: Stack,
+    /// The summary word that names what no step verifies (`rust=not_run`, `declared=unreadable`),
+    /// if any (SPEC-20261221-declared-checks-with-rust REQ-5, REQ-7).
+    pub stack_note: Option<&'static str>,
     /// The languages the project's own manifests name (SPEC-20261204-check-affected-defaults
     /// REQ-9): the adapter of a non-Rust stack names them in the answer and in the not_run
     /// note, and no command is invented per language (decision 12735).
@@ -3178,7 +3268,7 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         "tests/fixtures/state_folder_literals/allow.tsv",
         &mut unreadable,
     );
-    let stack = read_stack(dir, &head);
+    let (stack, stack_note) = read_stack(dir, &base, &head);
     // The languages the project's manifests name (REQ-9), read in-process with no process
     // start: the answer names them and never turns one into a command (decision 12735).
     let detected = crate::project_detect::manifest_languages(dir);
@@ -3199,6 +3289,7 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         tracked,
         moved,
         stack,
+        stack_note,
         detected,
     })
 }
@@ -3572,16 +3663,16 @@ pub fn list(
     // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
     let spec_unread = add_spec_targets(&facts, pick, &mut chosen.selection);
     let sel = chosen.selection.clone();
-    // The runner is probed only for a Rust stack (REQ-9): a non-Rust plan has no cargo test
-    // step, so probing would start cargo for nothing and the runner of such a run is none.
-    let runner = if facts.stack == Stack::Rust {
+    // The runner is probed only for a stack with cargo (REQ-9): a plan without it has no cargo
+    // test step, so probing would start cargo for nothing and the runner of such a run is none.
+    let runner = if facts.stack.has_cargo() {
         runner_in(&facts.root)
     } else {
         Runner::CargoTest
     };
     // `--list` reads nothing from the slot folder, so it names no cap.
     let planned = plan(
-        &in_process_steps(&facts),
+        &in_process_steps(&facts).0,
         plan_steps(
             &facts,
             &sel,
@@ -3591,7 +3682,7 @@ pub fn list(
             chosen.card.is_some(),
         ),
     );
-    let rust = facts.stack == Stack::Rust;
+    let rust = facts.stack.has_cargo();
     let mut answer = serde_json::json!({
         "action": "affected",
         "mode": "list",
@@ -5137,13 +5228,21 @@ fn run_measured(
     // changes only documents of the list, whose selection holds no test, scan or lint target,
     // stands on the card-set receipt of the range's base: it runs no step and writes the earlier
     // line with this head's id and the `docs_receipt_of=` word. Any doubt runs the card check.
-    if chosen.card.is_some() && delta.is_none() && !opts.full && facts.stack == Stack::Rust {
+    // A stack with a summary note (`declared=unreadable`) runs it too: the earlier line would
+    // drop the word (SPEC-20261221-declared-checks-with-rust REQ-7).
+    if chosen.card.is_some()
+        && delta.is_none()
+        && !opts.full
+        && facts.stack.is_pure_rust()
+        && facts.stack_note.is_none()
+    {
         let s = &chosen.selection;
         let nothing_to_run = s.rust.is_empty()
             && s.units.is_empty()
             && s.lib_tests.is_empty()
             && s.whole.is_empty()
-            && matches!(s.scans, Scans::None);
+            // A project with a scan table answers `listed:0` when no scan reads the range.
+            && matches!(s.scans, Scans::None | Scans::Listed(0));
         if nothing_to_run {
             if let Some(line) = docs_receipt_line(dir, &facts, &target) {
                 let _ = std::fs::create_dir_all(&out);
@@ -5199,8 +5298,8 @@ fn run_measured(
     let mut shown = threads.to_string();
     // Planned with nextest until the slot is held: the runner is asked only then, so a refused
     // slot starts no cargo at all. The labels do not depend on the runner.
-    let in_process = in_process_steps(&facts);
-    let rust = facts.stack == Stack::Rust;
+    let (in_process, from_sync) = in_process_steps(&facts);
+    let rust = facts.stack.has_cargo();
     // A `--card` request (a wide card pick included); the landing and the bare check pass none.
     let card_run = chosen.card.is_some();
     // SPEC-20261218-card-check-merged-registry: only a `--card` request (a wide card pick, which
@@ -5267,15 +5366,20 @@ fn run_measured(
     // reused without a rerun, and a second run of the same inputs waits for the first instead
     // of racing it. `--full` reads no record and writes none (REQ-11 of the rerun SPEC), and a
     // refused slot reads and writes none: the run verifies nothing, so a record of it would
-    // stand for nothing. A non-Rust stack reads and writes no record either (the leader decision
-    // of the S2 slice): the toolchain fingerprint is a rustc read, so two runs of different
-    // language runtimes would share one key and a PASS could be reused wrongly.
-    let stack_is_rust = facts.stack == Stack::Rust;
+    // stand for nothing. A stack that is not pure Rust reads and writes no record either (the
+    // leader decision of the S2 slice; D-6 of SPEC-20261221-declared-checks-with-rust): the
+    // toolchain fingerprint is a rustc read, so two runs of different language runtimes or
+    // declared checks would share one key and a PASS could be reused wrongly.
+    let pure_rust = facts.stack.is_pure_rust();
     // A narrowed run reads and writes no record either: its evidence is the batch's own, and a
     // record keyed with the pick's word would stand for a set the run did not run
     // (SPEC-20261210-land-delta REQ-9).
     let reuse_off = opts.full || delta.is_some();
-    let mut reuse_off_reason = (!stack_is_rust && !reuse_off).then(|| {
+    let mut reuse_off_reason = (!pure_rust && !reuse_off).then(|| {
+        if matches!(facts.stack, Stack::RustAndDeclared(_)) {
+            return "reuse off: declared checks are not keyed by the toolchain fingerprint"
+                .to_string();
+        }
         format!(
             "reuse off: no toolchain fingerprint for {}",
             if facts.detected.is_empty() {
@@ -5288,7 +5392,7 @@ fn run_measured(
     // A plan with a heavy step reads the records after its cheap steps passed (in the loop
     // below), so a failing cheap step never waits on another run's lock; a plan with none reads
     // them here, as before.
-    let mut reuse = if reuse_off || has_heavy || !stack_is_rust {
+    let mut reuse = if reuse_off || has_heavy || !pure_rust {
         Reuse::Off
     } else {
         reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
@@ -5308,6 +5412,8 @@ fn run_measured(
             .split(' ')
             // A card run's reused line carries the word of this run, never a recorded one.
             .filter(|word| !(merged_stage && word.starts_with("merged=")))
+            // Every reused line says what this run left out of the trailer failures.
+            .filter(|word| !word.starts_with("from_sync="))
             .map(|word| {
                 if word.starts_with("head=") {
                     own_head.as_str()
@@ -5317,6 +5423,7 @@ fn run_measured(
             })
             .collect::<Vec<_>>()
             .join(" ");
+        let recorded = crate::check_flaky::with_words(&recorded, from_sync.as_slice());
         let mut line = format!(
             "{recorded} reused_of={}",
             record["out"].as_str().unwrap_or_default()
@@ -5402,10 +5509,10 @@ fn run_measured(
         // seat is requested; only a run that has such a record probes the runner here (the
         // probe is a cargo start), and a run with none asks the seat first and probes under it.
         if i == cheap {
-            if !reuse_off && stack_is_rust {
+            if !reuse_off && pure_rust {
                 reuse = reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick);
             }
-            if stack_is_rust
+            if pure_rust
                 && matches!(reuse, Reuse::Candidate { .. })
                 && first_failed(&results).is_none()
             {
@@ -5443,10 +5550,10 @@ fn run_measured(
         // heavy step runs: a refused slot never reaches here (`held` is empty), and a stopped
         // run breaks above before it (see the `probed` note above). A run that probed the
         // runner to match a record above reuses that probe.
-        // A non-Rust stack probes nothing (REQ-9): its heavy steps are the declared checks,
+        // A stack without cargo probes nothing (REQ-9): its heavy steps are the declared checks,
         // which cargo cannot plan, so the runner of such a run stays unnamed and no cargo
         // starts for the probe.
-        if planned[i].heavy && !probed && held.is_some() && stack_is_rust {
+        if planned[i].heavy && !probed && held.is_some() && rust {
             probed = true;
             let r = probed_runner.take().unwrap_or_else(|| runner_in(dir));
             planned = tuned(plan(
@@ -5718,10 +5825,14 @@ fn run_measured(
         eprintln!("check affected: FLAKY not fully recorded: {why}");
     }
     let mut extra = rerun.words(kept.as_deref());
+    // Cargo or declared checks that no step ran are named, so a PASS never reads as if they had.
+    extra.extend(facts.stack_note.map(String::from));
     // A `bash -n` that could not run is named in the line, so a PASS never reads as if it had.
     if bash_not_run {
         extra.push("bash_n=not_run".to_string());
     }
+    // SPEC-20261224-synced-commit-trailers REQ-7: trailer findings left out are named too.
+    extra.extend(from_sync.iter().cloned());
     extra.extend(group_words.iter().cloned());
     // SPEC-20261210-land-delta REQ-9: a narrowed run names what it is on its own line — the
     // count of the targets it ran — so no reader of the line takes it for the full set. The
@@ -6503,6 +6614,7 @@ mod tests {
             tracked: None,
             moved: paths(moved),
             stack: Stack::Rust,
+            stack_note: None,
             detected: Vec::new(),
         }
     }

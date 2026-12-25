@@ -18,6 +18,8 @@ flowchart TD
 
 `moai update` installs the copies the host needs from the package that came with this binary: the `moai` skill (the instruction package Claude Code loads so it can run the workflow), the base agents, and MoAI's managed sections in the host's settings files. It shows what it checked, what changes and what to do next, then asks once; only a yes writes. Runs that cannot ask pass the preview's digest: `moai update --confirm <plan-digest>`. On a terminal the output is a readable summary; a pipe gets the JSON envelope, and `--json` asks for the envelope on a terminal too. When everything is already installed and current, it says so.
 
+`moai update` does not download the `moai` binary. To move to a new release, run the [install script](/start/install/) again, then `moai update`.
+
 Two boundaries: `moai update` refreshes host copies, not a project's applied files (a project that is behind has its own section below); and it rewrites an installed hook set but never installs hooks where none are — a project that wants the hooks first runs `hooks-plan` and `hooks-apply` (see [Host settings](/setup/host-settings/)).
 
 The Go-era clean-ups ride behind their own confirm options: archiving Go leftovers (`--confirm-cleanup`), retiring the Go `~/.moai` items (`--confirm-home`), the tidy step (`--confirm-tidy`), switching the `moai` name script to this build (`--confirm-switch`), replacing Go-generation git hooks (`--confirm-git-hooks`), and moving a v3 `moai` that is first on PATH aside (`--confirm-go-aside <token>`, which runs alone). Without `--confirm` each stays a preview. They belong to [Migrate from Go](/start/migrate-from-go/).

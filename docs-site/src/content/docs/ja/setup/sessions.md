@@ -56,6 +56,7 @@ GLM では別名 `opus` と `fable` は `glm-5.4[1m]` を、`sonnet` と `haiku`
 - `moai session-register --name agent-<name> .`: このセッションをレーン名でクローンのレジストリに登録します。生きている別のセッションが持つ名前は拒否されます。エントリには 4 時間のリースが付きます。取るときと起こすときに毎回更新し(このコマンドの最初の応答の `--instance` を使う)、レーンが終わったら `--release` で名前を返し、更新のたびに `--mode leader|agent` でモードを記録します。
 - `moai session-register --show --name agent-<name> .`: 現在の保持者、リースの終わり、ホストのセッションを表示します。空いていれば `free`。`--list` はすべてのエントリを一覧します。
 - `moai session-register --lane-check <name>`: 読み取り専用。その名前がこのクローンのレーンかどうかを答えます。リーダーはレーンにメッセージを送る前に実行します。
+- `moai session-register --await-rename .`: ホストのセッション一覧でこのセッションの名前が `agent-` で始まるまで待ち、`agent` モードで登録します。`/moai agent` がこのコマンドを起動するので、`/rename` のあとに追加で入力する必要はありません。待ち時間(`--wait-secs`、既定 14400 秒)が過ぎるかセッションがなくなると `no_rename` を返し、何も書き込みません。
 - `moai session-current`: このセッション自身のホストセッション id を表示し、なければ `null` を表示します。
 
 `moai session` は互換性のために残してある旧ランチャーです。Claude 専用で `--name` が必須、`--role leader|agent`(既定 `agent`)と同じモデル、effort、アドバイザーのフラグを受け付けます。`cc` と `glm` を使ってください。

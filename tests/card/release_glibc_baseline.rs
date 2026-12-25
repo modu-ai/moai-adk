@@ -95,7 +95,13 @@ fn the_linux_leg_builds_for_glibc_2_17_with_pinned_tools() {
         // The renameat2 syscall polyfill: the 2.17 stubs lack the glibc 2.28 symbol
         // rustix references (observed on the runner: ld.lld undefined symbol renameat2).
         "renameat2-polyfill".to_string(),
-        "mov $316, %rax".to_string(),
+        // A C function over glibc's syscall(), optimized and unsanitized, that refers to
+        // nothing else (SPEC-20261225-linux-renameat2-shim REQ-1 and REQ-2).
+        "return (int)syscall(316, olddirfd, oldpath, newdirfd, newpath, flags);".to_string(),
+        "zig cc -target x86_64-linux-gnu.2.17 -O2 -fno-sanitize=all".to_string(),
+        "undefined=\"$(nm -u \"$obj\")\"".to_string(),
+        "grep -vx syscall".to_string(),
+        "[ -z \"$others\" ] || fail".to_string(),
         "RUSTFLAGS=-Clink-arg=$obj".to_string(),
         // cargo-zigbuild 0.25.0 answers `--version` only as its own binary; the cargo
         // subcommand form exits 2 with "unexpected argument '--version'" (run 50014984519).
@@ -109,6 +115,11 @@ fn the_linux_leg_builds_for_glibc_2_17_with_pinned_tools() {
     assert!(
         !zgb.contains("cargo zigbuild --version"),
         "the pinned cargo-zigbuild step asks the subcommand form for its version:\n{zgb}"
+    );
+    // The hand-written stub had no return (GitHub #3279).
+    assert!(
+        !zgb.contains("__asm__"),
+        "the renameat2 polyfill is assembly again:\n{zgb}"
     );
 }
 
@@ -166,6 +177,43 @@ fn the_ceiling_and_container_checks_are_failure_conditions() {
     );
 }
 
+/// SPEC-20261225-linux-renameat2-shim REQ-3 to REQ-7: the shipped binary moves a throwaway
+/// HOME's Go items and puts them back, on the runner and in the baseline container, and the
+/// renameat2 object it links is called directly. A failure of either environment fails the job.
+#[test]
+fn the_home_clean_up_runs_the_shipped_binary_on_the_runner_and_in_the_container() {
+    let text = repo_text(RELEASE);
+    let zgb = build_step(&text, "cargo-zigbuild (pinned)");
+    assert!(
+        zgb.contains("-O2 \"${RUNNER_TEMP}/renameat2-check.c\" \"$obj\""),
+        "the check program is no longer linked with the shipped object:\n{zgb}"
+    );
+    assert!(
+        text.contains("target/${{ matrix.bin_dir }}/renameat2-check\n"),
+        "the check program no longer travels with the binary"
+    );
+    let step = build_step(&text, "home clean-up with the shipped binary");
+    for want in [
+        format!("IMAGE: {CONTAINER}"),
+        "bash \"$script\" \"$path\" \"$check\" || host=$?".to_string(),
+        "bash /mnt/home-check.sh /mnt/moai /mnt/renameat2-check || box=$?".to_string(),
+        "[ \"$host\" = 0 ] && [ \"$box\" = 0 ]".to_string(),
+        "run update --confirm-home \"$token\"".to_string(),
+        "run home-retire-revert --stamp \"$stamp\"".to_string(),
+        "has '\"state\":\"applied\"'".to_string(),
+        "[ \"$after\" != \"$before\" ]".to_string(),
+        "move-journal-20260101T000000Z.json.tmp".to_string(),
+        "revert_conflict:destination_exists".to_string(),
+        "'-1 EEXIST '*".to_string(),
+        "'-1 ENOENT '*".to_string(),
+    ] {
+        assert!(
+            step.contains(want.as_str()),
+            "the home clean-up step lost {want:?}:\n{step}"
+        );
+    }
+}
+
 /// SPEC-20261217-ci-speed REQ-8: the 314 s Docker test stays out of the nextest check legs
 /// (`#[ignore]`, run on request), and the one container run of a release is the `build` job's
 /// `baseline container run` step, which must stay in place or nothing runs the container.
@@ -196,13 +244,13 @@ fn the_docker_test_is_ignored_and_the_build_job_keeps_the_container_run() {
 #[test]
 fn the_binary_path_goes_through_bin_dir_and_the_legs_keep_theirs() {
     let text = repo_text(RELEASE);
-    // Each of the five jobs that read the binary (ceiling, container, version check, v3 archive,
-    // installer archive) makes the downloaded file executable and then reads it, both through
-    // target/${BIN_DIR}/${EXE}: two mentions each.
+    // Each of the six steps that read the binary (ceiling, container, home clean-up, version
+    // check, v3 archive, installer archive) makes the downloaded file executable and then reads
+    // it, both through target/${BIN_DIR}/${EXE}: two mentions each.
     assert_eq!(
         text.matches("target/${BIN_DIR}/${EXE}").count(),
-        10,
-        "the ceiling, container, verify, v3 and installer steps each read \
+        12,
+        "the ceiling, container, home clean-up, verify, v3 and installer steps each read \
          target/${{BIN_DIR}}/${{EXE}}:\n{text}"
     );
     assert!(
@@ -459,11 +507,11 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     let cargo = crate::common::cargo::cargo_path();
     // renameat2 polyfill (the release workflow's cargo-zigbuild step carries the same
     // stub): rustix references the glibc 2.28 symbol and the 2.17 stubs lack it, so the
-    // link needs the three-instruction syscall stub before the build.
+    // link needs the stub over glibc's syscall() before the build.
     let polyfill_c = zig_dir.join("renameat2-polyfill.c");
     fs::write(
         &polyfill_c,
-        "__asm__(\n    \".global renameat2\\n\"\n    \"renameat2:\\n\"\n    \"  mov $316, %rax\\n\"\n    \"  syscall\\n\"\n);\n",
+        "#define _GNU_SOURCE\n#include <unistd.h>\n\nint renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,\n              unsigned int flags)\n{\n    return (int)syscall(316, olddirfd, oldpath, newdirfd, newpath, flags);\n}\n",
     )
     .expect("the polyfill source");
     let polyfill_o = zig_dir.join("renameat2-polyfill.o");
@@ -472,7 +520,14 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     // so every zig and zigbuild child below gets this scratch cache folder instead.
     let cache_dir = zig_dir.join("cache");
     let cc = Command::new(zig_bin.join("zig"))
-        .args(["cc", "-target", "x86_64-linux-gnu.2.17", "-c"])
+        .args([
+            "cc",
+            "-target",
+            "x86_64-linux-gnu.2.17",
+            "-O2",
+            "-fno-sanitize=all",
+            "-c",
+        ])
         .arg(&polyfill_c)
         .arg("-o")
         .arg(&polyfill_o)

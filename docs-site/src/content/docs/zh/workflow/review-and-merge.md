@@ -3,7 +3,7 @@ title: 评审与合并
 description: READY 笔记之后发生的事 — 对确切头部的独立评审、判定、落地，以及唯一的发布 pull request。
 sidebar:
   order: 6
-source_blob: "f1d933b54aae28dd037c7825bdcbc3655d50e2f1"
+source_blob: "a50a7fc55a7601f481ec08c07f02a9e2811a4803"
 ---
 
 没有任何东西因为一句话就落地。通道提交 tier 2 变更之后，会发生三件事，每一件都出自和上一件不同的会话（tier 0 或 1 的变更可以直接进入第三步，见下面的“评审层级”）：
@@ -38,11 +38,13 @@ READY 笔记声明的层级，不会低于其变更路径的下限。`moai bundl
 
 被移走的顶端只在落地时回答一次：命令答 `stale_base` 且什么都不改，落地者在自己的工作树里把这个头合并到顶端之上（tip 作第一父），再落地那个合并。`moai card land-batch C-n=<head> … --by leader` 对 2 到 8 个符合条件的头的合并结果做一次检查后一起落地；无法并入或单独失败的头会被剔除，其余照常落地。`moai card land-queue --by leader` 连挑选也替你做：它从评审中的卡片里挑出符合条件的头，按 2 到 8 个一组，用上面的批量方式落地。只有一个符合条件的头时会等另一个凑对，`--preflight` 只做判断。保护钩子 — git 的 `reference-transaction` 钩子，以 `moai card guard` 运行 — 在默认的 `enforce` 下拒绝对集成分支的一切其他改动，所以没人能用手、重置或推送去移动它。与别的工具共用这个分支的项目，可以用 `moai card guard-mode` 启用 `warn` 或 `allow`（[守卫模式](/zh/setup/host-settings/)）。
 
-在移动分支之前，落地会先检查即将加进去的内容；批量落地只运行各个头的卡片检查还没覆盖到的部分，有时什么都不用跑。当项目的 `origin` 在 github.com 上且项目里有 `.github/workflows/land-gate.yml` 时，这项检查在 GitHub 上运行：`moai` 把要落地的提交推到 `candidate/land-<join12>-on-<tip12>`，工作流在 Linux 和 Windows 上检查，运行结束后删除该分支。结果为红则中止落地（批量落地会剔除失败的头，其余照常落地）。这个工作流文件不由 `moai` 生成：没有该文件、没有 github.com 的 `origin`，或者 GitHub 没有回应时，检查改在本机运行。设置 `work_flow.land_gate: local` 可以让它始终在本机运行。
+在移动分支之前，落地会先检查即将加进去的内容；批量落地只运行各个头的卡片检查还没覆盖到的部分，有时什么都不用跑。但[项目声明的检查](/zh/workflow/verify/)除外：不管卡片检查覆盖了什么，批量落地都会在任何头落地之前，在合并后的提交上运行这些检查。当项目的 `origin` 在 github.com 上且项目里有 `.github/workflows/land-gate.yml` 时，这项检查在 GitHub 上运行：`moai` 把要落地的提交推到 `candidate/land-<join12>-on-<tip12>`，工作流在 Linux 和 Windows 上检查，运行结束后删除该分支。结果为红则中止落地（批量落地会剔除失败的头，其余照常落地）。这个工作流文件不由 `moai` 生成：没有该文件、没有 github.com 的 `origin`，或者 GitHub 没有回应时，检查改在本机运行。设置 `work_flow.land_gate: local` 可以让它始终在本机运行。
 
 ## identity trailer
 
 每个提交都带 identity trailer：有 SPEC 时是 `Moai-Spec: <SPEC-ID>`，还有 `Moai-Session: <会话>:<工作树键>`。它们从不手打：`moai trailers` 打印它们（没有 SPEC 的卡片用 `--no-spec` 只打印 `Moai-Session` 行），`moai trailer-check <base>..HEAD` 在请评审之前报告缺失或格式不对的 trailer 提交。
+
+从别的分支同步时，会带进一些无法改写的提交。把那个分支列进 `.moai/project.yaml` 的 `work_flow.sync_sources`，从该分支顶端可达的提交就只报告，不会让检查失败。这只适用于 `Moai-Spec`、`Moai-Session`、`Moai-Verified` trailer 缺失或格式不对，以及没有被读到的 trailer 行；损坏的 trailer 段落和提交信息里的卡片编号照旧判定。报告会保留每一条这样的发现，并用 `synced_from` 标出分支名；`check affected` 有发现不计入失败时，摘要行会以 `from_sync=<branch>:<n>` 写出提交数。这个列表取自 `<base>..<head>` 范围左端提交里的项目配置文件，所以在范围内或工作区里修改配置文件不起任何作用。对列出的分支，`origin` 上的副本优先于本地分支，因此只要 `origin` 上有这个分支，还没推送上去的提交就照常判定，有这类发现时仍然会失败。CI runner 上只有推送过的分支，所以同步来源分支必须推送到 `origin`。
 
 ## 发布 pull request
 

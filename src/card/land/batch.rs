@@ -27,7 +27,10 @@
 //!    (`selection=card`, written with today's selection rule, `card_rule=2`) with its base an
 //!    ancestor and the ledger's runner row confirming the
 //!    line ([`cover`]), and a file two or more moving heads changed forces its targets back in.
-//!    When the receipts cover every join target, no check runs. On PASS the heads land in order,
+//!    When the receipts cover every join target, no check runs, unless the join holds declared
+//!    checks: no receipt's targets name those, so the run goes ahead for them with no Rust target,
+//!    and when it passes, the scans stay covered as the receipts covered them
+//!    (SPEC-20261221-declared-checks-with-rust REQ-19 to REQ-21). On PASS the heads land in order,
 //!    each by its own compare-and-swap; the tip has moved, so what is still pending is joined and
 //!    checked again. A tip that moved between the run and the landing sends the same set through
 //!    step 1 again;
@@ -56,7 +59,9 @@
 //!   full-selection PASS line of that join covers the scans the merge tree needs, so the heads land
 //!   in enforce mode without a scan receipt of their own ([`receipt_covers`]). A delta run never
 //!   covers the scans (SPEC-20261210-land-delta REQ-9): only a full join run does, and the batch's
-//!   own full PASS is the ledger's next full-set record ([`Checker::run`], REQ-4);
+//!   own full PASS is the ledger's next full-set record ([`Checker::run`], REQ-4). What the
+//!   receipts of the heads cover stays covered when a run for the declared checks alone passes;
+//!   that coverage is theirs, not the run's (step 3);
 //! - a tip that moves after a check passed sends the heads through the join and the check again,
 //!   at most [`MAX_TIP_MOVES`] times.
 
@@ -1886,6 +1891,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 }
             }
             let mut scans_covered = false;
+            // Set by a run that only the declared checks force, in place of a skip: the scan
+            // coverage that skip would have reported, which holds when the run passes.
+            let mut skip_scans = false;
             let mut used_now: Vec<Value> = Vec::new();
             // What this round's check does (SPEC-20261210-land-delta REQ-1 to REQ-4): the full
             // join set when the landings recorded since the ledger's newest full-set record
@@ -1895,8 +1903,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             enum Round {
                 /// No branch move: nothing to check.
                 Still,
-                /// Every join target is covered: no check runs, as the whole-set skip of
-                /// SPEC-20261206-batch-landing-reuse did, now per target.
+                /// Every join target is covered and the join holds no declared check: no check
+                /// runs, as the whole-set skip of SPEC-20261206-batch-landing-reuse did, now per
+                /// target.
                 Skip,
                 /// The full join set: the cadence said so, or the join selection cannot be read.
                 Full,
@@ -1957,7 +1966,10 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 .cloned()
                                 .collect();
                             delta.extend(cov.forced);
-                            if cov.all_qualified && delta.is_empty() {
+                            let covered = cov.all_qualified && delta.is_empty();
+                            // @cc:careful a declared check has no Rust target, so no receipt
+                            // covers it: skipping would land a join its checks never ran on.
+                            if covered && !join_facts.stack.has_declared() {
                                 // Every join target is covered: no check runs, as the whole-set
                                 // skip did, now per target. Only bare full-run receipts stand in
                                 // for the scans (REQ-9).
@@ -1966,6 +1978,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 scans_covered = cov.all_bare;
                                 Round::Skip
                             } else {
+                                skip_scans = covered && cov.all_bare;
                                 reused_now =
                                     join_chosen.selection.rust.len().saturating_sub(delta.len());
                                 ran_now = delta.len();
@@ -2057,7 +2070,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 &signatures,
                             );
                             runs.push(record);
-                            scans_covered = run.scans_covered;
+                            scans_covered = run.scans_covered || (skip_scans && run.exit == 0);
                             failed_logs = run.logs;
                             run.exit
                         }

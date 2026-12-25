@@ -7,9 +7,13 @@
 //! [`verify_line`]: it does not believe the word, it recomputes from the repository that the
 //! earlier head is an ancestor, that everything between the two heads is a document of the list
 //! ([`crate::gate::docs_only_path`], regular files only), and that the earlier head's own receipt
-//! (a real card-set PASS, or again such a line, at most [`MAX_HOPS`] hops) sits in the same
-//! `target/` folder. A line that fails any of it is no receipt.
+//! (a card-set PASS, or again such a line, at most [`MAX_HOPS`] hops) sits in the same `target/`
+//! folder. Each earlier line must also be one a run wrote: it says `selection=card` and the
+//! ledger holds its runner row ([`runner_row::confirms`]), so a file written by hand is never
+//! stood on. A line that fails any of it is no receipt. The writer asks the same question
+//! before it writes a line.
 
+use crate::card::land::runner_row;
 use crate::gate;
 use crate::landcore;
 use std::fs;
@@ -126,12 +130,35 @@ fn sibling(folder: &Path, head: &str) -> std::path::PathBuf {
 /// Recomputes the claim of a receipt line `text` of `head` (REQ-4, REQ-5, REQ-6): `Ok` when the
 /// line has no `docs_receipt_of=` word (nothing to recompute) or when everything it claims holds.
 /// `folder` is the `target/check-affected-<head12>` folder the line was read from. `Err` says in
-/// words what failed: the line is then no receipt.
+/// words what failed: the line is then no receipt. The runner rows are read from the ledger of
+/// `$HOME`, where `check affected` wrote them.
 pub fn verify_line(project: &Path, folder: &Path, text: &str, head: &str) -> Result<()> {
-    verify_hop(project, folder, text, head, 0)
+    if !has_word(text.strip_suffix('\n').unwrap_or(text)) {
+        return Ok(());
+    }
+    let home = crate::ledger::command::resolve_home(None)?;
+    verify_line_in(project, &home, folder, text, head)
 }
 
-fn verify_hop(project: &Path, folder: &Path, text: &str, head: &str, depth: usize) -> Result<()> {
+/// [`verify_line`] against the ledger of `home`.
+pub fn verify_line_in(
+    project: &Path,
+    home: &Path,
+    folder: &Path,
+    text: &str,
+    head: &str,
+) -> Result<()> {
+    verify_hop(project, home, folder, text, head, 0)
+}
+
+fn verify_hop(
+    project: &Path,
+    home: &Path,
+    folder: &Path,
+    text: &str,
+    head: &str,
+    depth: usize,
+) -> Result<()> {
     let line = text.strip_suffix('\n').unwrap_or(text);
     if !has_word(line) {
         return Ok(());
@@ -161,6 +188,15 @@ fn verify_hop(project: &Path, folder: &Path, text: &str, head: &str, depth: usiz
     let text = receipt_file(&beside.join("summary.txt"))?;
     let base = crate::card::ready_receipt::passed_run_base(&text, &earlier, true)
         .map_err(|why| format!("the receipt of {}: {why}", short(&earlier)))?;
+    let earlier_line = text.strip_suffix('\n').unwrap_or(&text);
+    if !earlier_line.split(' ').any(|w| w == "selection=card") {
+        return Err(format!(
+            "the receipt of {}: it is no card-set result (`selection=card`)",
+            short(&earlier)
+        ));
+    }
+    runner_row::confirms(project, home, short(&earlier), earlier_line)
+        .map_err(|why| format!("the receipt of {}: {why}", short(&earlier)))?;
     let ok = landcore::is_ancestor(project, &base, &earlier)?;
     if !ok.status.success() {
         return Err(format!(
@@ -168,7 +204,7 @@ fn verify_hop(project: &Path, folder: &Path, text: &str, head: &str, depth: usiz
             short(&earlier)
         ));
     }
-    verify_hop(project, &beside, &text, &earlier, depth + 1)
+    verify_hop(project, home, &beside, &text, &earlier, depth + 1)
 }
 
 /// The receipt line of a docs-only `head` that stands on `earlier_line`, the PASS line of the

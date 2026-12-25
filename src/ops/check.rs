@@ -60,11 +60,25 @@ enum Action {
     /// `result=PASS` when every status is 0 and `result=FAIL` otherwise. A run whose slot waited
     /// for CPU headroom (`min_cpu_free_pct` in the slot folder's `limits.json`) also writes
     /// `slot_wait=<seconds>` before `result=`; a run that did not wait writes no such word.
-    /// A repository with no `Cargo.toml` at its top folder and no `.rs` file at the head gets no
-    /// cargo step: it runs `git diff --check`, `bash -n` and one `sh -c` step per entry of
-    /// `checks` in
-    /// `.moai/project.yaml` (a heavy step each, in the declared order). When it declares none (no
-    /// profile, one that cannot be read, or no `checks`) and no step failed, the result is
+    /// Which checks run follows from a `Cargo.toml` at the top folder of the repository and from
+    /// `checks`, the list of check commands in `.moai/project.yaml` (no profile, one that cannot
+    /// be read, and an absent or empty list all count as no `checks`). The five rules:
+    /// {n}1. A `Cargo.toml` at the top folder and `checks`: the cargo steps, then the declared
+    /// checks.
+    /// {n}2. A `Cargo.toml` at the top folder and no `checks`: the cargo steps only.
+    /// {n}3. No `Cargo.toml` at the top folder and `checks`: the declared checks only, also when a
+    /// `.rs` file is tracked.
+    /// {n}4. No `Cargo.toml` at the top folder, no `checks`, and a tracked `.rs` file or a git
+    /// that cannot answer: the cargo steps only.
+    /// {n}5. Anything else: nothing is verified and the result is `not_run`.
+    ///
+    /// Each declared check is a heavy `sh -c` step labeled `check:<id>`, in the declared order.
+    /// `git diff --check` and `bash -n` of each changed script run under every rule. A
+    /// `Cargo.toml` that the merge base holds and the range deletes counts as one at the top
+    /// folder, and so does a merge base git cannot read. Under rule 3 the summary line carries
+    /// `rust=not_run` when the head tracks a `.rs` file or a `Cargo.toml` below the top folder, or
+    /// git cannot answer. A `Cargo.toml` at the top folder beside a profile that cannot be read
+    /// adds `declared=unreadable` to the line. Under rule 5, when no step failed, the result is
     /// `not_run`, never `PASS`: the line ends in `result=not_run`, the answer's `not_run.next`
     /// says what to write in the profile, and the READY note gate takes no check result from it.
     /// The command exits 0 only when the summary says `result=PASS`; `result=FAIL` and

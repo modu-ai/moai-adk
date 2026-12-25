@@ -13,11 +13,27 @@ moai check affected <base>..<head>
 
 ## The receipt
 
-`moai check affected <base>..<head>` picks the tests, the scans, `cargo fmt`, `git diff --check` and `cargo clippy` that the range can break, and runs them under one heavy slot. The answer is the receipt: one summary line with the exit code of every step, ending in `result=PASS` or `result=FAIL`, and it travels with the change. `--list` shows the selection without running anything. The checkout must sit at the head with no modified tracked file, and after a failed step no later step starts unless `--keep-going`.
+`moai check affected <base>..<head>` picks what the range can break — in a Rust repository the tests, the scans, `cargo fmt`, `git diff --check` and `cargo clippy` — adds the checks your project declares, and runs them under one heavy slot. The answer is the receipt: one summary line with the exit code of every step, ending in `result=PASS` or `result=FAIL`, and it travels with the change. `--list` shows the selection without running anything. The checkout must sit at the head with no modified tracked file, and after a failed step no later step starts unless `--keep-going`.
+
+### Which checks run
+
+Two things at the top folder of the repository decide it: a `Cargo.toml`, and `checks`, the list of check commands in `.moai/project.yaml`. A profile that is missing or cannot be read, or an empty list, counts as no `checks`.
+
+| At the top folder | What `check affected` runs |
+| --- | --- |
+| `Cargo.toml` and `checks` | the cargo steps, then your declared checks |
+| `Cargo.toml`, no `checks` | the cargo steps |
+| `checks`, no `Cargo.toml` | your declared checks and no cargo step, even when `.rs` files are tracked |
+| neither, with tracked `.rs` files | the cargo steps |
+| none of the above | no code check: `result=not_run`, never `PASS`, exit 1 |
+
+Each declared check is one step, `check:<id>`, in the declared order, and runs on every range, whatever it changes. `git diff --check` and `bash -n` of the changed scripts run in every row. A range that deletes the top `Cargo.toml` still gets the cargo steps. When declared checks run without cargo although the repository holds Rust code (a `.rs` file or a `Cargo.toml` in a subfolder), the summary line says `rust=not_run`; when a top `Cargo.toml` stands beside a profile that cannot be read, it says `declared=unreadable`.
 
 ## The --card variant
 
-`moai check affected --card <base>..<head>` narrows the set to the targets the range changes or names — its summary line says `selection=card` — and a submission carries this run's receipt. The bare command runs the full set, once for a batch of landings, not once per card. A `--lane` run is a narrower subset and is no receipt for a READY note. The summary is written to `summary.txt` under `check-affected-<head12>` in the build folder. A repository with no `Cargo.toml` and no declared checks gets `result=not_run`, never `PASS`, and exits 1.
+`moai check affected --card <base>..<head>` narrows the set to the targets the range changes or names — its summary line says `selection=card` — and a submission carries this run's receipt. Declared checks are never narrowed: they all run. The bare command runs the full set, once for a batch of landings, not once per card. A `--lane` run is a narrower subset and is no receipt for a READY note. The summary is written to `summary.txt` under `check-affected-<head12>` in the build folder.
+
+A documents-only follow-up in a Rust repository with no declared checks needs no second run. When everything since a head that already passed the card check is a root `README*` or a file under `docs/`, and no test or scan reads it, `moai check affected --card <checked head>..<head>` runs no step and writes a `PASS` line carrying `docs_receipt_of=<checked head>`. Links and protected paths do not count, and anything else runs the check as usual.
 
 ## The heavy slot
 
@@ -25,7 +41,7 @@ Heavy runs take one of a few machine-wide slots so parallel sessions do not stam
 
 ## Project-declared checks
 
-`moai project-check` runs the check commands saved in the project's profile, in the declared order. Every step runs even when an earlier one failed, and the answer ends in one summary line, `result=PASS` or `result=FAIL`. A project with no declared checks is refused with an explanation.
+`moai project-check` runs the check commands saved in the project's profile, in the declared order. Every step runs even when an earlier one failed, and the answer ends in one summary line, `result=PASS` or `result=FAIL`. A project with no declared checks is refused with an explanation. `moai check affected` runs the same list as steps of its own (see Which checks run above).
 
 ## Re-check, repo scans, flaky tests
 

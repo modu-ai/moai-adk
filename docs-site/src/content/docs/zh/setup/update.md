@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，替换冲突的文件，恢复停在 pending 的宿主，并让落后的项目赶上进度。
 sidebar:
   order: 4
-source_blob: "f9b31be32a9ba32109f57e8a74513da0dbf3a6cc"
+source_blob: "2c248259c1f53be7e687f98e3101b661c297e8c4"
 ---
 
 `moai update` 用随这个二进制文件一起安装的包更新 MoAI：它预览将要写入的内容，询问一次，只有回答"是"才写入。当有事情只做了一半 — **宿主**（这台机器上的 Claude Code 安装）停在 pending、文件处于冲突、项目的已应用文件落后于已安装的构建 — 本页对每种情况都有修法，并附上命令。
@@ -18,6 +18,8 @@ flowchart TD
 ## 更新
 
 `moai update` 从随这个二进制文件一起提供的包中，安装宿主需要的副本：`moai` 技能（Claude Code 加载以运行工作流的指令包）、基础代理，以及宿主设置文件里 MoAI 的受管小节。它显示检查了什么、会改变什么、接下来做什么，然后询问一次；只有回答"是"才写入。无法询问的运行改为传入预览的 digest：`moai update --confirm <plan-digest>`。在终端里输出的是易读的摘要；管道得到的是 JSON 信封，`--json` 让终端里也输出信封。当一切都已安装且是最新时，它会这样说明。
+
+`moai update` 不会下载 `moai` 二进制文件。要升级到新发行版，请再运行一次[安装脚本](/zh/start/install/)，然后运行 `moai update`。
 
 两条边界：`moai update` 刷新的是宿主副本，不是项目的已应用文件（落后的项目在下文有自己的一节）；它重写已安装的钩子集，但绝不在这类钩子原本不存在的地方安装钩子 — 想要钩子的项目先运行 `hooks-plan` 和 `hooks-apply`（见 [宿主设置](/zh/setup/host-settings/)）。
 

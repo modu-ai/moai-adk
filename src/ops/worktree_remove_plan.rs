@@ -97,6 +97,10 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             ))
         })
         .collect();
+    // SPEC-20261222-worktree-remove-apply-recheck REQ-5: the line runs wherever the user is, so
+    // it names the primary checkout by its absolute path. The argument would not do: `.` is
+    // whatever folder the line runs in, and a linked worktree may be one this apply removes.
+    let primary = moai_cli::worktree_gc::primary_checkout(&args.project)?;
     answer["apply"] = serde_json::Value::String(format!(
         "moai worktree-remove-apply --integration-ref {} {}{}{}--plan-digest {} \
          --permission-reference <the user's confirmation reference> {}",
@@ -105,7 +109,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         cursor_part,
         lines,
         answer["plan_digest"].as_str().unwrap_or_default(),
-        moai_cli::leader_pulse::shell_word(&args.project.display().to_string()),
+        moai_cli::leader_pulse::shell_word(&primary.display().to_string()),
     ));
     Ok(answer)
 }

@@ -2430,6 +2430,7 @@
         "self_audit_cli",
         "self_install_cli",
         "self_package_cli",
+        "session_live_lanes_cli",
         "skill_entry_order",
         "skill_generalization_scan",
         "skill_references_scan",
@@ -2567,6 +2568,7 @@
         "tests/self_audit_cli.rs",
         "tests/self_install_cli.rs",
         "tests/self_package_cli.rs",
+        "tests/session_live_lanes_cli.rs",
         "tests/skill_entry_order.rs",
         "tests/skill_references_scan.rs",
         "tests/skill_text_fixtures.rs",
@@ -3833,13 +3835,15 @@
       "test_targets": [
         "docs_site_rules",
         "integration_guard_modes",
-        "repo_scans_table"
+        "repo_scans_table",
+        "sdd_guidance"
       ],
       "rules": [
         "tests/docs_site_rules.rs",
         "tests/integration_guard_modes.rs",
         "docs-site/astro.config.mjs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/sdd_guidance.rs"
       ],
       "scope": [
         {

@@ -143,21 +143,56 @@ jobs:
           cargo-zigbuild --version
           # renameat2 is a glibc 2.28 symbol that rustix references; the 2.17 stubs of
           # zig do not define it, so the link fails without this stub
-          # (SPEC-20261217-linux-glibc-baseline REQ-1). Three instructions issue the raw
-          # renameat2 syscall (316 on x86_64, in the kernel since 3.15), the same old-glibc
-          # polyfill pattern rustup uses, so the binary keeps full renameat2 behavior on
-          # every supported glibc.
+          # (SPEC-20261217-linux-glibc-baseline REQ-1). The stub is a C function over glibc's
+          # syscall() (316 is renameat2 on x86_64, in the kernel since 3.15), so the calling
+          # convention, the return value and errno are the compiler's and glibc's
+          # (SPEC-20261225-linux-renameat2-shim REQ-1). Never hand-written assembly: the
+          # earlier two-instruction stub had no return and ran into the bytes after it.
           obj="${RUNNER_TEMP}/renameat2-polyfill.o"
           cat > "${RUNNER_TEMP}/renameat2-polyfill.c" <<'POLYFILL'
-          __asm__(
-              ".global renameat2\n"
-              "renameat2:\n"
-              "  mov $316, %rax\n"
-              "  syscall\n"
-          );
+          #define _GNU_SOURCE
+          #include <unistd.h>
+
+          int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,
+                        unsigned int flags)
+          {
+              return (int)syscall(316, olddirfd, oldpath, newdirfd, newpath, flags);
+          }
           POLYFILL
-          zig cc -target x86_64-linux-gnu.2.17 -c "${RUNNER_TEMP}/renameat2-polyfill.c" -o "$obj" \
+          zig cc -target x86_64-linux-gnu.2.17 -O2 -fno-sanitize=all \
+            -c "${RUNNER_TEMP}/renameat2-polyfill.c" -o "$obj" \
             || fail "the renameat2 polyfill could not be compiled"
+          # The stub may need glibc's syscall() and nothing else; a reference to renameat2
+          # itself would make it call itself (REQ-2).
+          undefined="$(nm -u "$obj")" || fail "nm could not read the renameat2 polyfill"
+          others="$(printf '%s\n' "$undefined" | awk 'NF { print $NF }' | grep -vx syscall || true)"
+          [ -z "$others" ] || fail "the renameat2 polyfill refers to more than syscall: ${others}"
+          # The home clean-up step of the baseline job calls this object directly
+          # (SPEC-20261225-linux-renameat2-shim REQ-3): a small caller is linked with it here and
+          # travels with the binary. It goes into no archive.
+          out="${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-gnu/release"
+          mkdir -p "$out"
+          cat > "${RUNNER_TEMP}/renameat2-check.c" <<'CHECK'
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <stdio.h>
+
+          int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,
+                        unsigned int flags);
+
+          int main(int argc, char **argv)
+          {
+              if (argc != 3)
+                  return 2;
+              errno = 0;
+              int r = renameat2(AT_FDCWD, argv[1], AT_FDCWD, argv[2], 1); /* RENAME_NOREPLACE */
+              const char *e = r == 0 ? "OK" : errno == EEXIST ? "EEXIST" : errno == ENOENT ? "ENOENT" : "other";
+              printf("%d %s %d\n", r, e, r == 0 ? 0 : errno);
+              return 0;
+          }
+          CHECK
+          zig cc -target x86_64-linux-gnu.2.17 -O2 "${RUNNER_TEMP}/renameat2-check.c" "$obj" \
+            -o "${out}/renameat2-check" || fail "the renameat2 check program could not be linked"
           echo "RUSTFLAGS=-Clink-arg=$obj" >> "$GITHUB_ENV"
       - name: Build
         env:
@@ -167,11 +202,14 @@ jobs:
             linux-x86_64) cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.17 ;;
             *) cargo build --release --locked ;;
           esac
-      # The binary is the only thing the jobs below read: it is handed over as one artifact.
+      # The binary is handed over as one artifact. The Linux leg adds the renameat2 check
+      # program beside it, which only the baseline job runs; the other legs make no such file.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact_prefix }}bin-${{ matrix.target }}
-          path: target/${{ matrix.bin_dir }}/${{ matrix.exe }}
+          path: |
+            target/${{ matrix.bin_dir }}/${{ matrix.exe }}
+            target/${{ matrix.bin_dir }}/renameat2-check
           if-no-files-found: error
           retention-days: 1
 
@@ -257,6 +295,178 @@ jobs:
             "moai "*|"moai-cli "*) ;;
             *) fail "the container run printed '${first}', expected a moai version line" ;;
           esac
+
+      # The shipped binary and the renameat2 object it links run against throwaway HOME folders
+      # (SPEC-20261225-linux-renameat2-shim REQ-3 to REQ-7), on the runner and in the baseline
+      # container. Both always run, so one failure does not hide the other's log.
+      - name: home clean-up with the shipped binary
+        env:
+          TARGET: linux-x86_64
+          BIN_DIR: x86_64-unknown-linux-gnu/release
+          EXE: moai
+          IMAGE: centos:centos7.9.2009@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4
+        run: |
+          chmod +x "target/${BIN_DIR}/${EXE}" "target/${BIN_DIR}/renameat2-check"
+          fail() { echo "$1" >&2; exit 1; }
+
+          path="$PWD/target/${BIN_DIR}/${EXE}"
+          check="$PWD/target/${BIN_DIR}/renameat2-check"
+          script="${RUNNER_TEMP}/home-check.sh"
+          cat > "$script" <<'HOMECHECK'
+          # Runs the shipped binary in throwaway HOME folders (SPEC-20261225-linux-renameat2-shim REQ-3 to
+          # REQ-6). Every exit code is logged, a failure lists the files left behind, nothing is removed.
+          # Needs bash, coreutils, find, grep and sed only, so it runs in the baseline container too.
+          set -u
+          bin="$1"
+          check="$2"
+          work="$(mktemp -d)" || exit 1
+
+          fail() {
+            echo "FAIL: $1"
+            echo "--- files under ${work}, the version folders left out"
+            find "$work" -path '*/.moai/versions' -prune -o -print | sort
+            exit 1
+          }
+
+          # One moai command in $home. The output is logged whole when the command fails.
+          run() {
+            (cd "$home" && env -i HOME="$home" PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+              "$home/.moai/versions/check/bin/moai" "$@") >"$work/out" 2>"$work/err"
+            rc=$?
+            echo "moai $*: exit ${rc}"
+            cat "$work/err"
+            if [ "$rc" = 0 ]; then
+              head -c 600 "$work/out"
+              echo
+            else
+              cat "$work/out"
+              fail "moai $1 ended with exit code ${rc}"
+            fi
+          }
+
+          has() { grep -q -- "$1" "$work/out" || fail "$2"; }
+
+          # A HOME that holds only the binary. The first preview unpacks the package beside it, as after
+          # an install, before any Go item exists.
+          new_home() {
+            echo "== HOME $1"
+            home="$work/$1"
+            mkdir -p "$home/.moai/versions/check/bin" || fail "no HOME folder"
+            cp "$bin" "$home/.moai/versions/check/bin/moai" || fail "the binary was not copied"
+            chmod +x "$home/.moai/versions/check/bin/moai"
+            run update
+          }
+
+          put() { mkdir -p "$(dirname "$home/$1")" && printf '%s\n' "$2" >"$home/$1"; }
+
+          # The Go generation's items, as tests/update_home_layer_cli.rs makes them.
+          go_items() {
+            put .moai/user-assets.json '{"schema_version": 1, "files": {}}'
+            put .moai/state/active-sessions.json '[]'
+            put .moai/credentials.yaml 'token: placeholder'
+            put .moai/cache/a.bin x
+            put .moai/run/x.pid 1
+            put .moai/specs/SPEC-1/spec.md '# user spec'
+          }
+
+          # Every entry of $home with the checksum of each file; the version and backup folders left out.
+          snapshot() {
+            (cd "$home" &&
+              find . \( -path ./.moai/versions -o -path ./.moai-go-retired \) -prune -o -print | sort |
+              while IFS= read -r p; do
+                if [ -f "$p" ]; then sha256sum "$p"; else echo "dir $p"; fi
+              done)
+          }
+
+          retire() {
+            run update
+            token="$(grep -o 'home:[0-9a-f]\{16\}' "$work/out" | head -n 1)"
+            [ -n "$token" ] || fail "the preview names no home token"
+            run update --confirm-home "$token"
+            has '"home_result":{' "the result holds no home_result"
+            has '"state":"applied"' "the clean-up did not end as applied"
+            has '"moved":5' "the clean-up did not move 5 entries"
+            [ ! -e "$home/.moai/cache" ] || fail ".moai/cache is still there after the clean-up"
+            stamp="$(sed -n 's/.*--stamp \([0-9]\{8\}T[0-9]\{6\}Z\).*/\1/p' "$work/out" | head -n 1)"
+            [ -n "$stamp" ] || fail "the result names no stamp"
+          }
+
+          revert() {
+            run home-retire-revert --stamp "$stamp" --permission-reference 'release build check'
+          }
+
+          round_trip() {
+            before="$(snapshot)"
+            retire
+            revert
+            has '"state":"reverted"' "the revert did not end as reverted"
+            after="$(snapshot)"
+            echo "--- after the revert"
+            echo "$after"
+            if [ "$after" != "$before" ]; then
+              echo "--- at the start"
+              echo "$before"
+              fail "the files after the revert are not the files of the start"
+            fi
+          }
+
+          new_home flow
+          go_items
+          round_trip
+          echo "REQ-4 ok: moved, put back, same files and checksums"
+
+          # What a run that stopped at its first journal file leaves behind.
+          new_home leftovers
+          go_items
+          mkdir -p "$home/.moai-go-retired/20260101T000000Z"
+          put .moai-go-retired/retire-manifest-20260101T000000Z.json '{}'
+          put .moai-go-retired/move-journal-20260101T000000Z.json.tmp '{}'
+          round_trip
+          echo "REQ-6 ok: the same round trip over the leftovers of a stopped run"
+
+          new_home occupied
+          go_items
+          retire
+          put .moai/credentials.yaml occupied
+          revert
+          has '"name":"credentials.yaml","outcome":"conflict"' "the occupied item is not reported as a conflict"
+          grep -q 'revert_conflict:destination_exists' "$home/.moai-go-retired/move-journal-${stamp}.json" ||
+            fail "the journal does not name destination_exists"
+          [ "$(cat "$home/.moai/credentials.yaml")" = occupied ] || fail "the occupying file changed"
+          echo "REQ-5 ok: the occupying file is unchanged, the item is a destination_exists conflict"
+
+          echo "== renameat2 called directly"
+          d="$work/direct"
+          mkdir -p "$d" || fail "no folder for the direct calls"
+          direct() {
+            out="$("$check" "$1" "$2")"
+            rc=$?
+            echo "renameat2 ${1##*/} to ${2##*/}: ${out} (exit ${rc})"
+            [ "$rc" = 0 ] || fail "the direct call ended with exit code ${rc}"
+          }
+          printf 'one' >"$d/a"
+          direct "$d/a" "$d/b"
+          [ "$out" = '0 OK 0' ] && [ ! -e "$d/a" ] && [ "$(cat "$d/b")" = one ] ||
+            fail "a free destination did not take the file"
+          printf 'two' >"$d/c"
+          direct "$d/c" "$d/b"
+          case "$out" in '-1 EEXIST '*) ;; *) fail "an existing destination did not answer EEXIST" ;; esac
+          [ "$(cat "$d/b")" = one ] && [ "$(cat "$d/c")" = two ] || fail "a refused call changed a file"
+          direct "$d/missing" "$d/e"
+          case "$out" in '-1 ENOENT '*) ;; *) fail "a missing source did not answer ENOENT" ;; esac
+          echo "REQ-3 ok: 0, EEXIST and ENOENT from the same object"
+          HOMECHECK
+          host=0
+          box=0
+          echo "=== on the runner"
+          bash "$script" "$path" "$check" || host=$?
+          echo "=== in the baseline container"
+          docker run --rm -v "$path:/mnt/moai:ro" -v "$check:/mnt/renameat2-check:ro" \
+            -v "$script:/mnt/home-check.sh:ro" "$IMAGE" \
+            bash /mnt/home-check.sh /mnt/moai /mnt/renameat2-check || box=$?
+          echo "runner exit ${host}, baseline container exit ${box}"
+          [ "$host" = 0 ] && [ "$box" = 0 ] \
+            || fail "the home clean-up check failed (runner ${host}, container ${box})"
 
   binary-version:
     name: binary version / ${{ matrix.target }}

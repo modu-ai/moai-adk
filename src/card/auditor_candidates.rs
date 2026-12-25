@@ -5,14 +5,17 @@
 //! the automatic assignment `card review` makes after a READY ([`auto_assign`]). The plan of
 //! `card orchestrate plan` calls [`evaluate`] for each audit request.
 //!
-//! The rule reads ledger rows, the lane registry and one read-only `git log` of the READY range.
-//! The host's idle or busy display is never read: a lane is free when the ledger says it holds no
-//! card, the same definition `card orchestrate plan` uses for `free`.
+//! The rule reads ledger rows, the lane registry, one read-only `git log` of the READY range and
+//! the host session folder each lane's entry records, which tells whether the lane's session has a
+//! running process (SPEC-20261222-auditor-live-lanes). The host's idle or busy display is never
+//! read: a lane is free when the ledger says it holds no card, the same definition
+//! `card orchestrate plan` uses for `free`.
 
 use super::command::open_for_write;
 use super::input;
 use super::orchestrate::{hands_back, held_by, hex40_after, lane_key, HOLDING, NOTE_READ_CHARS};
 use super::roles;
+use crate::host_wake::HostSession;
 use crate::lane_registry::{self, SessionEntry};
 use crate::ledger::workflow::{self, AUDIT_ASSIGNED_KIND, VERDICT_KIND};
 use crate::ledger::{self, LedgerError};
@@ -266,12 +269,14 @@ fn holders_elsewhere(conn: &Connection, except: i64) -> Result<Vec<String>> {
 
 /// THE candidate rule. `entries` is what `lane_registry::session_entries` answered and `now` the
 /// ledger clock (`SELECT unixepoch()`). Each registered agent lane is a candidate or is excluded
-/// by its first matching reason, in this order: `lease_ended`, `no_session_id`, `author` (any
-/// session of the lane holds or ever held a reservation of the card, in any generation and
-/// status), `commit_author` (any session of the lane wrote a commit of the READY range),
-/// `no_ready_range` or `range_unreadable` (the range is missing, or its commit authors could not
-/// be read), `busy` (any session of the lane holds another card). Candidates come fewest open
-/// assignments first, then in lane name order; the excluded list is in lane name order.
+/// by its first matching reason, in this order: `lease_ended`, `no_session_id`, `host_absent`
+/// (the host lists no running process of its session), `author` (any session the lane name has had
+/// holds or ever held a reservation of the card, in any generation and status), `commit_author`
+/// (any of them wrote a commit of the READY range), `history_unread` (the record of its past
+/// sessions cannot be read), `no_ready_range` or `range_unreadable` (the range is missing, or its
+/// commit authors could not be read), `busy` (the lane holds another card). Candidates whose
+/// session the host lists come first, then fewest open assignments, then lane name order; the
+/// excluded list is in lane name order.
 pub fn evaluate(
     project: &Path,
     conn: &Connection,
@@ -280,6 +285,23 @@ pub fn evaluate(
     entries: &std::result::Result<Vec<SessionEntry>, String>,
 ) -> Result<Evaluation> {
     evaluate_with(project, conn, card_id, now, entries, None, &[])
+}
+
+/// What the host says about the session of an entry, read from the folder the entry records and
+/// never from the caller's own: an entry without a session id or a folder is `unknown`, and so is
+/// a folder that cannot be listed (SPEC-20261222-auditor-live-lanes REQ-3, REQ-10).
+// @cc:careful a relative folder would be read from the caller's folder, which lists other
+// sessions and would answer `absent`, so only an absolute one is read.
+fn host_state(entry: &SessionEntry) -> HostSession {
+    match (
+        entry.session.as_deref(),
+        entry.config_dir.as_deref().map(Path::new),
+    ) {
+        (Some(session), Some(folder)) if folder.is_absolute() => {
+            crate::host_wake::host_session_state(folder, session)
+        }
+        _ => HostSession::Unknown,
+    }
 }
 
 /// [`evaluate`] with the range given instead of read from the card's notes, and with sessions
@@ -328,28 +350,45 @@ pub(super) fn evaluate_with(
     holders.extend(extra_authors.iter().cloned());
     let elsewhere = holders_elsewhere(conn, card_id)?;
     let open = open_assignments(conn, card_id)?;
+    let registry = lane_registry::registry_dir_unlinked(project).ok();
+    // With each candidate, whether the host does not list its session: those come last.
+    let mut ranked: Vec<(bool, Candidate)> = Vec::new();
     for entry in entries
         .iter()
         .filter(|e| e.mode.as_deref() == Some("agent"))
     {
         let mut sessions: Vec<String> = entry.session.iter().cloned().collect();
         sessions.extend(entry.previous_sessions.iter().cloned());
-        let is_holder = sessions
+        // The author check reaches further back than `busy` does: every session the lane name
+        // has had, in the entry or in the record a release left (REQ-7, REQ-25).
+        let recorded = registry
+            .as_deref()
+            .and_then(|dir| lane_registry::recorded_lane_sessions(dir, &entry.name));
+        let had: Vec<&String> = sessions
+            .iter()
+            .chain(&entry.lane_sessions)
+            .chain(recorded.iter().flatten())
+            .collect();
+        let is_holder = had
             .iter()
             .any(|s| holders.iter().any(|h| same_identity(h, s)));
         let wrote_commit = commit_by.as_ref().is_some_and(|authors| {
-            sessions
-                .iter()
+            had.iter()
                 .any(|s| authors.iter().any(|a| same_identity(a, s)))
         });
+        let host = host_state(entry);
         let reason: Option<&'static str> = if entry.lease_until <= now {
             Some("lease_ended")
         } else if entry.session.is_none() {
             Some("no_session_id")
+        } else if host == HostSession::Absent {
+            Some("host_absent")
         } else if is_holder {
             Some("author")
         } else if wrote_commit {
             Some("commit_author")
+        } else if recorded.is_none() {
+            Some("history_unread")
         } else if ev.range.is_none() {
             Some("no_ready_range")
         } else if ev.range_error.is_some() {
@@ -365,17 +404,20 @@ pub(super) fn evaluate_with(
                 session: session.clone(),
                 reason,
             }),
-            (None, Some(session)) => ev.candidates.push(Candidate {
-                lane: entry.name.clone(),
-                session: session.clone(),
-                open_assigned: open.iter().filter(|a| held_by(&sessions, a)).count(),
-            }),
+            (None, Some(session)) => ranked.push((
+                host != HostSession::Listed,
+                Candidate {
+                    lane: entry.name.clone(),
+                    session: session.clone(),
+                    open_assigned: open.iter().filter(|a| held_by(&sessions, a)).count(),
+                },
+            )),
             // A lane with no session id is excluded above.
             (None, None) => {}
         }
     }
-    ev.candidates
-        .sort_by_key(|c| (c.open_assigned, lane_key(&c.lane)));
+    ranked.sort_by_key(|(unlisted, c)| (*unlisted, c.open_assigned, lane_key(&c.lane)));
+    ev.candidates = ranked.into_iter().map(|(_, c)| c).collect();
     ev.excluded.sort_by_key(|e| lane_key(&e.lane));
     Ok(ev)
 }

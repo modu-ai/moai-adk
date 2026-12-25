@@ -90,6 +90,17 @@ impl Repo {
         Repo::new(&files, &[(source, "export const a = 2;\n")])
     }
 
+    /// The same repository with one more commit that deletes `rel`; the range keeps its base.
+    fn removing(mut self, rel: &str) -> Repo {
+        let p = self.dir.path();
+        git_ok(p, &["rm", "-q", rel]);
+        git_ok(p, &["commit", "-q", "-m", "remove"]);
+        let head = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+        let base = self.range.split("..").next().unwrap();
+        self.range = format!("{base}..{head}");
+        self
+    }
+
     fn root(&self) -> PathBuf {
         self.dir.path().to_path_buf()
     }
@@ -107,11 +118,17 @@ fn slot_dir() -> tempfile::TempDir {
 
 /// The command's whole answer: `(ok, result or error)`.
 fn affected(repo: &Repo, extra: &[&str]) -> (bool, Value) {
+    affected_in(repo, extra, &[])
+}
+
+/// [`affected`] with more variables in the command's environment.
+fn affected_in(repo: &Repo, extra: &[&str], envs: &[(&str, &str)]) -> (bool, Value) {
     let home = tempfile::tempdir().unwrap();
     let out = Command::new(BIN)
         .args(["check", "affected", &repo.range, "--dir"])
         .arg(repo.root())
         .args(extra)
+        .envs(envs.iter().copied())
         .env("HOME", home.path())
         .env_remove("MOAI_HOME")
         .env_remove("CARGO_TARGET_DIR")
@@ -160,7 +177,82 @@ fn summary_file(r: &Value) -> String {
     fs::read_to_string(out.join("summary.txt")).unwrap()
 }
 
+/// A run with a fake `cargo` first on `PATH` that logs its arguments and exits 0, so a repository
+/// with cargo runs without a toolchain: `(the answer, the fake's call log)`.
+#[cfg(unix)]
+fn run_with_cargo(repo: &Repo) -> (Value, String) {
+    let tools = tempfile::tempdir().unwrap();
+    common::write_executable(
+        &tools.path().join("cargo"),
+        "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/calls.log\"\nexit 0\n",
+    );
+    let git_dir = common::git::git_executable()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let path = common::git::path_env_with(&[tools.path(), &git_dir]);
+    let slots = slot_dir();
+    let (ok, r) = affected_in(
+        repo,
+        &["--slot-dir", &slots.path().to_string_lossy()],
+        &[
+            ("PATH", &path),
+            ("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0"),
+        ],
+    );
+    assert!(ok, "{r}");
+    let calls = fs::read_to_string(tools.path().join("calls.log")).unwrap_or_default();
+    (r, calls)
+}
+
+/// Whether the summary line of the answer holds `word`.
+fn says(r: &Value, word: &str) -> bool {
+    r["summary"].as_str().unwrap().split(' ').any(|w| w == word)
+}
+
+/// A profile as the interview writes it, without `checks`.
+fn unchecked_profile() -> String {
+    serde_json::json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "A small web app",
+        "tools": ["TypeScript"], "development_methods": ["TDD"], "hosts": ["claude"],
+    })
+    .to_string()
+}
+
 const DECLARED: &[(&str, &str)] = &[("lint", "echo lint"), ("test", "echo test")];
+
+// SPEC-20261221-declared-checks-with-rust AC-10 (REQ-16): the help states the five-line rule of the
+// stack and names the two summary words for what no step verified.
+#[test]
+fn help_names_the_stack_rule() {
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(BIN)
+        .args(["check", "affected", "--help"])
+        .env("HOME", home.path())
+        .env_remove("MOAI_HOME")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for needle in [
+        "1. A `Cargo.toml` at the top folder and `checks`: the cargo steps, then the declared checks.",
+        "2. A `Cargo.toml` at the top folder and no `checks`: the cargo steps only.",
+        "3. No `Cargo.toml` at the top folder and `checks`: the declared checks only, also when a `.rs` file is tracked.",
+        "4. No `Cargo.toml` at the top folder, no `checks`, and a tracked `.rs` file or a git that cannot answer: the cargo steps only.",
+        "5. Anything else: nothing is verified and the result is `not_run`.",
+        "`rust=not_run`",
+        "`declared=unreadable`",
+    ] {
+        assert!(
+            help.contains(needle),
+            "the help does not say `{needle}`: {help}"
+        );
+    }
+}
 
 // AC-1 (REQ-1, REQ-2): no cargo step; one `sh -c` step per declared check, in the declared order.
 #[test]
@@ -262,15 +354,10 @@ fn a_failed_declared_check_stops_the_next_check_by_default() {
 // all answer `not_run`, never PASS, name the next step and start no cargo step.
 #[test]
 fn no_declared_check_answers_not_run_with_the_next_step() {
-    let no_checks = serde_json::json!({
-        "schema_version": 2, "project_id": "demo", "purpose": "A small web app",
-        "tools": ["TypeScript"], "development_methods": ["TDD"], "hosts": ["claude"],
-    })
-    .to_string();
     let cases: [(&str, Option<String>); 3] = [
         ("no profile", None),
         ("a broken profile", Some("{ not json".to_string())),
-        ("a profile without checks", Some(no_checks)),
+        ("a profile without checks", Some(unchecked_profile())),
     ];
     for (what, text) in cases {
         let repo = Repo::web(text.as_deref());
@@ -311,14 +398,14 @@ fn a_failed_cheap_step_is_fail_not_not_run() {
     assert!(line.contains(" diff_check=2 "), "{line}");
 }
 
-// AC-6 (REQ-5): `Cargo.toml` alone and a `.rs` file alone both keep the Rust steps, also with
-// declared checks.
+// AC-6 (REQ-5), and SPEC-20261221-declared-checks-with-rust AC-3 (REQ-6): `Cargo.toml` alone and a
+// `.rs` file with no declared check keep the Rust steps.
 /// One case: what it shows, the base files `(path, text)` and the one file the change writes.
 type RustCase<'a> = (&'a str, Vec<(&'a str, &'a str)>, (&'a str, &'a str));
 
 #[test]
 fn a_rust_repository_keeps_its_steps() {
-    let declared = profile(DECLARED);
+    let unchecked = unchecked_profile();
     let cases: [RustCase; 3] = [
         (
             "Cargo.toml only",
@@ -331,10 +418,10 @@ fn a_rust_repository_keeps_its_steps() {
             ("src/lib.rs", "// b\n"),
         ),
         (
-            "a nested .rs file only",
+            "a nested .rs file and a profile without checks",
             vec![
                 ("crates/a/src/lib.rs", "// a\n"),
-                (".moai/project.yaml", &declared),
+                (".moai/project.yaml", &unchecked),
             ],
             ("crates/a/src/lib.rs", "// b\n"),
         ),
@@ -423,4 +510,184 @@ fn each_adapter_is_named_from_its_manifest_and_runs_only_the_declared_command() 
         );
         assert_eq!(labels(&r), ["diff_check", "check:test"], "{manifest}: {r}");
     }
+}
+
+const MANIFEST: (&str, &str) = ("Cargo.toml", "[package]\nname = \"a\"\n");
+const CARGO_STEPS: [&str; 4] = ["diff_check", "fmt", "clippy", "test"];
+const BOTH: [&str; 6] = [
+    "diff_check",
+    "fmt",
+    "clippy",
+    "test",
+    "check:lint",
+    "check:test",
+];
+
+/// A repository with a root `Cargo.toml` and the profile `profile_text`; the one change rewrites
+/// `src/a.ts`. The run's own `target/` folder is ignored.
+fn with_manifest(profile_text: Option<&str>) -> Repo {
+    Repo::stack(
+        &[
+            MANIFEST,
+            (".gitignore", "target/\n"),
+            ("src/a.ts", "export const a = 1;\n"),
+        ],
+        "src/a.ts",
+        profile_text,
+    )
+}
+
+// SPEC-20261221-declared-checks-with-rust AC-2 (REQ-1, REQ-2, REQ-3): with a root `Cargo.toml` and
+// declared checks both run, the cargo steps first; a failing declared check fails the run although
+// every cargo step passed.
+#[test]
+#[cfg(unix)]
+fn root_manifest_runs_both() {
+    let repo = with_manifest(Some(&profile(DECLARED)));
+    let l = list(&repo);
+    assert_eq!(labels(&l), BOTH, "{l}");
+    assert_eq!(l["stack"], "rust+declared", "{l}");
+    let (r, calls) = run_with_cargo(&repo);
+    assert_eq!(r["result"], "PASS", "{r}");
+    assert_eq!(labels(&r), BOTH, "{r}");
+    assert!(calls.contains("clippy"), "{calls}");
+    assert!(!says(&r, "declared=unreadable"), "{r}");
+    assert!(!says(&r, "rust=not_run"), "{r}");
+
+    let repo = with_manifest(Some(&profile(&[("lint", "echo lint"), ("test", "exit 3")])));
+    let (r, _) = run_with_cargo(&repo);
+    assert_eq!(r["result"], "FAIL", "{r}");
+    assert_eq!(labels(&r), BOTH, "{r}");
+    for i in 0..5 {
+        assert_eq!(r["steps"][i]["exit"], 0, "step {i}: {r}");
+    }
+    assert_eq!(r["steps"][5]["exit"], 3, "{r}");
+}
+
+// SPEC-20261221-declared-checks-with-rust AC-4 (REQ-7, REQ-18): an unreadable profile keeps the
+// cargo steps, is named in the summary line and does not fail the run by itself; a missing profile
+// is not named.
+#[test]
+#[cfg(unix)]
+fn an_unreadable_profile_keeps_cargo_and_says_so() {
+    for (text, named) in [(Some("{ not json"), true), (None, false)] {
+        let repo = with_manifest(text);
+        let (r, _) = run_with_cargo(&repo);
+        assert_eq!(r["result"], "PASS", "{r}");
+        assert_eq!(labels(&r), CARGO_STEPS, "{r}");
+        assert_eq!(says(&r, "declared=unreadable"), named, "{r}");
+    }
+}
+
+// SPEC-20261221-declared-checks-with-rust AC-5 (REQ-8), the blocking half: a range that deletes the
+// root `Cargo.toml` keeps the cargo steps, with declared checks and without.
+#[test]
+fn deleted_manifest_keeps_cargo() {
+    let repo = with_manifest(Some(&profile(DECLARED))).removing("Cargo.toml");
+    let l = list(&repo);
+    assert_eq!(labels(&l), BOTH, "{l}");
+    let repo = Repo::new(&[MANIFEST], &[("notes.md", "b\n")]).removing("Cargo.toml");
+    let l = list(&repo);
+    assert_eq!(labels(&l), CARGO_STEPS, "{l}");
+}
+
+// The allowing half: with no root `Cargo.toml` on either side and no `.rs`, only the declared
+// checks run and the line names no skipped Rust.
+#[test]
+#[cfg(unix)]
+fn never_a_manifest_runs_declared_only() {
+    let repo = Repo::web(Some(&profile(DECLARED)));
+    let r = run(&repo);
+    assert_eq!(r["result"], "PASS", "{r}");
+    assert_eq!(
+        labels(&r),
+        ["diff_check", "check:lint", "check:test"],
+        "{r}"
+    );
+    assert!(!says(&r, "rust=not_run"), "{r}");
+}
+
+// SPEC-20261221-declared-checks-with-rust AC-6 (REQ-9): a mixed repository reads no reuse record
+// and writes none, so the second run of the same range runs its declared checks again.
+#[test]
+#[cfg(unix)]
+fn a_mixed_run_is_never_reused() {
+    let repo = with_manifest(Some(&profile(DECLARED)));
+    for turn in ["first", "second"] {
+        let (r, _) = run_with_cargo(&repo);
+        assert_eq!(r["result"], "PASS", "{turn}: {r}");
+        assert_eq!(labels(&r), BOTH, "{turn}: {r}");
+        assert!(r["reused_of"].is_null(), "{turn}: {r}");
+        assert!(
+            !r["summary"].as_str().unwrap().contains("reused_of="),
+            "{turn}: {r}"
+        );
+        assert_eq!(
+            r["reuse_off"], "reuse off: declared checks are not keyed by the toolchain fingerprint",
+            "{turn}: {r}"
+        );
+    }
+}
+
+// SPEC-20261221-declared-checks-with-rust AC-1 (REQ-4, REQ-5): a repository with no root
+// `Cargo.toml` that declares checks plans the declared steps only, whatever Rust it holds below the
+// top folder, and its summary line says that no Rust step ran (GitHub #3270).
+const NESTED_RS: (&str, &str) = ("native/src/main.rs", "fn main() {}\n");
+const NESTED_MANIFEST: (&str, &str) = ("crates/a/Cargo.toml", "[package]\nname = \"a\"\n");
+
+/// A repository with no root `Cargo.toml` that holds `nested` beside `src/a.ts`, with a profile
+/// that declares `checks`; the one change rewrites `src/a.ts`.
+fn nested_rust(nested: (&str, &str), checks: &[(&str, &str)]) -> Repo {
+    Repo::stack(
+        &[nested, ("src/a.ts", "export const a = 1;\n")],
+        "src/a.ts",
+        Some(&profile(checks)),
+    )
+}
+
+/// The plan holds the declared steps only; the run passes and its summary line says `rust=not_run`.
+#[cfg(unix)]
+fn assert_runs_declared_only(nested: (&str, &str)) {
+    let repo = nested_rust(
+        nested,
+        &[("lint", "echo lint"), ("typecheck", "echo typecheck")],
+    );
+    let planned = ["diff_check", "check:lint", "check:typecheck"];
+    let l = list(&repo);
+    assert_eq!(labels(&l), planned, "{l}");
+    let r = run(&repo);
+    assert_eq!(r["result"], "PASS", "{r}");
+    assert_eq!(labels(&r), planned, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.split(' ').any(|w| w == "rust=not_run"), "{line}");
+    assert_eq!(summary_file(&r), format!("{line}\n"));
+}
+
+#[test]
+#[cfg(unix)]
+fn nested_rs_runs_declared() {
+    assert_runs_declared_only(NESTED_RS);
+}
+
+#[test]
+#[cfg(unix)]
+fn nested_manifest_runs_declared() {
+    assert_runs_declared_only(NESTED_MANIFEST);
+}
+
+// The blocking half of the pair: a failing declared check fails the run. The plan is asserted
+// first, so a FAIL that came from a cargo step cannot stand in for the declared one.
+#[test]
+#[cfg(unix)]
+fn nested_declared_failure_fails() {
+    let repo = nested_rust(NESTED_RS, &[("lint", "echo lint"), ("typecheck", "exit 3")]);
+    let planned = ["diff_check", "check:lint", "check:typecheck"];
+    let l = list(&repo);
+    assert_eq!(labels(&l), planned, "{l}");
+    let r = run(&repo);
+    assert_eq!(r["result"], "FAIL", "{r}");
+    assert_eq!(labels(&r), planned, "{r}");
+    assert_eq!(r["steps"][2]["exit"], 3, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.ends_with(" result=FAIL"), "{line}");
 }

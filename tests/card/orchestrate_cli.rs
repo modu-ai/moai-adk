@@ -117,6 +117,27 @@ impl World {
             .unwrap_or_else(|| self.sessions_dir().join(format!("{name}.json")))
     }
 
+    /// Writes a host record with a running process for the lane's session, in the folder the
+    /// lane's entry records, so the host answers `listed` for it.
+    fn listed(&self, name: &str, session: &str) {
+        let entry: Value =
+            serde_json::from_slice(&fs::read(self.entry_file(name)).unwrap()).unwrap();
+        let config = PathBuf::from(entry["config_dir"].as_str().unwrap());
+        let home = fs::canonicalize(self.home.path()).unwrap();
+        assert!(
+            config.starts_with(self.home.path()) || config.starts_with(&home),
+            "not under the temporary HOME: {}",
+            config.display()
+        );
+        fs::create_dir_all(config.join("sessions")).unwrap();
+        let record = json!({"sessionId": session, "pid": std::process::id()});
+        fs::write(
+            config.join("sessions").join(format!("{name}.json")),
+            record.to_string(),
+        )
+        .unwrap();
+    }
+
     /// Adds `previous_sessions` to a registered entry, as `session-register --continue` leaves it.
     fn previous(&self, name: &str, previous: &[&str]) {
         let file = self.entry_file(name);
@@ -474,10 +495,12 @@ fn lanes_cards_that_cannot_be_dispatched_are_blocked_with_a_reason() {
 
 // ---- clear_ (AC-3: REQ-5) ---------------------------------------------------------------------
 
+#[cfg(unix)]
 #[test]
 fn clear_a_lane_whose_card_closed_gets_a_clear_with_no_channel() {
     let w = world();
     w.lane("agent-1", S_ONE);
+    w.listed("agent-1", S_ONE);
     w.card(1, "research", "done", "p1", &["docs/a.md"]);
     w.reserve(1, 1, S_ONE, "released");
     let plan = w.plan();
@@ -519,11 +542,14 @@ fn clear_a_reclaimed_card_that_is_still_open_gets_none() {
     assert_eq!(lane(&plan, "agent-1")["state"], json!("free"), "{plan}");
 }
 
+#[cfg(unix)]
 #[test]
 fn clear_names_only_the_card_of_the_lanes_newest_reservation() {
     let w = world();
     w.lane("agent-1", S_ONE);
     w.lane("agent-2", S_TWO);
+    w.listed("agent-1", S_ONE);
+    w.listed("agent-2", S_TWO);
     // agent-1: an older card closed, the newest reservation is on a card that is still open.
     w.card(1, "research", "done", "p1", &["docs/a.md"]);
     w.reserve(1, 1, S_ONE, "released");

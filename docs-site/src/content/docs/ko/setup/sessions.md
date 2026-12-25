@@ -56,6 +56,7 @@ GLM에서 별칭 `opus`와 `fable`은 `glm-5.4[1m]`을, `sonnet`과 `haiku`는 `
 - `moai session-register --name agent-<name> .`: 이 세션을 레인 이름으로 클론의 레지스트리에 등록합니다. 살아 있는 다른 세션이 보유한 이름은 거부됩니다. 항목에는 네 시간 리스가 붙습니다. 카드를 가져갈 때와 깨어날 때마다 갱신하고(이 명령어의 첫 응답에 나온 `--instance` 사용), 레인이 끝나면 `--release`로 이름을 반납하며, 갱신할 때마다 `--mode leader|agent`로 모드를 기록합니다.
 - `moai session-register --show --name agent-<name> .`: 현재 보유자, 리스 종료 시각, 호스트 세션을 출력하고, 없으면 `free`를 출력합니다. `--list`는 모든 항목을 나열합니다.
 - `moai session-register --lane-check <name>`: 읽기 전용입니다. 이름이 이 클론의 레인인지 알려 줍니다. 리더는 레인에 메시지를 보내기 전에 실행합니다.
+- `moai session-register --await-rename .`: 호스트의 세션 목록에서 이 세션의 이름이 `agent-`로 시작할 때까지 기다린 뒤 `agent` 모드로 등록합니다. `/moai agent`가 이 명령어를 실행해 두므로 `/rename` 뒤에 따로 입력할 것이 없습니다. 대기 시간(`--wait-secs`, 기본 14400초)이 끝나거나 세션이 사라지면 `no_rename`으로 응답하고 아무것도 쓰지 않습니다.
 - `moai session-current`: 이 세션 자신의 호스트 세션 id를 출력하고, 설정된 것이 없으면 `null`을 출력합니다.
 
 `moai session`은 호환성을 위해 남겨 둔 레거시 런처입니다. Claude 전용이고 `--name`이 필요하며, `--role leader|agent`(기본 `agent`)와 같은 모델, effort, 어드바이저 플래그를 받습니다. `cc`와 `glm`을 쓰세요.

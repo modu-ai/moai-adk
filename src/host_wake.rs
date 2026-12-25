@@ -425,14 +425,35 @@ pub fn host_config_dir() -> std::path::PathBuf {
 /// The most a session record may be: a bigger file is no record.
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 
-/// The records of `config_dir/sessions` that name `session`. Only files named `*.json` are read,
-/// and only the keys `sessionId`, `pid` and `procStart`; the key files beside them are never
-/// opened. A missing folder holds no record (`Ok` and empty); a folder that exists and cannot be
-/// read is an error, so the caller never takes it for "no record".
+/// The records of `config_dir/sessions` that name `session`, without their names: see
+/// [`named_records_of`] for what is read and when the answer is an error.
 pub fn host_records_of(
     config_dir: &std::path::Path,
     session: &str,
 ) -> Result<Vec<HostRecord>, String> {
+    Ok(named_records_of(config_dir, session)?
+        .into_iter()
+        .map(|named| named.record)
+        .collect())
+}
+
+/// One session record with the name the host lists the session by
+/// (SPEC-20261223-lane-rename-follow REQ-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedRecord {
+    pub record: HostRecord,
+    /// `name` when the record has one.
+    pub name: Option<String>,
+}
+
+/// The records of `config_dir/sessions` that name `session`, ordered by pid. Only files named
+/// `*.json` are read, and only the keys `sessionId`, `pid`, `procStart` and `name`; the key files
+/// beside them are never opened. A missing folder holds no record (`Ok` and empty); a folder that
+/// exists and cannot be read is an error, so the caller never takes it for "no record".
+pub fn named_records_of(
+    config_dir: &std::path::Path,
+    session: &str,
+) -> Result<Vec<NamedRecord>, String> {
     let dir = config_dir.join("sessions");
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -467,16 +488,32 @@ pub fn host_records_of(
         else {
             continue;
         };
-        found.push(HostRecord {
-            pid,
-            start: value["procStart"]
-                .as_str()
-                .map(str::to_string)
-                .filter(|s| !s.trim().is_empty()),
+        found.push(NamedRecord {
+            record: HostRecord {
+                pid,
+                start: value["procStart"]
+                    .as_str()
+                    .map(str::to_string)
+                    .filter(|s| !s.trim().is_empty()),
+            },
+            name: value["name"].as_str().map(str::to_string),
         });
     }
-    found.sort_by_key(|r| r.pid);
+    found.sort_by_key(|r| r.record.pid);
     Ok(found)
+}
+
+/// Whether the process of `record` still runs. A record without a `procStart` is judged by
+/// whether its pid runs at all.
+pub fn record_state(record: &HostRecord) -> ProcessState {
+    match &record.start {
+        Some(start) => process_state(record.pid, start),
+        None => match start_of_process(record.pid) {
+            Ok(Some(_)) => ProcessState::Running,
+            Ok(None) => ProcessState::Exited,
+            Err(_) => ProcessState::Unknown,
+        },
+    }
 }
 
 /// Both sides of a start comparison with runs of blanks folded (`ps` pads a one-digit day).
@@ -726,15 +763,7 @@ pub fn host_session_state(config_dir: &std::path::Path, session: &str) -> HostSe
     };
     let mut unknown = false;
     for record in &records {
-        let state = match &record.start {
-            Some(start) => process_state(record.pid, start),
-            None => match start_of_process(record.pid) {
-                Ok(Some(_)) => ProcessState::Running,
-                Ok(None) => ProcessState::Exited,
-                Err(_) => ProcessState::Unknown,
-            },
-        };
-        match state {
+        match record_state(record) {
             ProcessState::Running => return HostSession::Listed,
             ProcessState::Unknown => unknown = true,
             ProcessState::Exited => {}
