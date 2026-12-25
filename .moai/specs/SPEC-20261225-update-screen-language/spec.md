@@ -133,3 +133,42 @@ AC-1~AC-8은 카드 기준 1~8과 순서대로 대응해요.
 - Q1: `moai update` 화면에서 무엇을 번역할까요? → A: 화면 전체를 ko·en·ja·zh로, 그 밖의 언어는 영어로. 사용자 선택, 2026-12-25 14:20 KST 리더 채팅.
 - Q2: 오류 메시지와 `--help`도 번역할까요? → A: 영어 그대로. 같은 선택.
 - Q3: 언제 배포할까요? → A: 4.2652.1 바로 다음 패치에. 같은 선택.
+
+## Result
+
+`ab12b30bce` 내용에서 대상 테스트 `update_screen_language`, `update_tux_golden`, `update_piped_bytes_cli`, `update_command_cli`, `update_screen_words_cli`, `agents_flat_ownership`, `model_effort_questions`, `ui_korean_terminal_cli`, `cli_usage_terminal`, `cli_success_terminal`, `help_english_terminal_cli`, `install_inspect_terminal_cli`를 돌려 168/168 통과했어요. `cargo fmt --check`와 `cargo clippy --all-targets -D warnings`도 깨끗해요.
+
+- AC-1: met — `update_screen_language`의 `every_screen_is_written_in_the_resolved_language` 통과
+- AC-2: met — `update_screen_language`의 `an_unsupported_language_is_english_from_start_to_end` 통과
+- AC-3: met — `update_piped_bytes_cli`의 `piped_and_json_output_is_the_recorded_bytes` 통과(macOS)
+- AC-4: met — `update_screen_language`의 `errors_and_help_stay_english_under_moai_lang_ko` 통과
+- AC-5: met — `update_screen_language`의 `the_permission_question_says_the_same_risk_in_four_languages` 통과
+- AC-6: met — `update_screen_language`의 `every_screen_phrase_has_four_languages_and_no_two_way_branch` 통과
+- AC-7: met — `update_tux_golden`의 `the_screens_of_four_languages_match_their_goldens_within_width` 통과
+- AC-8: met — `update_screen_language`의 `the_update_page_names_the_screen_language_in_four_locales` 통과
+- AC-9: met — `update_screen_language`의 `config_models_ask_speaks_the_resolved_language` 통과
+- AC-10: met — `update_screen_language`의 `state_sentences_are_translated_and_failures_stay_verbatim` 통과
+
+### 커밋
+
+- `b3bae3c1f9`: 기준 바이트 테스트와 픽스처. 픽스처는 바꾸지 않은 소스에서 기록했어요.
+- `6f292c8a28`: 화면 문구 표와 실패하는 테스트. 이때 8개는 동작 때문에 실패했고 33개는 통과했어요.
+- `5c639d1a3a`: 문서.
+- `ab12b30bce`: 구현.
+
+### 계획과 달라진 점
+
+- `tests/update_command_cli.rs`의 `a_korean_setting_keeps_the_english_screens`는 설정과 상관없이 영어로 보여 준다는 #2825 R1을 고정하던 테스트예요. update 화면에서만 REQ-1이 이 규칙을 대신해요. 그래서 이름을 `a_korean_setting_gives_korean_screens`로 바꾸고, 같은 항목을 확인하면서 HOME이 바뀌지 않는지도 확인해요. Scope의 해당 줄을 옮겼고 `approval_digest`는 그대로예요.
+- 검토 중에 파이프 stderr에 나가는 '건너뛴 질문' 힌트가 번역되는 것을 발견했어요(REQ-3). `src/progress.rs`에서 고치고 `a_piped_stderr_stays_english_beside_a_korean_screen` 테스트를 더했어요. 이 테스트는 고치기 전에 실패했어요.
+
+### 알려진 한계
+
+- 폭 40에서는 일본어 화면이 단어 중간에서 줄이 나뉠 수 있어요(`パッ/ケージ`). 줄은 폭 안에 있어요.
+
+### not_run
+
+- `moai check affected`
+- 새 테스트의 Linux·Windows 실행. 기준 픽스처는 macOS에서 기록했어요.
+- ja·zh 원어민 검수
+- docs-site 빌드와 링크 확인
+- 가드 뮤턴트 일부. READY 전에 마저 확인해요.
