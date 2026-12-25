@@ -173,4 +173,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 수정 전: 27개 중 17개 통과, 새 테스트 10개 실패.
 - 수정 후: `cargo nextest run`의 8개 타깃(`session_await_rename_cli`, `lane_team_names`, `agent_delegation_text`, `agent_defs_package`, `skill_structure`, `session_registry_cli`, `session_registry_owner_id`, `session_lane_check_cli`)에서 162개 모두 통과했어요.
 - 일회용 저장소와 일회용 HOME에서 직접 실행: `no_rename`(`reason: timeout`)은 `--wait-secs 3`으로 약 3초, `no_rename`(`reason: session_gone`)은 약 2초 뒤에 끝났어요. 레지스트리 폴더와 HOME에 쓴 것이 없고 남은 프로세스가 없었어요.
-- `not_run`: AC-11(실제 창 세 가지), Linux와 Windows.
+- 카드 검사: GitHub Actions run 51520712309, head `e11b26c85a`, `result=PASS`, `windows_clippy=not_run`. 아래의 "CI"는 이 run이에요.
+- AC-11 ①은 2026-12-24 16:11 KST에 일회용 저장소에서 확인했어요. ②③과 HOME 상태 폴더 전체 검색은 `not_run`이고, Linux와 Windows의 실제 창도 `not_run`이에요.
+
+- AC-1: met (macOS, 2026-12-23 12:07 KST 리더 관찰. Linux·Windows 실제 창은 not_run)
+- AC-2: met (CI: `await_rename_registers_the_new_name_and_drops_the_provisional_entry` PASS)
+- AC-3: met (CI: `await_rename_times_out_and_writes_nothing` PASS)
+- AC-4: met (CI: `await_rename_ends_when_its_record_is_gone`, `await_rename_ends_when_its_process_has_exited` PASS)
+- AC-5: met (CI: `await_rename_refuses_a_held_name` PASS)
+- AC-6: met (CI: `await_rename_without_a_session_id_refuses` PASS)
+- AC-7: met (CI: AC-2의 테스트가 실행 뒤 임시 HOME이 비어 있음을 확인해 PASS)
+- AC-8: met (CI: `a_registration_after_the_wait_keeps_one_entry`, `two_waits_of_one_session_end_in_one_entry` PASS)
+- AC-9: met (CI: `a_plain_session_registers_first_and_waits_for_the_rename` PASS)
+- AC-10: met (CI: `lane_team_names`, `agent_delegation_text`, `agent_defs_package`, `skill_structure`, `session_registry_cli`, `session_registry_owner_id`, `session_lane_check_cli` PASS, 다른 기대값 수정 없음)
+- AC-11: not_run (①만 일회용 저장소에서 확인: `/rename`만 입력해 `agent-` 이름이 `lane`이 되고 세션이 깨어났어요. ②③ not_run: 설치된 skill 본문이 옛 문장이에요. HOME 전체 검색 not_run)
