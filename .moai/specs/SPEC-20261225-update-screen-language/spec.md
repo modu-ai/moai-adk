@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261225-update-screen-language
 title: "moai update 화면을 사용자 언어(ko·en·ja·zh)로 보여 줘요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-25
+approval: {by: user, at: 2026-12-25, basis: "사용자 승인 2026-12-25: 개정 1 그대로, 리더 채팅 AskUserQuestion 승인 (Recommended), 다음 패치에 포함", digest: "sha256:5170eccea94afb39a468507aed9709546c2bf21a98a050d565bb0ae9d178d9b0"}
 ---
 
 # moai update 화면을 사용자 언어(ko·en·ja·zh)로 보여 줘요
