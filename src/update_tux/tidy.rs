@@ -245,6 +245,7 @@ fn state_word(state: &str, lang: ScreenLang) -> String {
         "skipped" => tr::SKIPPED,
         "kept" => tr::KEEP,
         "failed" => tr::TIDY_ITEM_FAILED,
+        "partly_removed" => tr::TIDY_PARTLY_REMOVED,
         other => return other.to_string(),
     };
     word.in_lang(lang).to_string()

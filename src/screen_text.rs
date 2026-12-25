@@ -940,7 +940,7 @@ phrases! {
     }
     TIDY_UNCONFIRMABLE {
         en: "the walk reached only part of the folder, so this list cannot be confirmed; preview again when the machine is idle.",
-        ko: "일부만 훑어서 이 목록은 확인할 수 없어요. 기계가 한가할 때 미리보기를 다시 해 주세요.",
+        ko: "일부만 훑어서 이 목록은 확인할 수 없어요. 컴퓨터가 바쁘지 않을 때 미리보기를 다시 해 주세요.",
         ja: "フォルダーの一部しか走査できなかったため、この一覧は確定できません。マシンに余裕があるときに、もう一度プレビューしてください。",
         zh: "仅扫描到文件夹的一部分，因此无法确认此列表；请在电脑空闲时重新预览。",
     }
@@ -991,15 +991,22 @@ phrases! {
     }
     TIDY_ARCHIVED {
         en: "archived",
-        ko: "보관함",
+        ko: "보관 완료",
         ja: "アーカイブ済み",
         zh: "已归档",
     }
     TIDY_DELETED {
         en: "deleted",
-        ko: "삭제함",
+        ko: "삭제 완료",
         ja: "削除済み",
         zh: "已删除",
+    }
+    // Archived, then only part of the source could be removed (src/tidy/apply.rs).
+    TIDY_PARTLY_REMOVED {
+        en: "partly_removed",
+        ko: "일부만 삭제",
+        ja: "一部のみ削除",
+        zh: "仅部分删除",
     }
     TIDY_ITEM_FAILED {
         en: "failed",

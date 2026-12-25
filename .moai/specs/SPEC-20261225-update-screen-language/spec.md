@@ -88,6 +88,8 @@ AC-1~AC-8은 카드 기준 1~8과 순서대로 대응해요.
 - read-only: `src/ui.rs`, `src/ui_text.rs`, `src/home_style.rs`, `src/participation.rs`
 - write: `tests/update_command_cli.rs` (`a_korean_setting_keeps_the_english_screens` 하나만. #2825 R1의 영어 고정을 update 화면에서 REQ-1이 대신해요)
 - read-only: `tests/update_screen_words_cli.rs` (고치지 않고 통과해야 해요)
+- write: `tests/update_tux_tidy.rs` (한국어 tidy 행에서 영어 동작·상태 낱말을 고정한 8개 테스트와 그 도우미만. REQ-1)
+- write: `tests/update_conflict_baseline_cli.rs` (`ac5_a_linked_routing_file_reads_linked_and_the_flow_detail_is_shown` 하나만. REQ-6)
 - forbidden: `src/main.rs`
 - forbidden: `src/session.rs`, `src/model_effort_settings.rs`
 - forbidden: `tests/model_effort_questions.rs`, `tests/update_model_pick.rs`, `tests/role_models_config.rs`
