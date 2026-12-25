@@ -101,9 +101,15 @@ NeXT `57f70accf7`에서 읽고 이 Mac에서 실행한 것(2026-12-25)이에요.
 
 ## Result
 
-- AC-1: not_run (구현 전)
-- AC-2: not_run (구현 전)
-- AC-3: not_run (구현 전)
-- AC-4: not_run (구현 전)
-- AC-5: not_run (구현 전)
-- AC-6: not_run (구현 전)
+- AC-1: met — 수정한 head `4ef491986a00`의 rehearsal run 51740299213에서 `update --confirm-home`이 exit 0, `applied`예요(러너와 CentOS 7 컨테이너). 함수를 바꾸기 전 커밋 `e8a5cf666a04`의 run 51735007737은 같은 명령에서 exit 133(Trace/breakpoint trap)이에요.
+- AC-2: met — 같은 run의 `REQ-4 ok` 줄. 되돌린 뒤 파일 목록과 sha256이 처음과 같아요(두 환경).
+- AC-3: met — 같은 run의 `REQ-5 ok`(점유 파일 그대로, `destination_exists` 충돌)와 `REQ-3 ok`(직접 호출이 `0`, `EEXIST`, `ENOENT`).
+- AC-4: met — 같은 run의 `REQ-6 ok`. 커밋 A의 중단에서 남은 것은 빈 시각 폴더, `retire-manifest-*.json`, `move-journal-*.json.tmp`로 GitHub #3279의 제보와 같아요.
+- AC-5: met — 두 환경에서 REQ-3 ~ REQ-6이 돌았어요. 커밋 A는 두 곳 모두 실패해 job이 실패했어요(`runner 1, container 1`). 한 곳만 실패하는 경우는 실행해 보지 않았고, 단계의 판정식과 정적 테스트가 고정해요.
+- AC-6: met — `glibc ceiling` job의 최댓값은 `GLIBC_2.17`이에요. `Build` 단계의 diff는 없어요.
+
+구현에서 Plan·Docs와 달라진 것이에요. Requirements와 Acceptance는 그대로예요.
+
+- **4.2652.0을 받는 임시 단계는 두지 않았어요.** 빌드 set의 스크립트는 `curl`을 쓸 수 없어요(`tests/card/release_branch_version.rs`, 읽기 전용 범위). 4.2652.0의 관찰은 not_run이에요. 그 릴리스(`fe422aa9e0`)와 기준 `57f70accf7`은 `release-build.yml`, `src/move_journal.rs`, `src/heavy_slot.rs`가 같아서 커밋 A의 빌드를 수정 전 근거로 써요.
+- **빈 HOME의 첫 `update`로 묶음을 풀어요.** 바이너리만 복사한 HOME에 Go 항목이 먼저 있으면 `update`가 묶음을 풀지 못하고 거절해요(이 Mac에서 확인). Docs의 "바이너리 하나만 복사하면 된다"는 Go 항목을 만들기 전에 한 번 실행할 때만 맞아요.
+- **확인 프로그램은 바이너리 artifact에 함께 담아요.** Linux 빌드가 같은 객체로 링크한 `renameat2-check`를 올려요. macOS와 Windows의 artifact에는 그 파일이 없고, 어느 배포 묶음에도 들어가지 않아요.
