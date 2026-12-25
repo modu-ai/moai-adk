@@ -16,13 +16,30 @@ flowchart TD
 
 ## Update
 
-`moai update` installs the copies the host needs from the package that came with this binary: the `moai` skill (the instruction package Claude Code loads so it can run the workflow), the base agents, and MoAI's managed sections in the host's settings files. It shows what it checked, what changes and what to do next, then asks once; only a yes writes. Runs that cannot ask pass the preview's digest: `moai update --confirm <plan-digest>`. On a terminal the output is a readable summary; a pipe gets the JSON envelope, and `--json` asks for the envelope on a terminal too. When everything is already installed and current, it says so.
+`moai update` installs the copies the host needs from the package that came with this binary: the `moai` skill (the instruction package Claude Code loads so it can run the workflow), the base agents, and MoAI's managed sections in the host's settings files. It shows what it checked, what changes and what to do next, then asks once; only a yes writes. Runs that cannot ask pass the preview's digest: `moai update --confirm <plan-digest>`. On a terminal the output is a readable summary in the [screen language](#screen-language); a pipe gets the JSON envelope, and `--json` asks for the envelope on a terminal too. When everything is already installed and current, it says so.
 
 `moai update` does not download the `moai` binary. To move to a new release, run the [install script](/start/install/) again, then `moai update`.
 
 Two boundaries: `moai update` refreshes host copies, not a project's applied files (a project that is behind has its own section below); and it rewrites an installed hook set but never installs hooks where none are — a project that wants the hooks first runs `hooks-plan` and `hooks-apply` (see [Host settings](/setup/host-settings/)).
 
 The Go-era clean-ups ride behind their own confirm options: archiving Go leftovers (`--confirm-cleanup`), retiring the Go `~/.moai` items (`--confirm-home`), the tidy step (`--confirm-tidy`), switching the `moai` name script to this build (`--confirm-switch`), replacing Go-generation git hooks (`--confirm-git-hooks`), and moving a v3 `moai` that is first on PATH aside (`--confirm-go-aside <token>`, which runs alone). Without `--confirm` each stays a preview. They belong to [Migrate from Go](/start/migrate-from-go/).
+
+## Screen language
+
+The screens of `moai update`, and the questions of `moai config models --ask`, are shown in one screen language per run: Korean (`ko`), English (`en`), Japanese (`ja`) or Chinese (`zh`). The first of these that has a value decides it:
+
+1. `MOAI_LANG`
+2. the project's `language.user_chat`, in `.moai/project.yaml`
+3. the conversation language recorded in your home folder
+4. the locale variables `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order
+
+With no value anywhere, the screen is English. A value that names any other language gives English too, and the later sources are not read: `MOAI_LANG=fr` is English even in a project set to `ko`. To set the language for one run:
+
+```sh
+MOAI_LANG=ko moai update
+```
+
+Some text stays English in every language: error messages, failure reasons, `--help` and `--json` output. Output to a pipe (not a terminal) and quiet output (`MOAI_OUTPUT=quiet`) do not change with the language.
 
 ## When a file is in conflict
 
@@ -48,7 +65,7 @@ MoAI records in the project's generation manifest the build that last applied th
 
 ## The closing notice
 
-At a terminal, an install that ends with the skill and agents in place, and a `moai update` that ends up to date or fully applied, close with four lines: where the official documentation is (https://adk.mo.ai.kr) and a request for a GitHub star (https://github.com/modu-ai/moai-adk). The two sentences are Korean, Japanese or Chinese when that is your language, and English otherwise. A run that failed, was declined or left something undone does not show them, and neither does piped or `--json` output. Showing them makes no network call and writes no file.
+At a terminal, an install that ends with the skill and agents in place, and a `moai update` that ends up to date or fully applied, close with four lines: where the official documentation is (https://adk.mo.ai.kr) and a request for a GitHub star (https://github.com/modu-ai/moai-adk). The two sentences are in Korean, Japanese, Chinese or English, chosen in the same order as the [screen language](#screen-language). A run that failed, was declined or left something undone does not show them, and neither does piped or `--json` output. Showing them makes no network call and writes no file.
 
 ## Where MoAI installs
 
