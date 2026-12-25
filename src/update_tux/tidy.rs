@@ -202,7 +202,12 @@ impl Out<'_> {
                 visible(&state_word(i["state"].as_str().unwrap_or(""), lang))
             );
             if let Some(reason) = i["reason"].as_str() {
-                line.push_str(&format!(" · {}", visible(reason)));
+                // A failed or partly removed item names an error, which stays as written (D-2).
+                let reason = match i["state"].as_str() {
+                    Some("skipped" | "kept") => tr::tidy_reason(reason, lang),
+                    _ => reason.to_string(),
+                };
+                line.push_str(&format!(" · {}", visible(&reason)));
             }
             self.buf.push_str(&line);
             self.buf.push('\n');

@@ -348,6 +348,17 @@ fn state_word(lang: Lang, state: &str) -> &'static str {
     }
 }
 
+/// The reason a result row shows: a Korean screen says moai's fixed reason of a skipped item,
+/// and every other reason stays as the result has it. `secret_name` is the one these homes make.
+fn reason_word(lang: Lang, state: &str, reason: &str) -> String {
+    match reason.strip_prefix("secret_name: ") {
+        Some(path) if lang == Lang::Ko && state == "skipped" => {
+            format!("비밀 값이 들어 있을 수 있는 이름이에요: {path}")
+        }
+        _ => reason.to_string(),
+    }
+}
+
 /// A row of a Korean screen holds none of the English words its JSON values are.
 fn assert_no_english_word(out: &str, lang: Lang, path: &str, english: &str) {
     if lang == Lang::Ko {
@@ -399,7 +410,8 @@ fn assert_item_lines(out: &str, lang: Lang, result: &Value) {
     for i in done {
         let (path, state) = (string(&i["path"]), string(&i["state"]));
         let mut parts = vec![path, state_word(lang, state)];
-        parts.extend(i["reason"].as_str());
+        let reason = i["reason"].as_str().map(|r| reason_word(lang, state, r));
+        parts.extend(reason.as_deref());
         assert_line(out, &parts);
         assert_no_english_word(out, lang, path, state);
     }
@@ -748,6 +760,71 @@ fn screen_result_skipped_item_shows_its_reason_and_confirm_ends_partly_applied()
             assert_item_lines(&out, lang, &r);
             assert_restore_once(&up, &r, &out);
             assert!(!out.contains("--confirm-tidy"), "{lang:?}: {out}");
+        }
+    }
+}
+
+// SPEC-20261225-update-screen-language REQ-6, REQ-7
+#[test]
+fn screen_result_says_a_fixed_skip_reason_in_the_screen_language() {
+    // Edits of a real result: one run cannot produce every reason.
+    let up = skipping_home();
+    let real = picked(&up, false, &["tmp-locked"]);
+    let path = string(&real["tidy_result"]["items"][0]["path"]).to_string();
+    for (state, reason, ko) in [
+        ("skipped", "in_use", "이전 Go 버전 세션이 실행 중이에요"),
+        (
+            "skipped",
+            "in_use_unknown",
+            "이전 Go 버전이 실행 중인지 확인할 수 없어요",
+        ),
+        (
+            "skipped",
+            "receipt_not_written",
+            "실행 기록을 쓰지 못했어요",
+        ),
+        (
+            "skipped",
+            "secret_name: a/.env",
+            "비밀 값이 들어 있을 수 있는 이름이에요: a/.env",
+        ),
+        ("skipped", "link: a/l", "링크예요: a/l"),
+        (
+            "skipped",
+            "special_file: a/s is not a folder",
+            "폴더가 아니에요: a/s",
+        ),
+        ("skipped", "special_file: a/s", "일반 파일이 아니에요: a/s"),
+        (
+            "skipped",
+            "over_limit: the walk stopped at a/b",
+            "상한을 넘어 a/b 경로에서 확인을 멈췄어요",
+        ),
+        (
+            "skipped",
+            "unsafe_path: ../a",
+            "안전하지 않은 경로예요: ../a",
+        ),
+        ("kept", "not_empty: a/d", "폴더가 비어 있지 않아요: a/d"),
+        // An error, an unknown value and the reason of a failed item stay as written.
+        (
+            "skipped",
+            "unreadable: a/f: permission denied",
+            "unreadable: a/f: permission denied",
+        ),
+        ("skipped", "some_new_code", "some_new_code"),
+        ("failed", "receipt_not_written", "receipt_not_written"),
+        ("partly_removed", "not_empty: a/d", "not_empty: a/d"),
+    ] {
+        let mut r = real.clone();
+        r["tidy_result"]["items"][0]["state"] = json!(state);
+        r["tidy_result"]["items"][0]["reason"] = json!(reason);
+        for (lang, shown) in [(Lang::Ko, ko), (Lang::En, reason)] {
+            let out = drawn(&up, &r, lang);
+            assert_line(&out, &[&path, state_word(lang, state), shown]);
+            if shown != reason {
+                assert!(!out.contains(reason), "{lang:?}: `{reason}` left:\n{out}");
+            }
         }
     }
 }

@@ -323,6 +323,25 @@ fn part_label(lang: ScreenLang, part: &str) -> String {
     word.in_lang(lang).to_string()
 }
 
+/// The row label of a `skipped` or `notices` entry: the part's word and the tool it belongs to.
+/// Each word's English is the part id (`style claude`); a part with no word stays as it is.
+fn entry_label(lang: ScreenLang, entry: &Value) -> String {
+    let part = entry["part"].as_str().unwrap_or("");
+    let host = entry["host"].as_str().unwrap_or("");
+    let word = match part {
+        "agents" => Some(tr::AGENTS),
+        "routing" => Some(tr::ROUTING),
+        "language" => Some(tr::LANGUAGE_RULE),
+        "style" => Some(tr::STYLE_PART),
+        "hooks" => Some(tr::HOOKS),
+        "folders" => Some(tr::FOLDERS),
+        "guard" => Some(tr::GUARD),
+        _ => None,
+    };
+    let part = word.map_or(part, |w| w.in_lang(lang));
+    format!("{part} {host}").trim().to_string()
+}
+
 // --- rows ----------------------------------------------------------------------------------
 
 /// The state a row shows: a symbol and a word, never color alone.
@@ -356,12 +375,12 @@ struct Row {
 /// said in the screen language, with the HOME prefix folded for the screen
 /// (SPEC-20261202-update-install-inspect-output REQ-4).
 fn skipped_row(lang: ScreenLang, s: &Value, home: &str) -> (String, String) {
-    let part = s["part"].as_str().unwrap_or("");
-    let host = s["host"].as_str().unwrap_or("");
-    let label = format!("{part} {host}").trim().to_string();
     let reason = tr::state_sentence(s["reason"].as_str().unwrap_or(""), lang);
     let reason = fold_home(home, &reason);
-    (label, format!("{}: {reason}", tr::SKIPPED.in_lang(lang)))
+    (
+        entry_label(lang, s),
+        format!("{}: {reason}", tr::SKIPPED.in_lang(lang)),
+    )
 }
 
 /// One row of the `notices` list (SPEC-20261122-output-style-install-checks): something to
@@ -372,8 +391,6 @@ fn notice_rows(lang: ScreenLang, v: &Value, home: &str) -> Vec<Row> {
         .into_iter()
         .flatten()
         .map(|n| {
-            let part = n["part"].as_str().unwrap_or("");
-            let host = n["host"].as_str().unwrap_or("");
             // A notice that says it carries no warning (the `claude_folders` notice of a plain
             // setup) is information, not a warning mark.
             let mark = if n["warning"] == serde_json::json!(false) {
@@ -383,7 +400,7 @@ fn notice_rows(lang: ScreenLang, v: &Value, home: &str) -> Vec<Row> {
             };
             row(
                 mark,
-                format!("{part} {host}").trim().to_string(),
+                entry_label(lang, n),
                 format!(
                     "{}: {}",
                     tr::NOTICE.in_lang(lang),

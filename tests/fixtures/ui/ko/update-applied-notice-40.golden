@@ -10,7 +10,7 @@
     2개 바뀜
   ✓ 실행 파일 이름
     1개 바뀜
-  ! style claude
+  ! 출력 스타일 claude
     알림: if the style does not show up,
     open /status
 

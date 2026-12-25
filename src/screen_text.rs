@@ -222,6 +222,26 @@ phrases! {
         ja: "フォルダー",
         zh: "文件夹",
     }
+    // Parts that only a `skipped` or notice row names; `en` is the part id, so that the English
+    // row stays as the result has it.
+    STYLE_PART {
+        en: "style",
+        ko: "출력 스타일",
+        ja: "出力スタイル",
+        zh: "输出样式",
+    }
+    LANGUAGE_RULE {
+        en: "language",
+        ko: "언어 규칙",
+        ja: "言語ルール",
+        zh: "语言规则",
+    }
+    GUARD {
+        en: "guard",
+        ko: "가드",
+        ja: "ガード",
+        zh: "防护",
+    }
     STYLE {
         en: "output style",
         ko: "출력 스타일",
@@ -236,7 +256,7 @@ phrases! {
     }
     HOOKS {
         en: "hooks",
-        ko: "hooks",
+        ko: "훅",
         ja: "フック",
         zh: "钩子",
     }
@@ -338,7 +358,7 @@ phrases! {
     }
     NO_HOOK_SET {
         en: "no MoAI hook set in this project",
-        ko: "이 프로젝트에 MoAI hook 없음",
+        ko: "이 프로젝트에 MoAI 훅 없음",
         ja: "このプロジェクトに MoAI のフックはありません",
         zh: "此项目中没有 MoAI 钩子",
     }
@@ -698,7 +718,7 @@ phrases! {
     }
     GIT_HOOKS_DONE {
         en: "Git hooks applied — the retire record:",
-        ko: "git 훅을 바꿨어요 — 은퇴 보관:",
+        ko: "git 훅을 바꿨어요 — 사용하지 않는 훅 보관:",
         ja: "git フックを適用しました — 退避の記録:",
         zh: "git 钩子已应用 — 移出记录：",
     }
@@ -862,7 +882,7 @@ phrases! {
     }
     STEP_ADOPT {
         en: "adopting the unowned files",
-        ko: "임자 없는 파일 넘겨받기",
+        ko: "주인 없는 파일 넘겨받기",
         ja: "所有者のないファイルの引き継ぎ",
         zh: "接管无归属的文件",
     }
@@ -1316,13 +1336,13 @@ phrases! {
     }
     MSG_UPDATE_HOOKS {
         en: "planning the project hooks",
-        ko: "hooks 계획하는 중",
+        ko: "훅 계획하는 중",
         ja: "プロジェクトのフックを計画中",
         zh: "正在规划项目钩子",
     }
     MSG_UPDATE_GIT_HOOKS {
         en: "planning the git hooks",
-        ko: "git hooks 계획하는 중",
+        ko: "git 훅 계획하는 중",
         ja: "git フックを計画中",
         zh: "正在规划 git 钩子",
     }
@@ -1414,7 +1434,7 @@ phrases! {
     // mode sentences are `pending`, src/card/guard/mode.rs:398-408.
     S_GUARD_RECORD_STALE {
         en: "the guard record names {record} but the profile's integration branch is {branch}: the guard hook is withheld while the record names another branch than the profile. Preview the fix with: moai card guard-repoint",
-        ko: "guard 기록의 브랜치({record})가 프로필의 통합 브랜치({branch})와 달라요. 두 브랜치가 다른 동안에는 guard hook을 넣지 않아요. 수정 미리보기: moai card guard-repoint",
+        ko: "가드 기록의 브랜치({record})가 프로필의 통합 브랜치({branch})와 달라요. 두 브랜치가 다른 동안에는 가드 훅을 넣지 않아요. 수정 미리보기: moai card guard-repoint",
         ja: "guard の記録は {record} を指していますが、プロファイルの統合ブランチは {branch} です。記録がプロファイルと異なるブランチを指している間、guard フックは適用しません。修正のプレビュー: moai card guard-repoint",
         zh: "guard 记录指向 {record}，但配置中的集成分支是 {branch}：在记录指向与配置不同的分支期间，不启用 guard 钩子。预览修复：moai card guard-repoint",
     }
@@ -1458,7 +1478,7 @@ phrases! {
     // The hook layer's skip reasons, src/update_hooks.rs:139, 164-186.
     S_NO_HOOK_SET {
         en: "no MoAI hook set is installed in this project",
-        ko: "이 프로젝트에 MoAI hook 없음",
+        ko: "이 프로젝트에 MoAI 훅 없음",
         ja: "このプロジェクトに MoAI のフックはインストールされていません",
         zh: "此项目中未安装 MoAI 钩子",
     }
@@ -1470,7 +1490,7 @@ phrases! {
     }
     S_HOME_WORK_TREE {
         en: "the work tree is the home directory; hooks are written to a project only",
-        ko: "작업 트리가 홈 디렉터리예요. hooks는 프로젝트에만 써요",
+        ko: "작업 트리가 홈 디렉터리예요. 훅은 프로젝트에만 써요",
         ja: "作業ツリーがホームディレクトリです。フックはプロジェクトにのみ書き込みます",
         zh: "工作树是主目录；钩子只写入项目",
     }
@@ -1498,6 +1518,68 @@ phrases! {
         ko: "알 수 없는 제공자예요. glm만 가져와요",
         ja: "不明なプロバイダーです。取り込むのは glm だけです",
         zh: "未知的提供方：仅导入 glm",
+    }
+    // The reasons of a tidy item that was passed over or kept, src/tidy/apply.rs and
+    // src/tidy/archive.rs: a fixed code, alone or before the path it speaks of.
+    S_TIDY_IN_USE {
+        en: "in_use",
+        ko: "이전 Go 버전 세션이 실행 중이에요",
+        ja: "旧 Go 版のセッションが実行中です",
+        zh: "旧 Go 版本的会话正在运行",
+    }
+    S_TIDY_IN_USE_UNKNOWN {
+        en: "in_use_unknown",
+        ko: "이전 Go 버전이 실행 중인지 확인할 수 없어요",
+        ja: "旧 Go 版が実行中かどうか確認できません",
+        zh: "无法确认旧 Go 版本是否正在运行",
+    }
+    S_TIDY_NO_RECEIPT {
+        en: "receipt_not_written",
+        ko: "실행 기록을 쓰지 못했어요",
+        ja: "実行記録を書き込めませんでした",
+        zh: "无法写入执行记录",
+    }
+    S_TIDY_SECRET_NAME {
+        en: "secret_name: {path}",
+        ko: "비밀 값이 들어 있을 수 있는 이름이에요: {path}",
+        ja: "秘密情報を含む可能性のある名前です: {path}",
+        zh: "名称可能包含密钥信息：{path}",
+    }
+    S_TIDY_LINK {
+        en: "link: {path}",
+        ko: "링크예요: {path}",
+        ja: "リンクです: {path}",
+        zh: "是链接：{path}",
+    }
+    S_TIDY_NOT_A_FOLDER {
+        en: "special_file: {path} is not a folder",
+        ko: "폴더가 아니에요: {path}",
+        ja: "フォルダーではありません: {path}",
+        zh: "不是文件夹：{path}",
+    }
+    S_TIDY_SPECIAL_FILE {
+        en: "special_file: {path}",
+        ko: "일반 파일이 아니에요: {path}",
+        ja: "通常のファイルではありません: {path}",
+        zh: "不是普通文件：{path}",
+    }
+    S_TIDY_OVER_LIMIT {
+        en: "over_limit: the walk stopped at {path}",
+        ko: "상한을 넘어 {path} 경로에서 확인을 멈췄어요",
+        ja: "上限を超えたため {path} で確認を中止しました",
+        zh: "超出上限，已在 {path} 处停止检查",
+    }
+    S_TIDY_UNSAFE_PATH {
+        en: "unsafe_path: {path}",
+        ko: "안전하지 않은 경로예요: {path}",
+        ja: "安全でないパスです: {path}",
+        zh: "不安全的路径：{path}",
+    }
+    S_TIDY_NOT_EMPTY {
+        en: "not_empty: {path}",
+        ko: "폴더가 비어 있지 않아요: {path}",
+        ja: "フォルダーが空ではありません: {path}",
+        zh: "文件夹不为空：{path}",
     }
     // The rules and flow file details, src/home_routing/rules.rs:249-265, 646-662, 736-749,
     // 784-792.
@@ -1609,6 +1691,7 @@ enum Table {
     State,
     Why,
     Running,
+    TidyReason,
 }
 
 impl Table {
@@ -1617,6 +1700,7 @@ impl Table {
             Table::State => STATE,
             Table::Why => WHY,
             Table::Running => RUNNING,
+            Table::TidyReason => TIDY_REASON,
         }
     }
 }
@@ -1692,6 +1776,22 @@ const RUNNING: &[Sentence] = &[
     plain(S_RUNNING_SOME),
 ];
 
+/// Read only by [`tidy_reason`]: the bare codes would also match a failure reason elsewhere.
+/// `unreadable: …` and `not_removed: …` are errors and have no entry.
+const TIDY_REASON: &[Sentence] = &[
+    plain(S_TIDY_IN_USE),
+    plain(S_TIDY_IN_USE_UNKNOWN),
+    plain(S_TIDY_NO_RECEIPT),
+    plain(S_TIDY_SECRET_NAME),
+    plain(S_TIDY_LINK),
+    // Before the plain form: it is the longer reading.
+    plain(S_TIDY_NOT_A_FOLDER),
+    plain(S_TIDY_SPECIAL_FILE),
+    plain(S_TIDY_OVER_LIMIT),
+    plain(S_TIDY_UNSAFE_PATH),
+    plain(S_TIDY_NOT_EMPTY),
+];
+
 /// Whether the whole of `text` reads as `template`; `found` gets the value of each placeholder.
 /// A value is not empty, and a placeholder that comes twice holds the same value both times.
 fn captures<'t>(
@@ -1761,6 +1861,15 @@ pub fn state_sentence(text: &str, lang: ScreenLang) -> String {
         return text.to_string();
     }
     render(Table::State, text, lang).unwrap_or_else(|| text.to_string())
+}
+
+/// The reason of a passed over or kept tidy item in the screen language; one that is not a
+/// fixed reason of moai, and every one in English, comes back as it was (REQ-7).
+pub fn tidy_reason(text: &str, lang: ScreenLang) -> String {
+    if lang == ScreenLang::En {
+        return text.to_string();
+    }
+    render(Table::TidyReason, text, lang).unwrap_or_else(|| text.to_string())
 }
 
 /// The `reason` of one entry of the result's `notices`, in the screen language. The

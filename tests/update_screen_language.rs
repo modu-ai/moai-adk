@@ -300,12 +300,27 @@ mod terminal {
         }
     }
 
+    /// The row labels of skipped and notice entries as the result's part ids spell them. A label
+    /// is one English word beside a tool name, too short for the sentence search below.
+    const PART_ID_LABELS: [&str; 7] = [
+        "agents claude",
+        "routing claude",
+        "language claude",
+        "style claude",
+        "folders claude",
+        "hooks claude",
+        "guard git",
+    ];
+
     /// The names of the phrases whose English sentence, three words or more of it, is still on
-    /// a screen drawn in `lang`.
+    /// a screen drawn in `lang`, and the part id labels still on it.
     pub fn english_left(screen: &str, lang: ScreenLang) -> Vec<&'static str> {
         let translated: Vec<&str> = text::ALL.iter().map(|(_, p)| p.in_lang(lang)).collect();
         let translated = translated.join("\n");
-        let mut left = Vec::new();
+        let mut left: Vec<&'static str> = PART_ID_LABELS
+            .into_iter()
+            .filter(|label| screen.contains(label))
+            .collect();
         for (name, phrase) in text::ALL.iter() {
             for part in literals(phrase.en) {
                 let words = part

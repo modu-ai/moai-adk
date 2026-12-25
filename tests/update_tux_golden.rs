@@ -910,10 +910,10 @@ fn a_notice_is_its_own_row_never_a_skipped_one() {
     done["notices"] = notice;
     for lang in [Lang::En, Lang::Ko] {
         let v = view(lang, Look::Plain, 100, None);
-        let (word, skipped) = if lang == Lang::Ko {
-            ("알림", "건너뜀")
+        let (word, skipped, label) = if lang == Lang::Ko {
+            ("알림", "건너뜀", "출력 스타일 claude")
         } else {
-            ("notice", "skipped")
+            ("notice", "skipped", "style claude")
         };
         for text in [question(&changes, &v), screen(&done, Asked::Yes, &v)] {
             let lines: Vec<&str> = text
@@ -921,7 +921,7 @@ fn a_notice_is_its_own_row_never_a_skipped_one() {
                 .filter(|l| l.contains("open /status"))
                 .collect();
             assert_eq!(lines.len(), 1, "{text}");
-            assert!(lines[0].contains("style claude"), "{text}");
+            assert!(lines[0].contains(label), "{text}");
             assert!(
                 lines[0].contains(&format!("{word}: if the style")),
                 "{text}"
@@ -958,6 +958,45 @@ fn a_notice_is_its_own_row_never_a_skipped_one() {
             "{text}"
         );
         check(name, lang, &text, 40);
+    }
+}
+
+/// SPEC-20261225-update-screen-language REQ-1, REQ-7: a skipped or notice row names its part in
+/// the screen language; English keeps the part id, and a part with no word stays as it is.
+#[test]
+fn a_skipped_or_notice_row_names_its_part_in_the_screen_language() {
+    for (part, host, ko) in [
+        ("agents", "claude", "에이전트"),
+        ("routing", "claude", "라우팅"),
+        ("language", "claude", "언어 규칙"),
+        ("style", "claude", "출력 스타일"),
+        ("folders", "claude", "폴더"),
+        ("guard", "git", "가드"),
+        ("hooks", "claude", "훅"),
+        ("future_part", "claude", "future_part"),
+    ] {
+        for key in ["notices", "skipped"] {
+            let mut v = fixture("preview-changes");
+            v[key] = serde_json::json!([{"part": part, "host": host, "reason": "why it is here"}]);
+            for (lang, label) in [(Lang::Ko, ko), (Lang::En, part)] {
+                let text = question(&v, &view(lang, Look::Plain, 100, None));
+                let lines: Vec<&str> = text
+                    .lines()
+                    .filter(|l| l.contains("why it is here"))
+                    .collect();
+                assert_eq!(lines.len(), 1, "{text}");
+                assert!(
+                    lines[0].contains(&format!("{label} {host}")),
+                    "{key}: {text}"
+                );
+                if label != part {
+                    assert!(
+                        !lines[0].contains(&format!("{part} {host}")),
+                        "{key}: {text}"
+                    );
+                }
+            }
+        }
     }
 }
 

@@ -10,7 +10,7 @@
   ✓ 라우팅          CLAUDE.md 최신
   ✓ 출력 스타일     최신 2개
   ✓ 실행 파일 이름  최신
-  – hooks           건너뜀: 이 프로젝트에 MoAI hook 없음
+  – 훅              건너뜀: 이 프로젝트에 MoAI 훅 없음
 
 바뀔 것
   스킬 claude  ↑ references/routes.md

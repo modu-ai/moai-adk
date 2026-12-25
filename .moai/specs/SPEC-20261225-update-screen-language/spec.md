@@ -146,6 +146,8 @@ AC-1~AC-8은 카드 기준 1~8과 순서대로 대응해요.
 
 `780d62d76e`에서 `update_tux_tidy`, `update_conflict_baseline_cli`, `update_hooks_cli`, `update_keys_cli`, `update_model_step_reachable_tty`, `update_user_layer_cli`, `update_cleanup_cli`, `home_write_cli`, `help_english_terminal_cli`, `update_screen_language`, `update_screen_words_cli`, `update_tux_golden`을 돌렸어요(macOS). 첫 실행은 세션 재시작으로 끊겨 199개 중 175개 통과, 5개 중단(SIGTERM), 19개 미실행이었어요. 같은 head에서 다시 돌려 199/199 통과했어요. 이 head에서 `cargo fmt --all --check`도 깨끗해요.
 
+`96312ea4d4`의 GitHub 카드 검사(Linux)는 PASS였어요. test·clippy·fmt·site는 0이고 Windows clippy는 not_run이에요. 그 뒤 리뷰 전 지적(건너뜀·알림 라벨, tidy 사유, 한국어 문구)을 반영하고 `update_screen_language`, `update_tux_golden`, `update_tux_tidy`, `update_screen_words_cli`, `update_tux_git_hooks`, `update_piped_bytes_cli`, `update_command_cli`, `ui_korean_terminal_cli`, `update_conflict_baseline_cli`, `update_cli`를 돌려 160/160 통과했어요(macOS).
+
 - AC-1: met — `update_screen_language`의 `every_screen_is_written_in_the_resolved_language` 통과
 - AC-2: met — `update_screen_language`의 `an_unsupported_language_is_english_from_start_to_end` 통과
 - AC-3: met — `update_piped_bytes_cli`의 `piped_and_json_output_is_the_recorded_bytes` 통과(macOS)
@@ -172,6 +174,9 @@ AC-1~AC-8은 카드 기준 1~8과 순서대로 대응해요.
 - 검토 중에 파이프 stderr에 나가는 '건너뛴 질문' 힌트가 번역되는 것을 발견했어요(REQ-3). `src/progress.rs`에서 고치고 `a_piped_stderr_stays_english_beside_a_korean_screen` 테스트를 더했어요. 이 테스트는 고치기 전에 실패했어요.
 - `tests/update_tux_tidy.rs`의 8개 테스트와 `tests/update_conflict_baseline_cli.rs`의 `ac5_a_linked_routing_file_reads_linked_and_the_flow_detail_is_shown`은 한국어 화면에서 영어 낱말을 찾고 있었어요. REQ-1·REQ-6에 맞춰 한국어 기대값을 한국어 낱말로 바꾸고 영어 낱말이 남지 않는지도 확인해요. 영어 기대값은 그대로예요.
 - tidy의 `partly_removed` 상태에 번역이 없어 한국어 화면에 영어로 나오던 것을 더했어요. 보관·삭제·바쁨을 뜻하는 한국어 낱말 3개도 다듬었어요.
+- 건너뜀·알림 행의 라벨이 ko·ja·zh 화면에서도 영어 part id였어요(`style claude`). 화면 언어의 낱말로 바꾸고 영어 화면은 그대로 둬요. AC-1 테스트가 이 라벨을 잡도록 고쳤고, 고치기 전 코드에서 실패하는 것을 확인했어요.
+- 건너뛰거나 남겨 둔 tidy 항목의 고정 사유(`in_use`, `secret_name: …` 등)도 화면 언어로 보여요(REQ-6). 실패 사유와 모르는 값은 원문이고 JSON은 그대로예요.
+- 한국어의 `hooks`·`hook` 표기를 "훅"으로 통일하고 어색한 낱말 2개를 고쳤어요.
 
 ### 알려진 한계
 
@@ -179,8 +184,8 @@ AC-1~AC-8은 카드 기준 1~8과 순서대로 대응해요.
 
 ### not_run
 
-- 마지막 head의 카드 검사. 결과는 카드 READY 노트에 적어요.
-- 새 테스트의 Windows 실행. 기준 픽스처는 macOS에서 기록했어요.
+- 마지막 head의 GitHub 카드 검사(Linux). `96312ea4d4`의 결과는 위에 있고, 마지막 head의 결과는 카드 READY 노트에 적어요.
+- Windows의 테스트 실행과 clippy. 기준 픽스처는 macOS에서 기록했어요.
 - ja·zh 원어민 검수
 - docs-site 링크 확인
 
