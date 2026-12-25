@@ -131,12 +131,15 @@ pub const MORE_THAN_ONE_LINE: &str = "more than one line was typed or pasted; no
 #[cfg(unix)]
 pub fn read_hidden(provider: &str) -> Result<String> {
     use std::io::{BufRead, Write};
-    let lang = crate::ui::ui_lang(crate::ui::Stream::Stderr);
-    let question = crate::ui_text::fill(
-        crate::ui_text::Msg::KeySetPrompt,
-        lang,
-        &[("provider", provider)],
-    );
+    // Inside `moai update` the run's screen language is decided; `key-set` keeps the stream's.
+    let question = match crate::screen_text::run_lang() {
+        Some(lang) => crate::screen_text::KEY_PROMPT.fill(lang, &[("provider", provider)]),
+        None => crate::ui_text::fill(
+            crate::ui_text::Msg::KeySetPrompt,
+            crate::ui::ui_lang(crate::ui::Stream::Stderr),
+            &[("provider", provider)],
+        ),
+    };
     let (line, extra) = {
         // Echo goes off before the question shows, so nothing typed after it is shown.
         let quiet = unix::Quiet::start()?;

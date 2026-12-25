@@ -11,9 +11,12 @@
 //! Every text taken from the result goes through [`crate::ui::visible`] (#2818 B1), so a file
 //! or reason cannot move the cursor or retitle the window. Lines are cut to the terminal width
 //! by display cells (Korean takes two).
+//!
+//! Every word of the screens comes from [`crate::screen_text`], in the run's screen language
+//! (SPEC-20261225-update-screen-language).
 
+use crate::screen_text::{self as tr, screen_lang, Phrase, ScreenLang};
 use crate::ui::{visible, Painter, Token};
-use crate::ui_text::Lang;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -143,17 +146,7 @@ pub fn show(text: &str) {
 /// The notice language a language tag stands for: the part before the first `-`, `_`, `.` or
 /// `@` picks `ko`, `ja` or `zh`; every other tag is English (REQ-7).
 fn notice_code(tag: &str) -> &'static str {
-    let primary = tag
-        .split(['-', '_', '.', '@'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match primary.as_str() {
-        "ko" => "ko",
-        "ja" => "ja",
-        "zh" => "zh",
-        _ => "en",
-    }
+    ScreenLang::from_code(tag).code()
 }
 
 /// The language of the closing notice for this thread; no value, no notice.
@@ -175,25 +168,47 @@ pub fn notice_language(
     cwd: &std::path::Path,
     home: &std::path::Path,
 ) -> &'static str {
+    language_tag(var, cwd, home).map_or("en", |tag| notice_code(&tag))
+}
+
+/// The value of the first source that [`notice_language`] asks and that has one.
+fn language_tag(
+    var: &dyn Fn(&str) -> Option<String>,
+    cwd: &std::path::Path,
+    home: &std::path::Path,
+) -> Option<String> {
     let set = |name: &str| var(name).filter(|v| !v.is_empty());
     if let Some(tag) = set("MOAI_LANG") {
-        return notice_code(&tag);
+        return Some(tag);
     }
     let home_known = !home.as_os_str().is_empty();
     if let Some(tag) =
         crate::ui_text::profile_chat(cwd, home_known.then_some(home)).filter(|tag| !tag.is_empty())
     {
-        return notice_code(&tag);
+        return Some(tag);
     }
     if home_known {
         if let Some(tag) = crate::language::home_conversation(home) {
-            return notice_code(&tag);
+            return Some(tag);
         }
     }
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .into_iter()
-        .find_map(set)
-        .map_or("en", |tag| notice_code(&tag))
+    ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(set)
+}
+
+/// Decides the screen language of a person's run, once, in the order of the closing notice
+/// (SPEC-20261225-update-screen-language REQ-1), and answers the code the notice takes: the same
+/// language. With no setting anywhere the screens follow their painter.
+pub fn set_run_language(home: &std::path::Path) -> &'static str {
+    let tag = language_tag(
+        &|name| std::env::var(name).ok(),
+        &std::env::current_dir().unwrap_or_default(),
+        home,
+    );
+    match &tag {
+        Some(tag) => tr::set_run_lang(ScreenLang::from_code(tag)),
+        None => tr::clear_run_lang(),
+    }
+    tag.map_or("en", |tag| notice_code(&tag))
 }
 
 /// The four lines of the notice: a sentence that points to the documentation, its address, a
@@ -251,110 +266,7 @@ fn nothing_waits(v: &Value) -> bool {
         || LEFT_IN_PLACE.with(std::cell::Cell::get))
 }
 
-// --- words ---------------------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-enum W {
-    Installed,
-    Package,
-    /// The state folder's execution link names a version folder; when it is not the running
-    /// build, that side is named as the link, not as the installed one
-    /// (SPEC-20261202-update-install-inspect-output REQ-1).
-    Link,
-    NotInstalled,
-    ProjectWord,
-    Checking,
-    Changes,
-    Applying,
-    Skills,
-    Agents,
-    Routing,
-    /// The preview counts line's labels: what each number counts
-    /// (SPEC-20261202-update-install-inspect-output REQ-6).
-    Checked,
-    Folders,
-    Style,
-    BinNames,
-    Hooks,
-    UpToDate,
-    ToUpdate,
-    New,
-    Conflict,
-    Skipped,
-    Notice,
-    Blocked,
-    OutsideLayout,
-    NoHookSet,
-    NotGitTree,
-    AllUpToDate,
-    NotWritten,
-    NextConfirm,
-    StaleRefused,
-    Done,
-    Partial,
-    Revert,
-    Reload,
-    SameAs,
-    More,
-    GoPending,
-    ProjectNext,
-    ThisFolder,
-    GoWaiting,
-    SessionChecks,
-    Changed,
-    KeptMine,
-    Linked,
-    LinkedFile,
-    LinkedNote,
-    NotLinked,
-    NoCopyHere,
-    ReferenceNote,
-    Cleanup,
-    Archive,
-    Keep,
-    CleanupNext,
-    Cleaned,
-    CleanupFailed,
-    Home,
-    Retire,
-    HomeNext,
-    ConflictNext,
-    FlowRuleBackup,
-    FlowRuleFolder,
-    BackupBlocked,
-    HostBackup,
-    ToAdopt,
-    ToRemove,
-    Adopted,
-    Held,
-    ModelSaved,
-    ModelLeft,
-    ModelDeclined,
-    ModelCancelled,
-    ModelProblem,
-    Retired,
-    HomeFailed,
-    Switch,
-    SwitchReplace,
-    SwitchLeft,
-    SwitchHeld,
-    SwitchNext,
-    SwitchDone,
-    SwitchReverted,
-    SwitchFailed,
-    GitHooks,
-    GitHooksNext,
-    GitHooksDone,
-    GitHooksFailed,
-    Keys,
-    KeyImport,
-    KeyInVault,
-    KeyKeep,
-    Remaining,
-    RemainingNext,
-    HeldParts,
-    NotMatching,
-}
+// --- how a finished part ended --------------------------------------------------------------
 
 /// Whether a confirmed cleanup, when there is one, ended committed.
 fn cleanup_ok(v: &Value) -> bool {
@@ -380,701 +292,54 @@ fn git_hooks_ok(v: &Value) -> bool {
     r.is_null() || r["state"].as_str() == Some("applied")
 }
 
-fn w(lang: Lang, word: W) -> &'static str {
-    use W::*;
-    let ko = lang == Lang::Ko;
-    match word {
-        Installed => {
-            if ko {
-                "설치본"
-            } else {
-                "installed"
-            }
-        }
-        Package => {
-            if ko {
-                "패키지"
-            } else {
-                "package"
-            }
-        }
-        Link => {
-            if ko {
-                "링크"
-            } else {
-                "link"
-            }
-        }
-        NotInstalled => {
-            if ko {
-                "없음"
-            } else {
-                "none"
-            }
-        }
-        ProjectWord => {
-            if ko {
-                "프로젝트"
-            } else {
-                "project"
-            }
-        }
-        Checking => {
-            if ko {
-                "검사"
-            } else {
-                "Checking"
-            }
-        }
-        Changes => {
-            if ko {
-                "바뀔 것"
-            } else {
-                "Changes"
-            }
-        }
-        Applying => {
-            if ko {
-                "적용"
-            } else {
-                "Applied"
-            }
-        }
-        Skills => {
-            if ko {
-                "스킬"
-            } else {
-                "skills"
-            }
-        }
-        Agents => {
-            if ko {
-                "에이전트"
-            } else {
-                "agents"
-            }
-        }
-        Routing => {
-            if ko {
-                "라우팅"
-            } else {
-                "routing"
-            }
-        }
-        Checked => {
-            if ko {
-                "검사"
-            } else {
-                "checked"
-            }
-        }
-        Folders => {
-            if ko {
-                "폴더"
-            } else {
-                "folders"
-            }
-        }
-        Style => {
-            if ko {
-                "출력 스타일"
-            } else {
-                "output style"
-            }
-        }
-        BinNames => {
-            if ko {
-                "실행 파일 이름"
-            } else {
-                "command names"
-            }
-        }
-        Hooks => "hooks",
-        Keys => {
-            if ko {
-                "키"
-            } else {
-                "keys"
-            }
-        }
-        KeyImport => {
-            if ko {
-                "금고로 가져오기(원본 유지)"
-            } else {
-                "import into the vault (original kept)"
-            }
-        }
-        KeyInVault => {
-            if ko {
-                "이미 금고에 있음"
-            } else {
-                "already in the vault"
-            }
-        }
-        KeyKeep => {
-            if ko {
-                "그대로 둠"
-            } else {
-                "keep"
-            }
-        }
-        Remaining => {
-            if ko {
-                "남은 부분"
-            } else {
-                "left to apply"
-            }
-        }
-        HeldParts => {
-            if ko {
-                "충돌로 남은 부분"
-            } else {
-                "left in conflict"
-            }
-        }
-        RemainingNext => {
-            if ko {
-                "원인을 고친 뒤 moai update 를 다시 실행하면 남은 부분만 이어서 적용해요"
-            } else {
-                "Fix the cause and run moai update again: it applies only what is left"
-            }
-        }
-        NotMatching => {
-            if ko {
-                "쓴 뒤 다시 읽은 내용이 달라요"
-            } else {
-                "read back differently from what was written"
-            }
-        }
-        UpToDate => {
-            if ko {
-                "최신"
-            } else {
-                "up to date"
-            }
-        }
-        ToUpdate => {
-            if ko {
-                "갱신"
-            } else {
-                "to update"
-            }
-        }
-        New => {
-            if ko {
-                "새로"
-            } else {
-                "new"
-            }
-        }
-        Conflict => {
-            if ko {
-                "충돌"
-            } else {
-                "conflict"
-            }
-        }
-        Skipped => {
-            if ko {
-                "건너뜀"
-            } else {
-                "skipped"
-            }
-        }
-        Notice => {
-            if ko {
-                "알림"
-            } else {
-                "notice"
-            }
-        }
-        Blocked => {
-            if ko {
-                "막힘"
-            } else {
-                "blocked"
-            }
-        }
-        OutsideLayout => {
-            if ko {
-                "버전 폴더 밖에서 실행 중"
-            } else {
-                "running outside the version folders"
-            }
-        }
-        NoHookSet => {
-            if ko {
-                "이 프로젝트에 MoAI hook 없음"
-            } else {
-                "no MoAI hook set in this project"
-            }
-        }
-        NotGitTree => {
-            if ko {
-                "git 작업 트리 밖이에요"
-            } else {
-                "not inside a git work tree"
-            }
-        }
-        AllUpToDate => {
-            if ko {
-                "모두 최신이에요"
-            } else {
-                "Everything is up to date"
-            }
-        }
-        NotWritten => {
-            if ko {
-                "쓰지 않았어요."
-            } else {
-                "Nothing was written."
-            }
-        }
-        NextConfirm => {
-            if ko {
-                "다음: 터미널에서 다시 실행해 답하거나"
-            } else {
-                "next: run it again in a terminal to answer, or"
-            }
-        }
-        StaleRefused => {
-            if ko {
-                "확인 사이에 계획이 바뀌어 쓰지 않았어요 — 새 미리보기예요"
-            } else {
-                "The plan changed after the preview; nothing was written — here is the new one"
-            }
-        }
-        Done => {
-            if ko {
-                "다 바꿨어요"
-            } else {
-                "Done"
-            }
-        }
-        Partial => {
-            if ko {
-                "일부만 바꿨어요"
-            } else {
-                "Partly applied"
-            }
-        }
-        Revert => {
-            if ko {
-                "되돌리기"
-            } else {
-                "revert"
-            }
-        }
-        Reload => {
-            if ko {
-                "실행 중인 세션은 /reload 가 필요해요"
-            } else {
-                "running sessions need /reload"
-            }
-        }
-        SameAs => {
-            if ko {
-                "같은 파일"
-            } else {
-                "the same files"
-            }
-        }
-        More => {
-            if ko {
-                "외"
-            } else {
-                "more"
-            }
-        }
-        GoPending => {
-            if ko {
-                "아직 이전 전(Go 세대) — 옮길 항목"
-            } else {
-                "not moved yet (Go generation) — items to move:"
-            }
-        }
-        ProjectNext => {
-            if ko {
-                // A no-break space keeps each command on one line when the sentence wraps.
-                "다음: 기존 프로젝트는 각 프로젝트의 세션에서 /moai\u{a0}update 를 실행해 프로젝트 설정을 꼭 업데이트하세요."
-            } else {
-                "Next: in each existing project, run /moai\u{a0}update in a session there to update the project's settings."
-            }
-        }
-        ThisFolder => {
-            if ko {
-                "이 폴더"
-            } else {
-                "this folder"
-            }
-        }
-        GoWaiting => {
-            if ko {
-                "Go 세대 · 이전 대기"
-            } else {
-                "Go generation · waiting to move:"
-            }
-        }
-        SessionChecks => {
-            if ko {
-                "MoAI 프로젝트 · 설정 확인은 세션의 /moai update 가 해요"
-            } else {
-                "MoAI project · the session's /moai update checks its settings"
-            }
-        }
-        Changed => {
-            if ko {
-                "바뀜"
-            } else {
-                "changed"
-            }
-        }
-        KeptMine => {
-            if ko {
-                "내 것 유지"
-            } else {
-                "kept"
-            }
-        }
-        Linked => {
-            if ko {
-                "연결"
-            } else {
-                "link"
-            }
-        }
-        LinkedFile => {
-            if ko {
-                "링크로 이어짐(같은 파일)"
-            } else {
-                "linked"
-            }
-        }
-        LinkedNote => {
-            if ko {
-                "(이 프로필은 링크로 읽어요)"
-            } else {
-                "(this folder is read through a link)"
-            }
-        }
-        NotLinked => {
-            if ko {
-                "링크 안 됨"
-            } else {
-                "not linked"
-            }
-        }
-        NoCopyHere => {
-            if ko {
-                "moai는 기본 폴더에 사본 하나만 두고 이 폴더에는 쓰지 않아요"
-            } else {
-                "moai keeps one copy in the default folder and writes none in this folder"
-            }
-        }
-        ReferenceNote => {
-            if ko {
-                "<reference> 자리에는 되돌리기를 허락한 근거를 적어요"
-            } else {
-                "<reference> is the note that records who allowed the revert"
-            }
-        }
-        Cleanup => {
-            if ko {
-                "정리(Go 남은 것)"
-            } else {
-                "cleanup (Go leftovers)"
-            }
-        }
-        Archive => {
-            if ko {
-                "보관"
-            } else {
-                "to archive"
-            }
-        }
-        Keep => {
-            if ko {
-                "유지"
-            } else {
-                "kept"
-            }
-        }
-        CleanupNext => {
-            if ko {
-                "정리는 따로 확인해요:"
-            } else {
-                "the cleanup is confirmed on its own:"
-            }
-        }
-        Cleaned => {
-            if ko {
-                "정리했어요 — 보관"
-            } else {
-                "Cleaned up — archived:"
-            }
-        }
-        CleanupFailed => {
-            if ko {
-                "정리가 끝나지 않았어요"
-            } else {
-                "Cleanup did not finish"
-            }
-        }
-        Home => {
-            if ko {
-                "Go 항목(~/.moai)"
-            } else {
-                "Go items (~/.moai)"
-            }
-        }
-        Retire => {
-            if ko {
-                "이동"
-            } else {
-                "to retire"
-            }
-        }
-        HomeNext => {
-            if ko {
-                "Go 항목은 따로 확인해요:"
-            } else {
-                "the Go items are retired on their own:"
-            }
-        }
-        ConflictNext => {
-            if ko {
-                "충돌한 파일은 백업을 만든 뒤 패키지 파일로 바꿀 수 있어요(선택):"
-            } else {
-                "the conflicting files can be replaced after a backup (optional):"
-            }
-        }
-        FlowRuleBackup => {
-            if ko {
-                "옛 flow 규칙 파일을 지웠어요 — 백업:"
-            } else {
-                "Removed the earlier flow rule file — backup:"
-            }
-        }
-        FlowRuleFolder => {
-            if ko {
-                "남은 빈 폴더도 치웠어요:"
-            } else {
-                "Removed the empty folder it left:"
-            }
-        }
-        BackupBlocked => {
-            if ko {
-                "백업 폴더를 쓸 수 없어요 — 하지 않은 일:"
-            } else {
-                "Backup folder unusable — left undone:"
-            }
-        }
-        HostBackup => {
-            if ko {
-                "바꾸기 전에 만든 백업 폴더:"
-            } else {
-                "Backup folder made before the update wrote:"
-            }
-        }
-        ToRemove => {
-            if ko {
-                "제거"
-            } else {
-                "to remove"
-            }
-        }
-        ToAdopt => {
-            if ko {
-                "기록 예정"
-            } else {
-                "to adopt"
-            }
-        }
-        Adopted => {
-            if ko {
-                "기록함"
-            } else {
-                "adopted"
-            }
-        }
-        Held => {
-            if ko {
-                "보류"
-            } else {
-                "held"
-            }
-        }
-        ModelSaved => {
-            if ko {
-                "모델 설정을 저장했어요"
-            } else {
-                "Model settings saved"
-            }
-        }
-        ModelLeft => {
-            if ko {
-                "모델 설정은 그대로예요"
-            } else {
-                "Model settings left as they were"
-            }
-        }
-        ModelDeclined => {
-            if ko {
-                "모델 설정을 저장하지 않았어요"
-            } else {
-                "Model settings not saved"
-            }
-        }
-        ModelCancelled => {
-            if ko {
-                "모델 질문을 취소했어요 — 저장한 것은 없어요"
-            } else {
-                "Model questions cancelled — nothing saved"
-            }
-        }
-        ModelProblem => {
-            if ko {
-                "모델 설정 문제"
-            } else {
-                "Model settings problem"
-            }
-        }
-        Retired => {
-            if ko {
-                "옮겼어요 — 날짜 백업으로"
-            } else {
-                "Retired — moved to a dated backup:"
-            }
-        }
-        HomeFailed => {
-            if ko {
-                "Go 항목 옮기기가 끝나지 않았어요"
-            } else {
-                "Retiring the Go items did not finish"
-            }
-        }
-        Switch => {
-            if ko {
-                "moai 전환 스크립트"
-            } else {
-                "moai switch script"
-            }
-        }
-        SwitchReplace => {
-            if ko {
-                "Rust 런처 링크로 바꿔요 · 옛 파일은 moai.before-<UTC> 로 남겨요"
-            } else {
-                "→ a link to the Rust launcher · the old script is kept as moai.before-<UTC>"
-            }
-        }
-        SwitchLeft => {
-            if ko {
-                "건드리지 않아요 — 아는 스크립트가 아니에요"
-            } else {
-                "left as it is — not a script this update knows"
-            }
-        }
-        SwitchHeld => {
-            if ko {
-                "기다려요 — 이 빌드가 상태 폴더의 versions/<v>/bin/ 안에 없어요. 그쪽에 설치하고 미리보기를 다시 하세요"
-            } else {
-                "waits — this build is not inside the state folder's versions/<v>/bin/, so no launcher link can be made; install it there, then preview again"
-            }
-        }
-        SwitchNext => {
-            if ko {
-                "전환 스크립트는 따로 확인해요:"
-            } else {
-                "the switch script is replaced by a link on its own:"
-            }
-        }
-        SwitchDone => {
-            if ko {
-                "전환 스크립트를 Rust 런처 링크로 바꿨어요 — 옛 파일:"
-            } else {
-                "Switch script replaced by a link to the Rust launcher — the old file:"
-            }
-        }
-        SwitchReverted => {
-            if ko {
-                "전환 스크립트를 저장해 둔 옛 파일로 되돌렸어요"
-            } else {
-                "Switch script put back from the saved old file"
-            }
-        }
-        SwitchFailed => {
-            if ko {
-                "전환 스크립트 바꾸기가 끝나지 않았어요"
-            } else {
-                "Replacing the switch script did not finish"
-            }
-        }
-        GitHooks => {
-            if ko {
-                "git 훅"
-            } else {
-                "git hooks"
-            }
-        }
-        GitHooksNext => {
-            if ko {
-                "git 훅은 따로 확인해요:"
-            } else {
-                "the git hooks are confirmed on their own:"
-            }
-        }
-        GitHooksDone => {
-            if ko {
-                "git 훅을 바꿨어요 — 은퇴 보관:"
-            } else {
-                "Git hooks applied — the retire record:"
-            }
-        }
-        GitHooksFailed => {
-            if ko {
-                "git 훅 바꾸기가 끝나지 않았어요"
-            } else {
-                "Applying the git hooks did not finish"
-            }
-        }
-    }
-}
+// --- words ---------------------------------------------------------------------------------
 
 /// `n` with its unit word: `3개` / `3`.
-fn count(lang: Lang, n: usize) -> String {
-    if lang == Lang::Ko {
-        format!("{n}개")
-    } else {
-        n.to_string()
-    }
+fn count(lang: ScreenLang, n: usize) -> String {
+    tr::COUNT.fill(lang, &[("n", &n.to_string())])
 }
 
 /// `word n` in the language's order: `최신 28개`, `28 up to date`.
-fn counted(lang: Lang, word: W, n: usize) -> String {
-    if lang == Lang::Ko {
-        format!("{} {}", w(lang, word), count(lang, n))
-    } else {
-        format!("{n} {}", w(lang, word))
-    }
+fn counted(lang: ScreenLang, word: Phrase, n: usize) -> String {
+    tr::COUNTED.fill(lang, &[("word", word.in_lang(lang)), ("n", &n.to_string())])
 }
 
 /// The label of a part the run receipt names.
-fn part_label(lang: Lang, part: &str) -> String {
+fn part_label(lang: ScreenLang, part: &str) -> String {
     let word = match part {
-        "skills" => W::Skills,
-        "agents" => W::Agents,
-        "routing" => W::Routing,
-        "style" => W::Style,
-        "bin_names" => W::BinNames,
-        "hooks" => W::Hooks,
-        "keys" => W::Keys,
-        "cleanup" => W::Cleanup,
-        "home" => W::Home,
-        "switch" => W::Switch,
-        "git_hooks" => W::GitHooks,
+        "skills" => tr::SKILLS,
+        "agents" => tr::AGENTS,
+        "routing" => tr::ROUTING,
+        "style" => tr::STYLE,
+        "bin_names" => tr::BIN_NAMES,
+        "hooks" => tr::HOOKS,
+        "keys" => tr::KEYS,
+        "cleanup" => tr::CLEANUP,
+        "home" => tr::HOME,
+        "switch" => tr::SWITCH,
+        "git_hooks" => tr::GIT_HOOKS,
         other => return other.to_string(),
     };
-    w(lang, word).to_string()
+    word.in_lang(lang).to_string()
+}
+
+/// The row label of a `skipped` or `notices` entry: the part's word and the tool it belongs to.
+/// Each word's English is the part id (`style claude`); a part with no word stays as it is.
+fn entry_label(lang: ScreenLang, entry: &Value) -> String {
+    let part = entry["part"].as_str().unwrap_or("");
+    let host = entry["host"].as_str().unwrap_or("");
+    let word = match part {
+        "agents" => Some(tr::AGENTS),
+        "routing" => Some(tr::ROUTING),
+        "language" => Some(tr::LANGUAGE_RULE),
+        "style" => Some(tr::STYLE_PART),
+        "hooks" => Some(tr::HOOKS),
+        "folders" => Some(tr::FOLDERS),
+        "guard" => Some(tr::GUARD),
+        _ => None,
+    };
+    let part = word.map_or(part, |w| w.in_lang(lang));
+    format!("{part} {host}").trim().to_string()
 }
 
 // --- rows ----------------------------------------------------------------------------------
@@ -1106,26 +371,26 @@ struct Row {
 }
 
 /// The row label and reason of one `skipped` entry. The label is the part and the host, on the
-/// preview and the apply screens alike; the reason keeps the command's text, with the HOME
-/// prefix folded for the screen (SPEC-20261202-update-install-inspect-output REQ-4).
-fn skipped_row(lang: Lang, s: &Value, home: &str) -> (String, String) {
-    let part = s["part"].as_str().unwrap_or("");
-    let host = s["host"].as_str().unwrap_or("");
-    let label = format!("{part} {host}").trim().to_string();
-    let reason = fold_home(home, s["reason"].as_str().unwrap_or(""));
-    (label, format!("{}: {reason}", w(lang, W::Skipped)))
+/// preview and the apply screens alike; the reason is the command's text, a known state sentence
+/// said in the screen language, with the HOME prefix folded for the screen
+/// (SPEC-20261202-update-install-inspect-output REQ-4).
+fn skipped_row(lang: ScreenLang, s: &Value, home: &str) -> (String, String) {
+    let reason = tr::state_sentence(s["reason"].as_str().unwrap_or(""), lang);
+    let reason = fold_home(home, &reason);
+    (
+        entry_label(lang, s),
+        format!("{}: {reason}", tr::SKIPPED.in_lang(lang)),
+    )
 }
 
 /// One row of the `notices` list (SPEC-20261122-output-style-install-checks): something to
 /// know that is no skipped write, with its own word and a warning mark.
-fn notice_rows(lang: Lang, v: &Value, home: &str) -> Vec<Row> {
+fn notice_rows(lang: ScreenLang, v: &Value, home: &str) -> Vec<Row> {
     v["notices"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|n| {
-            let part = n["part"].as_str().unwrap_or("");
-            let host = n["host"].as_str().unwrap_or("");
             // A notice that says it carries no warning (the `claude_folders` notice of a plain
             // setup) is information, not a warning mark.
             let mark = if n["warning"] == serde_json::json!(false) {
@@ -1135,11 +400,11 @@ fn notice_rows(lang: Lang, v: &Value, home: &str) -> Vec<Row> {
             };
             row(
                 mark,
-                format!("{part} {host}").trim().to_string(),
+                entry_label(lang, n),
                 format!(
                     "{}: {}",
-                    w(lang, W::Notice),
-                    fold_home(home, n["reason"].as_str().unwrap_or(""))
+                    tr::NOTICE.in_lang(lang),
+                    fold_home(home, &tr::notice_reason(n, lang))
                 ),
             )
         })
@@ -1176,22 +441,22 @@ fn removed_count(files: &[Value]) -> usize {
         .count()
 }
 
-fn tally_text(lang: Lang, t: (usize, usize, usize, usize, usize)) -> (Mark, String) {
+fn tally_text(lang: ScreenLang, t: (usize, usize, usize, usize, usize)) -> (Mark, String) {
     let mut parts = Vec::new();
     if t.0 > 0 {
-        parts.push(counted(lang, W::UpToDate, t.0));
+        parts.push(counted(lang, tr::UP_TO_DATE, t.0));
     }
     if t.1 > 0 {
-        parts.push(counted(lang, W::New, t.1));
+        parts.push(counted(lang, tr::NEW, t.1));
     }
     if t.2 > 0 {
-        parts.push(counted(lang, W::ToUpdate, t.2));
+        parts.push(counted(lang, tr::TO_UPDATE, t.2));
     }
     if t.3 > 0 {
-        parts.push(counted(lang, W::Conflict, t.3));
+        parts.push(counted(lang, tr::CONFLICT, t.3));
     }
     if t.4 > 0 {
-        parts.push(counted(lang, W::Skipped, t.4));
+        parts.push(counted(lang, tr::SKIPPED, t.4));
     }
     let mark = if t.3 > 0 || t.4 > 0 {
         Mark::Warn
@@ -1228,7 +493,7 @@ fn open_labels(rows: &[Row]) -> Vec<String> {
 /// The `file: key = value` rows of the style targets that change something: one per key of the
 /// plan's `keys`, in its order. A target that is `unchanged` writes no key and shows none. A
 /// string value is shown as its text; any other value as JSON.
-fn style_key_rows(lang: Lang, targets: &[Value]) -> Vec<Row> {
+fn style_key_rows(lang: ScreenLang, targets: &[Value]) -> Vec<Row> {
     let mut rows = Vec::new();
     for t in targets
         .iter()
@@ -1243,7 +508,7 @@ fn style_key_rows(lang: Lang, targets: &[Value]) -> Vec<Row> {
             };
             rows.push(row(
                 Mark::Update,
-                w(lang, W::Style).into(),
+                tr::STYLE.in_lang(lang).into(),
                 format!("{file}: {} = {value}", k["key"].as_str().unwrap_or("")),
             ));
         }
@@ -1251,12 +516,12 @@ fn style_key_rows(lang: Lang, targets: &[Value]) -> Vec<Row> {
     rows
 }
 
-fn blocked_row(lang: Lang, label: String, reason: &Value, home: &str) -> Row {
+fn blocked_row(lang: ScreenLang, label: String, reason: &Value, home: &str) -> Row {
     let reason = reason.as_str().unwrap_or("");
     row(
         Mark::Error,
         label,
-        format!("{}: {}", w(lang, W::Blocked), fold_home(home, reason)),
+        format!("{}: {}", tr::BLOCKED.in_lang(lang), fold_home(home, reason)),
     )
 }
 
@@ -1267,18 +532,14 @@ fn blocked_row(lang: Lang, label: String, reason: &Value, home: &str) -> Row {
 /// command `diff` against the new file's folded path (SPEC-20261205-update-conflict-visibility
 /// D-3); the row already names the conflicting file's folded path in front of it, and the screen
 /// pins count one occurrence of the file per row, so the command carries the new file alone.
-fn conflict_next_text(lang: Lang, host: &Value, digest: &str, new_file: &str) -> String {
+fn conflict_next_text(lang: ScreenLang, host: &Value, digest: &str, new_file: &str) -> String {
     if let Some(flag) = host["conflict_replace"]["apply_flag"]
         .as_str()
         .filter(|f| !f.is_empty())
     {
         return format!("moai update --confirm {digest} {flag}");
     }
-    if lang == Lang::Ko {
-        format!("해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요: diff {new_file}")
-    } else {
-        format!("to resolve, compare yours with the new file and keep one: diff {new_file}")
-    }
+    tr::CONFLICT_RESOLVE.fill(lang, &[("new_file", new_file)])
 }
 
 /// What an agents or rules row hands to [`conflict_next_text`] (SPEC-20261207-update-conflict-
@@ -1298,12 +559,12 @@ fn offer_host(host: &Value, named: impl Fn(&str) -> bool) -> &Value {
 }
 
 /// The `검사` rows of a preview, one per layer (skills per host).
-fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
+fn preview_rows(v: &Value, lang: ScreenLang, home: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     for h in v["plan"]["hosts"].as_array().into_iter().flatten() {
         let label = format!(
             "{} {}",
-            w(lang, W::Skills),
+            tr::SKILLS.in_lang(lang),
             h["host"].as_str().unwrap_or("")
         );
         if h["preflight"].as_str() != Some("ok") {
@@ -1316,7 +577,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
         let (m, text) = match removed_count(host_files) {
             0 => (m, text),
             n => {
-                let removed = counted(lang, W::ToRemove, n);
+                let removed = counted(lang, tr::TO_REMOVE, n);
                 let text = if text.is_empty() {
                     removed
                 } else {
@@ -1330,15 +591,15 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
         let (m, text) = if adopt_n > 0 {
             (
                 m.max(Mark::Update),
-                format!("{text} · {}", counted(lang, W::ToAdopt, adopt_n)),
+                format!("{text} · {}", counted(lang, tr::TO_ADOPT, adopt_n)),
             )
         } else {
             (m, text)
         };
         rows.push(row(m, label.clone(), text));
         // Card C-67 (audit N1): `--allow-older` goes back to an older build; say so per host.
-        if let Some(w) = h["going_back"].as_str() {
-            rows.push(row(Mark::Warn, label, w.to_string()));
+        if let Some(warning) = h["going_back"].as_str() {
+            rows.push(row(Mark::Warn, label, tr::state_sentence(warning, lang)));
         }
     }
     // Agents: one row over the hosts.
@@ -1356,7 +617,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             if h["preflight"].as_str() != Some("ok") {
                 blocked.push(format!(
                     "{name} {}: {}",
-                    w(lang, W::Blocked),
+                    tr::BLOCKED.in_lang(lang),
                     h["blocked_reason"].as_str().unwrap_or("")
                 ));
                 continue;
@@ -1401,7 +662,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                         format!(
                             "{} {}: {}",
                             file,
-                            w(lang, W::Conflict),
+                            tr::CONFLICT.in_lang(lang),
                             conflict_next_text(
                                 lang,
                                 offer_host(h, |p| p == name),
@@ -1419,7 +680,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             m = Mark::Error;
             text = format!("{text} · {}", blocked.join(" · "));
         }
-        rows.push(row(m, w(lang, W::Agents).into(), text));
+        rows.push(row(m, tr::AGENTS.in_lang(lang).into(), text));
     }
     // Routing: the files and their state.
     let mut parts = Vec::new();
@@ -1438,14 +699,14 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
     // merge (owned block rewritten), unchanged, conflict.
     let state = |action: &str| -> (Mark, &'static str) {
         match action {
-            "unchanged" => (Mark::Ok, w(lang, W::UpToDate)),
-            "create" | "append" => (Mark::Update, w(lang, W::New)),
-            "merge" | "update" => (Mark::Update, w(lang, W::ToUpdate)),
-            "conflict" => (Mark::Warn, w(lang, W::Conflict)),
+            "unchanged" => (Mark::Ok, tr::UP_TO_DATE.in_lang(lang)),
+            "create" | "append" => (Mark::Update, tr::NEW.in_lang(lang)),
+            "merge" | "update" => (Mark::Update, tr::TO_UPDATE.in_lang(lang)),
+            "conflict" => (Mark::Warn, tr::CONFLICT.in_lang(lang)),
             // A file held out of this run (the routing file is a conflict, so the flow file
             // waits) shows its held state, never a linked mark or a plain skipped word (D-3).
-            "held" => (Mark::Warn, w(lang, W::Held)),
-            _ => (Mark::Warn, w(lang, W::Skipped)),
+            "held" => (Mark::Warn, tr::HELD.in_lang(lang)),
+            _ => (Mark::Warn, tr::SKIPPED.in_lang(lang)),
         }
     };
     // A profile's `linked` row carries the path of the default folder's row (the one file moai
@@ -1474,7 +735,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             worst = worst.max(Mark::Error);
             parts.push(format!(
                 "{file} {}: {}",
-                w(lang, W::Blocked),
+                tr::BLOCKED.in_lang(lang),
                 fold_home(home, h["blocked_reason"].as_str().unwrap_or(""))
             ));
             continue;
@@ -1492,15 +753,15 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                     folded = s.0 == Mark::Ok || action_of(routing_hosts[i]) == "conflict";
                     s
                 }
-                None => (Mark::Ok, w(lang, W::LinkedFile)),
+                None => (Mark::Ok, tr::LINKED_FILE.in_lang(lang)),
             },
             // A folder with its own `rules` folder: a warning with the row's reason and next step.
-            "not_linked" => (Mark::Warn, w(lang, W::NotLinked)),
+            "not_linked" => (Mark::Warn, tr::NOT_LINKED.in_lang(lang)),
             // D-2: the conversion keeps a consumed copy's conflict on the profile's row; one that
             // names the same file as an earlier default row folds into that one conflict row.
             "conflict" if default_row_of(h).is_some_and(|i| i != idx) => {
                 folded = true;
-                (Mark::Warn, w(lang, W::Conflict))
+                (Mark::Warn, tr::CONFLICT.in_lang(lang))
             }
             other => state(other),
         };
@@ -1509,12 +770,15 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             let reason = h["section"]["detail"]
                 .as_str()
                 .filter(|d| !d.trim().is_empty())
-                .unwrap_or_else(|| w(lang, W::NoCopyHere));
-            parts.push(format!("{file} {word}: {}", fold_home(home, reason)));
+                .map_or_else(
+                    || tr::NO_COPY_HERE.in_lang(lang).to_string(),
+                    |detail| tr::state_sentence(detail, lang),
+                );
+            parts.push(format!("{file} {word}: {}", fold_home(home, &reason)));
         } else if folded {
             // Shown on the default entry.
         } else if noted[idx] {
-            parts.push(format!("{file} {word} {}", w(lang, W::LinkedNote)));
+            parts.push(format!("{file} {word} {}", tr::LINKED_NOTE.in_lang(lang)));
         } else if action == "conflict" {
             // One part per real file: the row names the conflicting file's home-folded path
             // (SPEC-20261202-update-install-inspect-output REQ-3, REQ-4) and the next action
@@ -1555,18 +819,22 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                 let folded = fold_home(home, p);
                 if !waited.contains(&folded) {
                     waited.push(folded.clone());
-                    flow_notes.push(format!("{folded} waits until that is resolved"));
+                    flow_notes.push(tr::WAITS_UNTIL_RESOLVED.fill(lang, &[("file", &folded)]));
                 }
             } else {
-                flow_notes.push(detail.to_string());
+                flow_notes.push(tr::state_sentence(detail, lang));
             }
         }
     }
     if !parts.is_empty() {
-        rows.push(row(worst, w(lang, W::Routing).into(), parts.join(" · ")));
+        rows.push(row(
+            worst,
+            tr::ROUTING.in_lang(lang).into(),
+            parts.join(" · "),
+        ));
     }
     for note in flow_notes {
-        rows.push(row(Mark::Skip, w(lang, W::Routing).into(), note));
+        rows.push(row(Mark::Skip, tr::ROUTING.in_lang(lang).into(), note));
     }
     // Output style.
     // A blocked target (`home_style`: a symlink, an unreadable file) is an error row with its
@@ -1578,7 +846,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             .partition(|t| t["action"].as_str() == Some("blocked"));
         if !rest.is_empty() {
             let (m, text) = tally_text(lang, tally(&rest));
-            rows.push(row(m, w(lang, W::Style).into(), text));
+            rows.push(row(m, tr::STYLE.in_lang(lang).into(), text));
         }
         // SPEC-20261120-reply-language-rule REQ-10: each settings key a target would write, with
         // its value, so the person sees what the yes agrees to (one row per key, plan order).
@@ -1586,7 +854,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
         for t in &blocked {
             let label = format!(
                 "{} {}",
-                w(lang, W::Style),
+                tr::STYLE.in_lang(lang),
                 short(t["path"].as_str().unwrap_or(""))
             );
             rows.push(blocked_row(lang, label, &t["detail"], home));
@@ -1595,17 +863,23 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
     // Command names.
     let b = &v["bin_names"];
     if let Some(state) = b["state"].as_str() {
-        let label = w(lang, W::BinNames).to_string();
+        let label = tr::BIN_NAMES.in_lang(lang).to_string();
         rows.push(match state {
             "outside_layout" => row(
                 Mark::Skip,
                 label,
-                format!("{}: {}", w(lang, W::Skipped), w(lang, W::OutsideLayout)),
+                format!(
+                    "{}: {}",
+                    tr::SKIPPED.in_lang(lang),
+                    tr::OUTSIDE_LAYOUT.in_lang(lang)
+                ),
             ),
-            "unchanged" => row(Mark::Ok, label, w(lang, W::UpToDate).into()),
-            "create" | "replace_copy" => {
-                row(Mark::Update, label, format!("moai {}", w(lang, W::Linked)))
-            }
+            "unchanged" => row(Mark::Ok, label, tr::UP_TO_DATE.in_lang(lang).into()),
+            "create" | "replace_copy" => row(
+                Mark::Update,
+                label,
+                format!("moai {}", tr::LINKED.in_lang(lang)),
+            ),
             _ => blocked_row(lang, label, &b["reason"], home),
         });
     }
@@ -1619,20 +893,20 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             // other reason is shown as the result has it.
             let reason = match reason {
                 "no MoAI hook set is installed in this project" => {
-                    w(lang, W::NoHookSet).to_string()
+                    tr::NO_HOOK_SET.in_lang(lang).to_string()
                 }
-                "not inside a git work tree" => w(lang, W::NotGitTree).to_string(),
-                other => other.to_string(),
+                "not inside a git work tree" => tr::NOT_GIT_TREE.in_lang(lang).to_string(),
+                other => tr::state_sentence(other, lang),
             };
             rows.push(row(
                 Mark::Skip,
-                w(lang, W::Hooks).into(),
-                format!("{}: {reason}", w(lang, W::Skipped)),
+                tr::HOOKS.in_lang(lang).into(),
+                format!("{}: {reason}", tr::SKIPPED.in_lang(lang)),
             ));
         }
     } else {
         let (m, text) = tally_text(lang, tally(hook_hosts));
-        rows.push(row(m, w(lang, W::Hooks).into(), text));
+        rows.push(row(m, tr::HOOKS.in_lang(lang).into(), text));
     }
     rows.extend(key_rows(v, lang));
     for s in v["skipped"].as_array().into_iter().flatten() {
@@ -1646,11 +920,11 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
         let n = |k: &str| c["counts"][k].as_u64().unwrap_or(0) as usize;
         rows.push(row(
             Mark::Warn,
-            w(lang, W::Cleanup).into(),
+            tr::CLEANUP.in_lang(lang).into(),
             format!(
                 "{} · {}",
-                counted(lang, W::Archive, n("archive")),
-                counted(lang, W::Keep, n("keep"))
+                counted(lang, tr::ARCHIVE, n("archive")),
+                counted(lang, tr::KEEP, n("keep"))
             ),
         ));
     }
@@ -1662,20 +936,20 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
         let text = if h["confirm_token"].is_string() {
             format!(
                 "{} · {}",
-                counted(lang, W::Retire, n("retire")),
-                counted(lang, W::Keep, n("keep"))
+                counted(lang, tr::RETIRE, n("retire")),
+                counted(lang, tr::KEEP, n("keep"))
             )
         } else if h["action"] == "blocked" {
-            w(lang, W::Blocked).to_string()
+            tr::BLOCKED.in_lang(lang).to_string()
         } else {
             // Go items exist but every movable one is in use: nothing is offered now.
             format!(
                 "{} · {}",
-                counted(lang, W::Keep, n("keep")),
-                counted(lang, W::Skipped, n("skip-in-use"))
+                counted(lang, tr::KEEP, n("keep")),
+                counted(lang, tr::SKIPPED, n("skip-in-use"))
             )
         };
-        rows.push(row(Mark::Warn, w(lang, W::Home).into(), text));
+        rows.push(row(Mark::Warn, tr::HOME.in_lang(lang).into(), text));
     }
     // The switch script a `--confirm-switch` run would replace by a link to the Rust launcher
     // (confirmed apart, never by the y); an unknown file is shown as left alone, and a known one
@@ -1683,13 +957,17 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
     let s = &v["switch"];
     if s.is_object() && v["switch_result"].is_null() {
         let (mark, word) = if s["confirm_token"].is_string() {
-            (Mark::Update, W::SwitchReplace)
+            (Mark::Update, tr::SWITCH_REPLACE)
         } else if s["action"].as_str() == Some("held") {
-            (Mark::Warn, W::SwitchHeld)
+            (Mark::Warn, tr::SWITCH_HELD)
         } else {
-            (Mark::Skip, W::SwitchLeft)
+            (Mark::Skip, tr::SWITCH_LEFT)
         };
-        rows.push(row(mark, w(lang, W::Switch).into(), w(lang, word).into()));
+        rows.push(row(
+            mark,
+            tr::SWITCH.in_lang(lang).into(),
+            word.in_lang(lang).into(),
+        ));
     }
     // SPEC-20261121-go-path-removal: the git hooks a `--confirm-git-hooks` run would retire and
     // install (confirmed apart, never by the y); shown only when something changes.
@@ -1700,11 +978,11 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
         let kept = g["kept"].as_array().map(Vec::len).unwrap_or(0);
         let text = format!(
             "{} · {} · {}",
-            counted(lang, W::Retire, go),
-            counted(lang, W::Installed, install),
-            counted(lang, W::Keep, kept)
+            counted(lang, tr::RETIRE, go),
+            counted(lang, tr::INSTALLED, install),
+            counted(lang, tr::KEEP, kept)
         );
-        rows.push(row(Mark::Update, w(lang, W::GitHooks).into(), text));
+        rows.push(row(Mark::Update, tr::GIT_HOOKS.in_lang(lang).into(), text));
     }
     // SPEC-20261128-home-tidy-update-step: what `--confirm-tidy` can run (never by the y).
     rows.extend(tidy::check_row(v, lang));
@@ -1713,7 +991,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
 
 /// #2871 I2 S3: one plain line per legacy key file — provider, the file (its folder and name)
 /// and what the keys layer does with it. Never a value: the result carries none.
-fn key_rows(v: &Value, lang: Lang) -> Vec<Row> {
+fn key_rows(v: &Value, lang: ScreenLang) -> Vec<Row> {
     let mut rows = Vec::new();
     for r in v["keys"]["rows"].as_array().into_iter().flatten() {
         let source = r["source"].as_str().unwrap_or("");
@@ -1724,20 +1002,20 @@ fn key_rows(v: &Value, lang: Lang) -> Vec<Row> {
             _ => name.to_string(),
         };
         let (m, action) = match r["action"].as_str().unwrap_or("") {
-            "import" => (Mark::Update, w(lang, W::KeyImport).to_string()),
-            "already_in_vault" => (Mark::Ok, w(lang, W::KeyInVault).to_string()),
+            "import" => (Mark::Update, tr::KEY_IMPORT.in_lang(lang).to_string()),
+            "already_in_vault" => (Mark::Ok, tr::KEY_IN_VAULT.in_lang(lang).to_string()),
             _ => (
                 Mark::Skip,
                 format!(
                     "{}: {}",
-                    w(lang, W::KeyKeep),
-                    r["reason"].as_str().unwrap_or("")
+                    tr::KEY_KEEP.in_lang(lang),
+                    tr::state_sentence(r["reason"].as_str().unwrap_or(""), lang)
                 ),
             ),
         };
         rows.push(row(
             m,
-            w(lang, W::Keys).into(),
+            tr::KEYS.in_lang(lang).into(),
             format!("{} {file} — {action}", r["provider"].as_str().unwrap_or("")),
         ));
     }
@@ -1909,6 +1187,78 @@ fn wrap(text: &str, first: usize, indent: usize, width: usize) -> Vec<String> {
     lines
 }
 
+/// Marks a ja or zh line does not start with.
+const CLOSING: &str = "、。，．：；！？）」』】〕｝》〉ー…っゃゅょッャュョ)]},.:;!?";
+/// Marks a ja or zh line does not end with.
+const OPENING: &str = "（「『【〔｛《〈([{";
+
+/// [`wrap`] for a ja or zh screen (SPEC-20261225-update-screen-language REQ-9): a line may break
+/// between any two wide characters, while an ASCII run (a word, a path) and a `moai …` command
+/// stay whole.
+fn wrap_wide(text: &str, first: usize, indent: usize, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    let mut room = width.saturating_sub(first).max(8);
+    for (gap, piece) in pieces(text) {
+        if !cur.is_empty() && cells(&cur) + gap + cells(&piece) > room {
+            lines.push(std::mem::take(&mut cur));
+            room = width.saturating_sub(indent).max(8);
+        }
+        if !cur.is_empty() {
+            cur.push_str(&" ".repeat(gap));
+        }
+        cur.push_str(&piece);
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// The pieces of `text` that [`wrap_wide`] keeps together, each with the spaces before it.
+fn pieces(text: &str) -> Vec<(usize, String)> {
+    let wide = |c: char| !c.is_ascii() && c.width() == Some(2);
+    let mut single: Vec<(usize, String)> = Vec::new();
+    let mut gap = 0;
+    for c in text.chars() {
+        if c == ' ' {
+            gap += 1;
+            continue;
+        }
+        match single.last_mut() {
+            Some((_, prev))
+                if gap == 0
+                    && prev.chars().next_back().is_some_and(|last| {
+                        CLOSING.contains(c) || OPENING.contains(last) || (!wide(c) && !wide(last))
+                    }) =>
+            {
+                prev.push(c);
+            }
+            _ => single.push((gap, c.to_string())),
+        }
+        gap = 0;
+    }
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (gap, piece) in single {
+        match out.last_mut() {
+            Some((_, prev))
+                if gap == 1
+                    && piece.starts_with(|c: char| c.is_ascii_graphic())
+                    && prev
+                        .trim_start_matches(|c| OPENING.contains(c) || c == '`')
+                        .split(' ')
+                        .next()
+                        == Some("moai") =>
+            {
+                prev.push(' ');
+                prev.push_str(&piece);
+            }
+            _ => out.push((gap, piece)),
+        }
+    }
+    out
+}
+
 struct Out<'a> {
     v: &'a View,
     buf: String,
@@ -1918,8 +1268,19 @@ impl Out<'_> {
     fn p(&self) -> &Painter {
         &self.v.painter
     }
-    fn lang(&self) -> Lang {
-        self.v.painter.lang
+    fn lang(&self) -> ScreenLang {
+        screen_lang(self.v.painter.lang)
+    }
+    /// Whether the screen wraps between wide characters (ja and zh).
+    fn wide(&self) -> bool {
+        matches!(self.lang(), ScreenLang::Ja | ScreenLang::Zh)
+    }
+    fn wrapped(&self, text: &str, first: usize, indent: usize) -> Vec<String> {
+        if self.wide() {
+            wrap_wide(text, first, indent, self.v.width)
+        } else {
+            wrap(text, first, indent, self.v.width)
+        }
     }
     fn home(&self, s: &str) -> String {
         fold_home(&self.v.home, s)
@@ -1929,13 +1290,44 @@ impl Out<'_> {
     }
     /// One line of muted context, cut to the width.
     fn muted(&mut self, text: &str) {
-        for l in wrap(&visible(text), 2, 2, self.v.width) {
+        for l in self.wrapped(&visible(text), 2, 2) {
             let line = format!("  {}\n", self.p().paint(Token::Muted, &l));
             self.buf.push_str(&line);
         }
     }
-    fn heading(&mut self, word: W) {
-        let line = format!("{}\n", self.p().paint(Token::Strong, w(self.lang(), word)));
+    /// A sentence of ours after its mark, heading what follows. A ja or zh screen wraps it.
+    fn said(&mut self, token: Token, text: &str) {
+        let text = visible(text);
+        let lines = if self.wide() {
+            self.wrapped(&text, 2, 2)
+        } else {
+            vec![text.into_owned()]
+        };
+        for (i, l) in lines.iter().enumerate() {
+            let line = if i == 0 {
+                format!("{} {l}\n", self.p().mark(token))
+            } else {
+                format!("  {l}\n")
+            };
+            self.buf.push_str(&line);
+        }
+    }
+    /// An indented line under a heading of [`Out::said`]. A ja or zh screen wraps it.
+    fn indented(&mut self, text: &str) {
+        let lines = if self.wide() {
+            self.wrapped(text, 2, 2)
+        } else {
+            vec![text.to_string()]
+        };
+        for l in lines {
+            self.buf.push_str(&format!("  {l}\n"));
+        }
+    }
+    fn heading(&mut self, word: Phrase) {
+        let line = format!(
+            "{}\n",
+            self.p().paint(Token::Strong, word.in_lang(self.lang()))
+        );
         self.buf.push_str(&line);
     }
     /// C-513 S7: what the run receipt says after the head: the written skill files that read back
@@ -1951,12 +1343,7 @@ impl Out<'_> {
         let lang = self.lang();
         let checked = run["files_checked"].as_u64().unwrap_or(0) as usize;
         if checked > 0 && run["files_not_matching"].as_u64() == Some(0) {
-            let line = if lang == Lang::Ko {
-                format!("쓴 스킬 파일 {checked}개를 다시 읽었고 해시가 모두 맞아요")
-            } else {
-                format!("{checked} written skill files read back, every hash matches")
-            };
-            self.muted(&line);
+            self.muted(&tr::FILES_READ_BACK.fill(lang, &[("checked", &checked.to_string())]));
         }
         let mut left: Vec<String> = Vec::new();
         for p in run["remaining"].as_array().into_iter().flatten() {
@@ -1968,9 +1355,9 @@ impl Out<'_> {
         if !left.is_empty() {
             self.status(
                 Mark::Warn,
-                &format!("{}: {}", w(lang, W::Remaining), left.join(", ")),
+                &format!("{}: {}", tr::REMAINING.in_lang(lang), left.join(", ")),
             );
-            self.muted(w(lang, W::RemainingNext));
+            self.muted(tr::REMAINING_NEXT.in_lang(lang));
         }
         // Layers a rerun does not change: in conflict, or a file of the person's kept.
         let mut held: Vec<String> = Vec::new();
@@ -1988,14 +1375,14 @@ impl Out<'_> {
         if !held.is_empty() {
             self.status(
                 Mark::Warn,
-                &format!("{}: {}", w(lang, W::HeldParts), held.join(", ")),
+                &format!("{}: {}", tr::HELD_PARTS.in_lang(lang), held.join(", ")),
             );
         }
     }
     /// A status line at the left edge: mark, then the sentence.
     fn status(&mut self, m: Mark, text: &str) {
         let safe = visible(text);
-        let lines = wrap(&safe, 2, 2, self.v.width);
+        let lines = self.wrapped(&safe, 2, 2);
         for (i, l) in lines.iter().enumerate() {
             let line = if i == 0 {
                 format!(
@@ -2022,14 +1409,14 @@ impl Out<'_> {
                 let head = cut(&label, self.v.width.saturating_sub(4), self.p().unicode);
                 let line = format!("  {m} {head}\n");
                 self.buf.push_str(&line);
-                for l in wrap(&text, 4, 4, self.v.width) {
+                for l in self.wrapped(&text, 4, 4) {
                     self.buf.push_str(&format!("    {l}\n"));
                 }
                 continue;
             }
             let pad = " ".repeat(label_w.saturating_sub(cells(&label)));
             let first = 2 + 2 + label_w + 2;
-            let lines = wrap(&text, first, first, self.v.width);
+            let lines = self.wrapped(&text, first, first);
             for (i, l) in lines.iter().enumerate() {
                 let line = if i == 0 {
                     format!("  {m} {label}{pad}  {l}\n")
@@ -2053,7 +1440,7 @@ impl Out<'_> {
         let from = v["installed_version"]
             .as_str()
             .or_else(|| plan["source_version"].as_str())
-            .unwrap_or(w(lang, W::NotInstalled));
+            .unwrap_or(tr::NOT_INSTALLED.in_lang(lang));
         let to = plan["target_version"]
             .as_str()
             .or_else(|| v["result"]["package_version"].as_str())
@@ -2071,23 +1458,23 @@ impl Out<'_> {
             // the link (SPEC-20261202-update-install-inspect-output REQ-1); equal or missing
             // keeps today's wording (REQ-2).
             let from_word = if v["installed_version"].is_string() && from != to {
-                w(lang, W::Link)
+                tr::LINK.in_lang(lang)
             } else {
-                w(lang, W::Installed)
+                tr::INSTALLED.in_lang(lang)
             };
             self.muted(&format!(
                 "{} {from} {arrow} {} {to}",
                 from_word,
-                w(lang, W::Package)
+                tr::PACKAGE.in_lang(lang)
             ));
         } else {
-            self.muted(&format!("{} {to}", w(lang, W::Package)));
+            self.muted(&format!("{} {to}", tr::PACKAGE.in_lang(lang)));
         }
         let mut ctx = format!("HOME {}", self.home(&self.v.home.clone()));
         if let Some(pr) = &self.v.project {
             ctx.push_str(&format!(
                 " · {} {}",
-                w(lang, W::ProjectWord),
+                tr::PROJECT_WORD.in_lang(lang),
                 self.home(&pr.path)
             ));
         }
@@ -2101,8 +1488,8 @@ impl Out<'_> {
         {
             let rows = [row(
                 Mark::Warn,
-                w(lang, W::ProjectWord).into(),
-                format!("{} {}", w(lang, W::GoPending), count(lang, *n)),
+                tr::PROJECT_WORD.in_lang(lang).into(),
+                format!("{} {}", tr::GO_PENDING.in_lang(lang), count(lang, *n)),
             )];
             self.rows(&rows);
         }
@@ -2117,12 +1504,7 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Info),
-            visible(w(self.lang(), W::CleanupNext))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Info, tr::CLEANUP_NEXT.in_lang(self.lang()));
         let line = format!(
             "  {}\n",
             self.p()
@@ -2140,12 +1522,7 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Info),
-            visible(w(self.lang(), W::HomeNext))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Info, tr::HOME_NEXT.in_lang(self.lang()));
         let line = format!(
             "  {}\n",
             self.p()
@@ -2168,21 +1545,25 @@ impl Out<'_> {
                 .unwrap_or(r["state"].as_str().unwrap_or(""));
             self.status(
                 Mark::Error,
-                &format!("{}: {}", w(lang, W::HomeFailed), visible(&self.home(msg))),
+                &format!(
+                    "{}: {}",
+                    tr::HOME_FAILED.in_lang(lang),
+                    visible(&self.home(msg))
+                ),
             );
             return;
         }
         let moved = r["moved"].as_u64().unwrap_or(0) as usize;
         self.status(
             Mark::Ok,
-            &format!("{} {}", w(lang, W::Retired), count(lang, moved)),
+            &format!("{} {}", tr::RETIRED.in_lang(lang), count(lang, moved)),
         );
         if let Some(c) = v["revert"]["home"].as_str().filter(|_| with_revert) {
             let c = self.home(c);
             let line = format!(
                 "  {} {}\n",
                 self.p()
-                    .paint(Token::Muted, &format!("{}:", w(lang, W::Revert))),
+                    .paint(Token::Muted, &format!("{}:", tr::REVERT.in_lang(lang))),
                 self.p().paint(Token::Code, &visible(&c))
             );
             self.buf.push_str(&line);
@@ -2198,12 +1579,7 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Info),
-            visible(w(self.lang(), W::SwitchNext))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Info, tr::SWITCH_NEXT.in_lang(self.lang()));
         let line = format!(
             "  {}\n",
             self.p()
@@ -2221,18 +1597,11 @@ impl Out<'_> {
         if !v["go_aside_result"].is_null() {
             return;
         }
-        let ko = self.lang() == Lang::Ko;
         self.blank();
-        let head = if ko {
-            "PATH 의 첫 moai 가 Go 세대(v3)예요. 돌고 있으면 종료하고(SIGTERM 한 번) 백업 이름으로 옮기려면:"
-        } else {
-            "The first moai on PATH is the Go edition (v3). To stop it if it runs (SIGTERM once) and move it aside:"
-        };
-        let line = format!("{} {}\n", self.p().mark(Token::Info), visible(head));
-        self.buf.push_str(&line);
+        self.said(Token::Info, tr::GO_ASIDE_HEAD.in_lang(self.lang()));
         if let Some(text) = v["go_aside"]["summary"].as_str() {
-            let line = format!("  {}\n", visible(text));
-            self.buf.push_str(&line);
+            let text = tr::state_sentence(text, self.lang());
+            self.indented(&visible(&text));
         }
         let line = format!(
             "  {}\n",
@@ -2251,12 +1620,7 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Info),
-            visible(w(self.lang(), W::GitHooksNext))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Info, tr::GIT_HOOKS_NEXT.in_lang(self.lang()));
         let line = format!(
             "  {}\n",
             self.p()
@@ -2284,12 +1648,7 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Info),
-            visible(w(self.lang(), W::ConflictNext))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Info, tr::CONFLICT_NEXT.in_lang(self.lang()));
         for flag in flags {
             let line = format!(
                 "  {}\n",
@@ -2312,12 +1671,7 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Ok),
-            visible(w(self.lang(), W::FlowRuleBackup))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Ok, tr::FLOW_RULE_BACKUP.in_lang(self.lang()));
         for r in &removed {
             let backup = r["backup"].as_str().unwrap_or("");
             let line = format!("  {}\n", self.home(backup));
@@ -2331,12 +1685,7 @@ impl Out<'_> {
         if folders.is_empty() {
             return;
         }
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Ok),
-            visible(w(self.lang(), W::FlowRuleFolder))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Ok, tr::FLOW_RULE_FOLDER.in_lang(self.lang()));
         for f in folders {
             let line = format!("  {}\n", self.home(f));
             self.buf.push_str(&line);
@@ -2345,22 +1694,17 @@ impl Out<'_> {
     /// Revision 3 (REQ-20): the steps left undone because the HOME's `.moai` cannot take a backup,
     /// each with the reason, from the skill hosts' plan and the routing plan.
     fn backup_blocked_note(&mut self, v: &Value) {
-        let ko = self.lang() == Lang::Ko;
+        let lang = self.lang();
         let step_words = |step: &str| -> String {
-            match (step, ko) {
-                ("conflict-replace", true) => "충돌한 파일 바꾸기",
-                ("conflict-replace", false) => "replacing the conflicting files",
-                ("adopt", true) => "임자 없는 파일 넘겨받기",
-                ("adopt", false) => "adopting the unowned files",
-                ("backup-replace", true) => "백업한 뒤 폴더 바꾸기",
-                ("backup-replace", false) => "backing up and replacing the folder",
-                ("flow-rule-removal", true) => "옛 flow 규칙 파일 지우기",
-                ("flow-rule-removal", false) => "removing the earlier flow rule file",
-                ("remove-dropped", true) => "새 버전에서 빠진 파일 치우기",
-                ("remove-dropped", false) => "moving the files the new version dropped",
-                (other, _) => other,
-            }
-            .to_string()
+            let word = match step {
+                "conflict-replace" => tr::STEP_CONFLICT_REPLACE,
+                "adopt" => tr::STEP_ADOPT,
+                "backup-replace" => tr::STEP_BACKUP_REPLACE,
+                "flow-rule-removal" => tr::STEP_FLOW_RULE_REMOVAL,
+                "remove-dropped" => tr::STEP_REMOVE_DROPPED,
+                other => return other.to_string(),
+            };
+            word.in_lang(lang).to_string()
         };
         let mut lines: Vec<String> = Vec::new();
         for list in [&v["plan"]["hosts"], &v["routing"]["hosts"]] {
@@ -2369,7 +1713,10 @@ impl Out<'_> {
                     let line = format!(
                         "{}: {}",
                         step_words(b["step"].as_str().unwrap_or("")),
-                        self.home(b["reason"].as_str().unwrap_or(""))
+                        self.home(&tr::state_sentence(
+                            b["reason"].as_str().unwrap_or(""),
+                            lang
+                        ))
                     );
                     if !lines.contains(&line) {
                         lines.push(line);
@@ -2381,15 +1728,9 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let head = format!(
-            "{} {}\n",
-            self.p().mark(Token::Warn),
-            visible(w(self.lang(), W::BackupBlocked))
-        );
-        self.buf.push_str(&head);
+        self.said(Token::Warn, tr::BACKUP_BLOCKED.in_lang(lang));
         for l in lines {
-            let line = format!("  {}\n", visible(&l));
-            self.buf.push_str(&line);
+            self.indented(&visible(&l));
         }
     }
     /// SPEC-20261125-update-screen-facts REQ-5, revised by SPEC-20261203-update-screen-cleanup
@@ -2399,15 +1740,10 @@ impl Out<'_> {
     fn nothing_left(&mut self, mark: Mark, open: &[String]) {
         let lang = self.lang();
         let n = open.len();
-        let wording = if lang == Lang::Ko {
-            format!(
-                "이번 실행에서 적용할 것은 없어요. {}는 직접 처리해야 해요:",
-                count(lang, n)
-            )
-        } else if n == 1 {
-            "Nothing was applied in this run. 1 row needs you:".to_string()
+        let wording = if n == 1 {
+            tr::NOTHING_LEFT_ONE.in_lang(lang).to_string()
         } else {
-            format!("Nothing was applied in this run. {n} rows need you:")
+            tr::NOTHING_LEFT_MANY.fill(lang, &[("n", &n.to_string())])
         };
         self.status(mark, &wording);
     }
@@ -2422,19 +1758,21 @@ impl Out<'_> {
                     Mark::Ok,
                     format!(
                         "{}: {}",
-                        w(lang, W::ModelSaved),
+                        tr::MODEL_SAVED.in_lang(lang),
                         visible(&self.home(&path.to_string_lossy()))
                     ),
                 )
             }
-            Some("unchanged" | "nothing_picked") => (Mark::Ok, w(lang, W::ModelLeft).to_string()),
-            Some("declined") => (Mark::Skip, w(lang, W::ModelDeclined).to_string()),
-            Some("cancelled") => (Mark::Skip, w(lang, W::ModelCancelled).to_string()),
+            Some("unchanged" | "nothing_picked") => {
+                (Mark::Ok, tr::MODEL_LEFT.in_lang(lang).to_string())
+            }
+            Some("declined") => (Mark::Skip, tr::MODEL_DECLINED.in_lang(lang).to_string()),
+            Some("cancelled") => (Mark::Skip, tr::MODEL_CANCELLED.in_lang(lang).to_string()),
             Some("error") => (
                 Mark::Error,
                 format!(
                     "{}: {}",
-                    w(lang, W::ModelProblem),
+                    tr::MODEL_PROBLEM.in_lang(lang),
                     visible(m["message"].as_str().unwrap_or(""))
                 ),
             ),
@@ -2461,12 +1799,7 @@ impl Out<'_> {
             return;
         }
         self.blank();
-        let line = format!(
-            "{} {}\n",
-            self.p().mark(Token::Ok),
-            visible(w(self.lang(), W::HostBackup))
-        );
-        self.buf.push_str(&line);
+        self.said(Token::Ok, tr::HOST_BACKUP.in_lang(self.lang()));
         for (host, dir) in &backups {
             let line = format!("  {host}: {}\n", visible(&self.home(dir)));
             self.buf.push_str(&line);
@@ -2487,20 +1820,24 @@ impl Out<'_> {
                 .unwrap_or(r["state"].as_str().unwrap_or(""));
             self.status(
                 Mark::Error,
-                &format!("{}: {}", w(lang, W::SwitchFailed), visible(&self.home(msg))),
+                &format!(
+                    "{}: {}",
+                    tr::SWITCH_FAILED.in_lang(lang),
+                    visible(&self.home(msg))
+                ),
             );
             return;
         }
         let saved = self.home(r["saved"].as_str().unwrap_or(""));
         self.status(
             Mark::Ok,
-            &format!("{} {}", w(lang, W::SwitchDone), visible(&saved)),
+            &format!("{} {}", tr::SWITCH_DONE.in_lang(lang), visible(&saved)),
         );
         if let Some(c) = v["revert"]["switch"].as_str().filter(|_| with_revert) {
             let line = format!(
                 "  {} {}\n",
                 self.p()
-                    .paint(Token::Muted, &format!("{}:", w(lang, W::Revert))),
+                    .paint(Token::Muted, &format!("{}:", tr::REVERT.in_lang(lang))),
                 self.p().paint(Token::Code, &visible(c))
             );
             self.buf.push_str(&line);
@@ -2524,7 +1861,7 @@ impl Out<'_> {
                 Mark::Error,
                 &format!(
                     "{}: {}",
-                    w(lang, W::GitHooksFailed),
+                    tr::GIT_HOOKS_FAILED.in_lang(lang),
                     visible(&self.home(msg))
                 ),
             );
@@ -2533,13 +1870,13 @@ impl Out<'_> {
         let folder = self.home(r["folder"].as_str().unwrap_or(""));
         self.status(
             Mark::Ok,
-            &format!("{} {}", w(lang, W::GitHooksDone), visible(&folder)),
+            &format!("{} {}", tr::GIT_HOOKS_DONE.in_lang(lang), visible(&folder)),
         );
         if let Some(c) = v["revert"]["git_hooks"].as_str().filter(|_| with_revert) {
             let line = format!(
                 "  {} {}\n",
                 self.p()
-                    .paint(Token::Muted, &format!("{}:", w(lang, W::Revert))),
+                    .paint(Token::Muted, &format!("{}:", tr::REVERT.in_lang(lang))),
                 self.p().paint(Token::Code, &visible(c))
             );
             self.buf.push_str(&line);
@@ -2565,7 +1902,7 @@ impl Out<'_> {
                 Mark::Error,
                 &format!(
                     "{}: {}",
-                    w(lang, W::CleanupFailed),
+                    tr::CLEANUP_FAILED.in_lang(lang),
                     visible(&self.home(msg))
                 ),
             );
@@ -2574,14 +1911,14 @@ impl Out<'_> {
         let moved = r["moved"].as_u64().unwrap_or(0) as usize;
         self.status(
             Mark::Ok,
-            &format!("{} {}", w(lang, W::Cleaned), count(lang, moved)),
+            &format!("{} {}", tr::CLEANED.in_lang(lang), count(lang, moved)),
         );
         if let Some(c) = v["revert"]["cleanup"].as_str().filter(|_| with_revert) {
             let c = self.home(c);
             let line = format!(
                 "  {} {}\n",
                 self.p()
-                    .paint(Token::Muted, &format!("{}:", w(lang, W::Revert))),
+                    .paint(Token::Muted, &format!("{}:", tr::REVERT.in_lang(lang))),
                 self.p().paint(Token::Code, &visible(&c))
             );
             self.buf.push_str(&line);
@@ -2593,8 +1930,8 @@ impl Out<'_> {
     fn project_next(&mut self) {
         let lang = self.lang();
         self.blank();
-        let text = w(lang, W::ProjectNext);
-        let lines = wrap(text, 2, 2, self.v.width);
+        let text = tr::PROJECT_NEXT.in_lang(lang);
+        let lines = self.wrapped(text, 2, 2);
         for (i, l) in lines.iter().enumerate() {
             let lead = if i == 0 {
                 format!("{} ", self.p().mark(Token::Info))
@@ -2606,11 +1943,11 @@ impl Out<'_> {
         }
         if let Some(pr) = self.v.project.clone() {
             let state = match pr.go_items {
-                Some(n) => format!("{} {}", w(lang, W::GoWaiting), count(lang, n)),
-                None => w(lang, W::SessionChecks).to_string(),
+                Some(n) => format!("{} {}", tr::GO_WAITING.in_lang(lang), count(lang, n)),
+                None => tr::SESSION_CHECKS.in_lang(lang).to_string(),
             };
-            let text = format!("{}: {} — {state}", w(lang, W::ThisFolder), pr.name());
-            for l in wrap(&visible(&text), 2, 2, self.v.width) {
+            let text = format!("{}: {} — {state}", tr::THIS_FOLDER.in_lang(lang), pr.name());
+            for l in self.wrapped(&visible(&text), 2, 2) {
                 let line = format!("  {}\n", self.p().paint(Token::Strong, &l));
                 self.buf.push_str(&line);
             }
@@ -2657,7 +1994,7 @@ impl Out<'_> {
                 groups.push((
                     format!(
                         "{} {}",
-                        w(lang, W::Skills),
+                        tr::SKILLS.in_lang(lang),
                         h["host"].as_str().unwrap_or("")
                     ),
                     items,
@@ -2673,7 +2010,7 @@ impl Out<'_> {
             }
         }
         if !agent_items.is_empty() {
-            groups.push((w(lang, W::Agents).into(), agent_items));
+            groups.push((tr::AGENTS.in_lang(lang).into(), agent_items));
         }
         let routing: Vec<(Mark, String)> = v["routing"]["hosts"]
             .as_array()
@@ -2686,7 +2023,7 @@ impl Out<'_> {
             })
             .collect();
         if !routing.is_empty() {
-            groups.push((w(lang, W::Routing).into(), routing));
+            groups.push((tr::ROUTING.in_lang(lang).into(), routing));
         }
         let style: Vec<(Mark, String)> = v["style"]["targets"]
             .as_array()
@@ -2698,19 +2035,19 @@ impl Out<'_> {
             })
             .collect();
         if !style.is_empty() {
-            groups.push((w(lang, W::Style).into(), style));
+            groups.push((tr::STYLE.in_lang(lang).into(), style));
         }
         let b = &v["bin_names"];
         if matches!(b["state"].as_str(), Some("create" | "replace_copy")) {
             groups.push((
-                w(lang, W::BinNames).into(),
+                tr::BIN_NAMES.in_lang(lang).into(),
                 vec![(Mark::Update, self.home(b["alias"].as_str().unwrap_or("")))],
             ));
         }
         for h in v["hooks"]["hosts"].as_array().into_iter().flatten() {
             if let Some(m) = change_mark(h["action"].as_str().unwrap_or("")) {
                 groups.push((
-                    w(lang, W::Hooks).into(),
+                    tr::HOOKS.in_lang(lang).into(),
                     vec![(m, h["host"].as_str().unwrap_or("").to_string())],
                 ));
             }
@@ -2728,13 +2065,13 @@ impl Out<'_> {
             })
             .collect();
         if !keys.is_empty() {
-            groups.push((w(lang, W::Keys).into(), keys));
+            groups.push((tr::KEYS.in_lang(lang).into(), keys));
         }
         if groups.is_empty() {
             return;
         }
         self.blank();
-        self.heading(W::Changes);
+        self.heading(tr::CHANGES);
         // Two skill hosts with the same files: the second says so instead of repeating them.
         let label_w = groups.iter().map(|(l, _)| cells(l)).max().unwrap_or(0);
         let mut prev: Option<Vec<String>> = None;
@@ -2745,12 +2082,8 @@ impl Out<'_> {
             let pad = " ".repeat(label_w.saturating_sub(cells(&label_s)));
             let first = 2 + label_w + 2;
             let narrow = self.v.width < 60;
-            if prev.as_ref() == Some(&names) && label.starts_with(w(lang, W::Skills)) {
-                let text = if lang == Lang::Ko {
-                    format!("{} {}", w(lang, W::SameAs), count(lang, items.len()))
-                } else {
-                    format!("the same {} files", items.len())
-                };
+            if prev.as_ref() == Some(&names) && label.starts_with(tr::SKILLS.in_lang(lang)) {
+                let text = tr::SAME_FILES.fill(lang, &[("n", &items.len().to_string())]);
                 if narrow {
                     self.buf.push_str(&format!("  {label_s}\n    {text}\n"));
                 } else {
@@ -2780,18 +2113,10 @@ impl Out<'_> {
                 } else {
                     " ".repeat(first)
                 };
-                let more = if lang == Lang::Ko {
-                    format!(
-                        "… {} {}",
-                        w(lang, W::More),
-                        count(lang, items.len() - SHOWN)
-                    )
-                } else {
-                    format!("… {} {}", items.len() - SHOWN, w(lang, W::More))
-                };
+                let more = tr::MORE_NAMES.fill(lang, &[("n", &(items.len() - SHOWN).to_string())]);
                 self.buf.push_str(&format!("{lead}{more}\n"));
             }
-            if label.starts_with(w(lang, W::Skills)) {
+            if label.starts_with(tr::SKILLS.in_lang(lang)) {
                 prev = Some(names);
             }
         }
@@ -2824,7 +2149,7 @@ pub fn question(preview: &Value, view: &View) -> String {
     };
     o.header(preview);
     o.blank();
-    o.heading(W::Checking);
+    o.heading(tr::CHECKING);
     let rows = preview_rows(preview, o.lang(), &view.home);
     o.rows(&rows);
     o.project_line();
@@ -2856,7 +2181,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
     match asked {
         // The question already showed the head, rows and changes: one line now.
         Asked::No => {
-            o.status(Mark::Skip, w(lang, W::NotWritten));
+            o.status(Mark::Skip, tr::NOT_WRITTEN.in_lang(lang));
             o.cleanup_next(result);
             o.home_next(result);
             o.tidy_next(result);
@@ -2869,7 +2194,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
             return o.buf;
         }
         Asked::Stale => {
-            o.status(Mark::Warn, w(lang, W::StaleRefused));
+            o.status(Mark::Warn, tr::STALE_REFUSED.in_lang(lang));
             o.blank();
         }
         Asked::NotAsked | Asked::Yes => {}
@@ -2880,7 +2205,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         // REQ-5, REQ-6: a row in conflict or skipped is open, so the screen never calls the run
         // up to date above it.
         if open.is_empty() {
-            o.status(Mark::Ok, w(lang, W::AllUpToDate));
+            o.status(Mark::Ok, tr::ALL_UP_TO_DATE.in_lang(lang));
         } else {
             o.nothing_left(Mark::Warn, &open);
         }
@@ -2888,12 +2213,12 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         // number is — the files checked per layer, the routing folders.
         let mut totals = Vec::new();
         for h in result["plan"]["hosts"].as_array().into_iter().flatten() {
-            totals.push(format!(
-                "{} {} {} {}",
-                w(lang, W::Skills),
-                h["host"].as_str().unwrap_or(""),
-                h["files"].as_array().map_or(0, Vec::len),
-                w(lang, W::Checked)
+            totals.push(tr::TOTAL_SKILLS.fill(
+                lang,
+                &[
+                    ("host", h["host"].as_str().unwrap_or("")),
+                    ("n", &h["files"].as_array().map_or(0, Vec::len).to_string()),
+                ],
             ));
         }
         let agents: usize = result["agents"]["hosts"]
@@ -2902,17 +2227,9 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
             .flatten()
             .map(|h| h["files"].as_array().map_or(0, Vec::len))
             .sum();
-        totals.push(format!(
-            "{} {agents} {}",
-            w(lang, W::Agents),
-            w(lang, W::Checked)
-        ));
+        totals.push(tr::TOTAL_AGENTS.fill(lang, &[("n", &agents.to_string())]));
         let routing = result["routing"]["hosts"].as_array().map_or(0, Vec::len);
-        totals.push(if lang == Lang::Ko {
-            format!("{} {} {routing}", w(lang, W::Routing), w(lang, W::Folders))
-        } else {
-            format!("{} {routing} {}", w(lang, W::Routing), w(lang, W::Folders))
-        });
+        totals.push(tr::TOTAL_ROUTING.fill(lang, &[("n", &routing.to_string())]));
         o.muted(&totals.join(" · "));
         let others: Vec<Row> = rows
             .into_iter()
@@ -2943,7 +2260,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         }
         return o.buf;
     }
-    o.heading(W::Checking);
+    o.heading(tr::CHECKING);
     o.rows(&rows);
     o.project_line();
     if writes(result) {
@@ -2953,12 +2270,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
     if blocked && !writes(result) {
         o.nothing_left(Mark::Error, &open);
     } else if let Some(cmd) = result["confirm_with"].as_str() {
-        let line = format!(
-            "{} {}\n",
-            o.p().mark(Token::Info),
-            visible(w(lang, W::NextConfirm))
-        );
-        o.buf.push_str(&line);
+        o.said(Token::Info, tr::NEXT_CONFIRM.in_lang(lang));
         let line = format!("  {}\n", o.p().paint(Token::Code, &visible(cmd)));
         o.buf.push_str(&line);
     }
@@ -2988,12 +2300,12 @@ fn reverted_switch(v: &Value, view: &View) -> String {
     };
     let lang = o.lang();
     if v["switch_result"]["state"].as_str() == Some("reverted") {
-        o.status(Mark::Ok, w(lang, W::SwitchReverted));
+        o.status(Mark::Ok, tr::SWITCH_REVERTED.in_lang(lang));
     } else {
         let state = v["switch_result"]["state"].as_str().unwrap_or("");
         o.status(
             Mark::Error,
-            &format!("{}: {}", w(lang, W::SwitchFailed), visible(state)),
+            &format!("{}: {}", tr::SWITCH_FAILED.in_lang(lang), visible(state)),
         );
     }
     o.buf
@@ -3006,7 +2318,7 @@ fn go_aside_done(v: &Value, view: &View) -> String {
         v: view,
         buf: String::new(),
     };
-    let ko = o.lang() == Lang::Ko;
+    let lang = o.lang();
     let r = &v["go_aside_result"];
     let pids = |key: &str| -> String {
         r[key]
@@ -3019,59 +2331,26 @@ fn go_aside_done(v: &Value, view: &View) -> String {
             .join(", ")
     };
     if r["state"].as_str() == Some("applied") {
-        let line = if ko {
-            format!(
-                "Go moai 를 옮겼어요, 아무것도 지우지 않았어요: {}",
-                r["saved_as"].as_str().unwrap_or("")
-            )
-        } else {
-            format!(
-                "Moved the Go moai aside, nothing was deleted: {}",
-                r["saved_as"].as_str().unwrap_or("")
-            )
-        };
-        o.status(Mark::Ok, &visible(&line));
+        let line = tr::GO_MOVED.fill(lang, &[("path", r["saved_as"].as_str().unwrap_or(""))]);
+        o.status(Mark::Ok, &line);
     } else {
-        let line = if ko {
-            format!(
-                "Go moai 를 옮기지 못했어요: {}",
-                r["error"].as_str().unwrap_or("")
-            )
-        } else {
-            format!(
-                "Could not move the Go moai: {}",
-                r["error"].as_str().unwrap_or("")
-            )
-        };
-        o.status(Mark::Error, &visible(&line));
+        let line = tr::GO_MOVE_FAILED.fill(lang, &[("error", r["error"].as_str().unwrap_or(""))]);
+        o.status(Mark::Error, &line);
     }
-    for (key, ko_word, en_word) in [
-        ("signalled", "SIGTERM 을 보낸 프로세스", "Sent SIGTERM to"),
-        (
-            "no_longer_that_file",
-            "더 이상 그 파일이 아니라 건드리지 않은 프로세스",
-            "Left alone (no longer that file)",
-        ),
-        (
-            "still_running",
-            "10초 뒤에도 돌고 있는 프로세스(다시 건드리지 않아요)",
-            "Still running after 10 seconds (not signalled again)",
-        ),
+    for (key, word) in [
+        ("signalled", tr::SIGNALLED),
+        ("no_longer_that_file", tr::LEFT_ALONE),
+        ("still_running", tr::STILL_RUNNING),
     ] {
         let list = pids(key);
         if !list.is_empty() {
-            let line = format!("  {}: {}\n", if ko { ko_word } else { en_word }, list);
-            o.buf.push_str(&line);
+            o.indented(&format!("{}: {list}", word.in_lang(lang)));
         }
     }
     if let Some(undo) = r["undo"].as_str() {
         let line = format!(
             "  {} {}\n",
-            if ko {
-                "되돌리려면:"
-            } else {
-                "To undo it:"
-            },
+            tr::TO_UNDO.in_lang(lang),
             o.p().paint(Token::Code, &visible(undo))
         );
         o.buf.push_str(&line);
@@ -3094,7 +2373,7 @@ fn applied(v: &Value, view: &View) -> String {
     for h in v["result"]["hosts"].as_array().into_iter().flatten() {
         let label = format!(
             "{} {}",
-            w(lang, W::Skills),
+            tr::SKILLS.in_lang(lang),
             h["host"].as_str().unwrap_or("")
         );
         let files = h["files"].as_array().map_or(&[][..], |a| a);
@@ -3108,10 +2387,10 @@ fn applied(v: &Value, view: &View) -> String {
         match h["status"].as_str().unwrap_or("") {
             "applied" | "replaced" => {
                 total += n;
-                let mut text = format!("{} {}", count(lang, n), w(lang, W::Changed));
+                let mut text = tr::HOST_CHANGED.fill(lang, &[("n", &n.to_string())]);
                 // REQ-7: the files the run adopted.
                 if let Some(a) = h["adopted"].as_u64().filter(|a| *a > 0) {
-                    text = format!("{text} · {}", counted(lang, W::Adopted, a as usize));
+                    text = format!("{text} · {}", counted(lang, tr::ADOPTED, a as usize));
                 }
                 rows.push(row(Mark::Ok, label.clone(), text));
                 // Files of the host that stayed in conflict while others were written are named,
@@ -3123,7 +2402,7 @@ fn applied(v: &Value, view: &View) -> String {
                     .collect();
                 if !left.is_empty() {
                     bad = true;
-                    note_open(&mut open, w(lang, W::Skills));
+                    note_open(&mut open, tr::SKILLS.in_lang(lang));
                     let shown = left.iter().take(4).copied().collect::<Vec<_>>().join(", ");
                     let more = left.len().saturating_sub(4);
                     let tail = if more > 0 {
@@ -3134,23 +2413,23 @@ fn applied(v: &Value, view: &View) -> String {
                     rows.push(row(
                         Mark::Warn,
                         label,
-                        format!("{}: {shown}{tail}", counted(lang, W::Conflict, left.len())),
+                        format!("{}: {shown}{tail}", counted(lang, tr::CONFLICT, left.len())),
                     ));
                 }
             }
             "unchanged" => {}
             "conflict" => {
                 bad = true;
-                note_open(&mut open, w(lang, W::Skills));
+                note_open(&mut open, tr::SKILLS.in_lang(lang));
                 let c = files
                     .iter()
                     .filter(|f| f["action"].as_str() == Some("conflict"))
                     .count();
-                rows.push(row(Mark::Warn, label, counted(lang, W::Conflict, c)));
+                rows.push(row(Mark::Warn, label, counted(lang, tr::CONFLICT, c)));
             }
             _ => {
                 bad = true;
-                note_open(&mut open, w(lang, W::Skills));
+                note_open(&mut open, tr::SKILLS.in_lang(lang));
                 // A failed host names its error on the file that failed, not as a reason.
                 let reason = h["blocked_reason"]
                     .as_str()
@@ -3165,8 +2444,8 @@ fn applied(v: &Value, view: &View) -> String {
             }
         }
     }
-    let mut part = |label: W, r: &Value, rows: &mut Vec<Row>| {
-        let label = w(lang, label).to_string();
+    let mut part = |label: Phrase, r: &Value, rows: &mut Vec<Row>| {
+        let label = label.in_lang(lang).to_string();
         match r["state"].as_str() {
             Some("applied") => {
                 let n = r["written"].as_array().map_or(0, Vec::len);
@@ -3174,7 +2453,7 @@ fn applied(v: &Value, view: &View) -> String {
                 rows.push(row(
                     Mark::Ok,
                     label,
-                    format!("{} {}", count(lang, n), w(lang, W::Changed)),
+                    tr::HOST_CHANGED.fill(lang, &[("n", &n.to_string())]),
                 ));
             }
             // SPEC-20261124-update-flat-agent-ownership REQ-10: a file of the person's was kept
@@ -3190,10 +2469,9 @@ fn applied(v: &Value, view: &View) -> String {
                     Mark::Warn,
                     label,
                     format!(
-                        "{} {} · {}",
-                        count(lang, n),
-                        w(lang, W::Changed),
-                        counted(lang, W::KeptMine, kept)
+                        "{} · {}",
+                        tr::HOST_CHANGED.fill(lang, &[("n", &n.to_string())]),
+                        counted(lang, tr::KEPT_MINE, kept)
                     ),
                 ));
             }
@@ -3207,7 +2485,7 @@ fn applied(v: &Value, view: &View) -> String {
                     rows.push(row(Mark::Warn, label, msg.to_string()));
                 }
             }
-            Some("skipped") => rows.push(row(Mark::Skip, label, w(lang, W::Skipped).into())),
+            Some("skipped") => rows.push(row(Mark::Skip, label, tr::SKIPPED.in_lang(lang).into())),
             Some(other) => {
                 bad = true;
                 note_open(&mut open, &label);
@@ -3219,12 +2497,12 @@ fn applied(v: &Value, view: &View) -> String {
             }
         }
     };
-    part(W::Agents, &v["agents_result"], &mut rows);
-    part(W::Routing, &v["routing_result"], &mut rows);
-    part(W::Style, &v["style_result"], &mut rows);
-    part(W::BinNames, &v["bin_names_result"], &mut rows);
-    part(W::Hooks, &v["hooks_result"], &mut rows);
-    part(W::Keys, &v["keys_result"], &mut rows);
+    part(tr::AGENTS, &v["agents_result"], &mut rows);
+    part(tr::ROUTING, &v["routing_result"], &mut rows);
+    part(tr::STYLE, &v["style_result"], &mut rows);
+    part(tr::BIN_NAMES, &v["bin_names_result"], &mut rows);
+    part(tr::HOOKS, &v["hooks_result"], &mut rows);
+    part(tr::KEYS, &v["keys_result"], &mut rows);
     for s in v["skipped"].as_array().into_iter().flatten() {
         let (label, text) = skipped_row(lang, s, &view.home);
         rows.push(row(Mark::Skip, label, text));
@@ -3248,7 +2526,7 @@ fn applied(v: &Value, view: &View) -> String {
             format!(
                 "{}: {} ({})",
                 f["path"].as_str().unwrap_or(""),
-                w(lang, W::NotMatching),
+                tr::NOT_MATCHING.in_lang(lang),
                 f["check"].as_str().unwrap_or("")
             ),
         ));
@@ -3256,7 +2534,7 @@ fn applied(v: &Value, view: &View) -> String {
     rows.extend(notice_rows(lang, v, &view.home));
     // A blank line after the answer typed at the question.
     o.blank();
-    o.heading(W::Applying);
+    o.heading(tr::APPLYING);
     o.rows(&rows);
     o.blank();
     // A cleanup that did not commit leaves the run partly applied (AUDIT #2908 B1).
@@ -3270,14 +2548,10 @@ fn applied(v: &Value, view: &View) -> String {
     if run.is_object() {
         bad |= run["status"].as_str() != Some("complete");
     }
-    let head = if bad { W::Partial } else { W::Done };
+    let head = if bad { tr::PARTIAL } else { tr::DONE };
     let m = if bad { Mark::Warn } else { Mark::Ok };
-    let total = if lang == Lang::Ko {
-        count(lang, total)
-    } else {
-        format!("{total} {}", w(lang, W::Changed))
-    };
-    o.status(m, &format!("{} — {total}", w(lang, head)));
+    let total = tr::HEAD_TOTAL.fill(lang, &[("n", &total.to_string())]);
+    o.status(m, &format!("{} — {total}", head.in_lang(lang)));
     o.run_lines(run, &open);
     // Last applied first, from the one order `update::revert_order` holds; the cleanup and home
     // commands are in it (their status rows follow, without a second revert line).
@@ -3292,13 +2566,13 @@ fn applied(v: &Value, view: &View) -> String {
         let line = format!(
             "  {} {}\n",
             o.p()
-                .paint(Token::Muted, &format!("{}:", w(lang, W::Revert))),
+                .paint(Token::Muted, &format!("{}:", tr::REVERT.in_lang(lang))),
             o.p().paint(Token::Code, &visible(c))
         );
         o.buf.push_str(&line);
     }
     if reverts.iter().any(|c| c.contains("<reference>")) {
-        o.muted(w(lang, W::ReferenceNote));
+        o.muted(tr::REFERENCE_NOTE.in_lang(lang));
     }
     let reload = v["result"]["hosts"]
         .as_array()
@@ -3306,7 +2580,7 @@ fn applied(v: &Value, view: &View) -> String {
         .flatten()
         .any(|h| h["reload_required"].as_str() == Some("yes"));
     if reload {
-        o.muted(w(lang, W::Reload));
+        o.muted(tr::RELOAD.in_lang(lang));
     }
     o.cleanup_done(v, false);
     o.home_done(v, false);

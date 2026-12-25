@@ -627,19 +627,23 @@ fn an_error_on_a_terminal_is_the_frame_not_json() {
     assert_eq!(envelope(&piped)["ok"], json!(false));
 }
 
-// The CLI's screens are English whatever the language settings say (#2825 R1).
+// SPEC-20261225-update-screen-language REQ-1 replaces #2825 R1 (English whatever the settings
+// say) for the screens of `moai update` only: they follow the language setting.
 #[test]
-fn a_korean_setting_keeps_the_english_screens() {
+fn a_korean_setting_gives_korean_screens() {
     let f = fx();
     let a = install_version(&f.home, "a", &v1());
+    let before = state(&f.home);
     let s = at_terminal(&a, &f.home, &["update"])
         .env("MOAI_LANG", "ko")
         .answer("n\n")
         .run();
     assert_eq!(s.code, Some(0), "{}", s.text);
-    assert!(s.text.contains("Checking"), "{}", s.text);
-    assert!(s.text.contains("Nothing was written."), "{}", s.text);
-    assert!(!s.text.contains("검사"), "{}", s.text);
+    assert!(s.text.contains("검사"), "{}", s.text);
+    assert!(s.text.contains("쓰지 않았어요."), "{}", s.text);
+    assert!(!s.text.contains("Checking"), "{}", s.text);
+    assert!(!s.text.contains("Nothing was written."), "{}", s.text);
+    assert_eq!(state(&f.home), before);
 }
 
 // A confirmation piped in without a terminal is not a confirmation: only `--confirm`

@@ -1,0 +1,17 @@
+
+已应用
+  ✓ 技能 claude  已更改 31 个
+  ✓ 代理         已更改 5 个
+  ✓ 路由         已更改 1 个
+  ✓ 输出样式     已更改 2 个
+  ✓ 命令名       已更改 1 个
+
+✓ 已完成 — 共 40 个
+  撤销: moai home-style-revert /home/u --receipt style-1794640615603369000-0 --permission-reference <reference>
+  撤销: moai home-routing-revert /home/u --receipt routing-1794640615516508000-0 --permission-reference <reference>
+  撤销: moai agents-home-revert /home/u --receipt agents-1794640614651673000-0 --permission-reference <reference>
+  <reference> 处填写记录是谁允许撤销的依据
+  正在运行的会话需要 /reload
+
+→ 下一步：在每个已有项目中，打开该项目的会话并运行 /moai update，务必更新项目设
+  置。

@@ -1,0 +1,24 @@
+◆ MoAI update
+  已安装 2026.11.0-rc.1 = 软件包
+  2026.11.0-rc.1
+  HOME ~
+
+检查
+  ↑ 技能 claude
+    已是最新 30 个 · 新增 1 个 · 待更新
+    1 个
+  ✓ 代理
+    claude 5 · 已是最新 5 个
+  ✓ 路由
+    CLAUDE.md 已是最新
+  ✓ 输出样式
+    已是最新 2 个
+  ✓ 命令名
+    已是最新
+  – 钩子
+    已跳过: 此项目中没有 MoAI 钩子
+
+将要更改
+  技能 claude
+    ↑ references/routes.md
+    ↑ workflows/update.md

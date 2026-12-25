@@ -1924,6 +1924,67 @@
       "rejects": "a change to the release install script that its runtime test did not re-run: tests/home_fresh_install_cli.rs runs install.sh against a file:// release of this build (C-1064 REQ-5, REQ-6)"
     },
     {
+      "id": "reads-update-screen-language",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "repo_scans_table",
+        "update_screen_language"
+      ],
+      "rules": [
+        "src/screen_text.rs",
+        "tests/repo_scans_table.rs",
+        "tests/update_screen_language.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "agents"
+        },
+        {
+          "prefix": "docs-site/src/content/docs/setup/update.md"
+        },
+        {
+          "prefix": "docs-site/src/content/docs/ko/setup/update.md"
+        },
+        {
+          "prefix": "docs-site/src/content/docs/ja/setup/update.md"
+        },
+        {
+          "prefix": "docs-site/src/content/docs/zh/setup/update.md"
+        },
+        {
+          "prefix": "skills/moai"
+        },
+        {
+          "prefix": "src/agent_install.rs"
+        },
+        {
+          "prefix": "src/key_prompt.rs"
+        },
+        {
+          "prefix": "src/model_effort_questions.rs"
+        },
+        {
+          "prefix": "src/progress.rs"
+        },
+        {
+          "prefix": "src/update.rs"
+        },
+        {
+          "prefix": "src/update_models.rs"
+        },
+        {
+          "prefix": "src/update_tux.rs"
+        },
+        {
+          "prefix": "src/update_tux/tidy.rs"
+        }
+      ],
+      "rejects": "a change to the screen sources, the update page of a locale or the shipped skill that tests/update_screen_language.rs did not re-run on the merge tree (SPEC-20261225-update-screen-language)"
+    },
+    {
       "id": "reads-moai-state",
       "always": true,
       "tests": [

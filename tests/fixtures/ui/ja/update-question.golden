@@ -1,0 +1,15 @@
+◆ MoAI update
+  インストール済み 2026.11.0-rc.1 = パッケージ 2026.11.0-rc.1
+  HOME ~
+
+確認
+  ↑ スキル claude  最新 30件 · 新規 1件 · 更新予定 1件
+  ✓ エージェント   claude 5 · 最新 5件
+  ✓ ルーティング   CLAUDE.md 最新
+  ✓ 出力スタイル   最新 2件
+  ✓ コマンド名     最新
+  – フック         スキップ: このプロジェクトに MoAI のフックはありません
+
+変更内容
+  スキル claude  ↑ references/routes.md
+                 ↑ workflows/update.md

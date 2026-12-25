@@ -345,13 +345,21 @@ fn ac5_a_linked_routing_file_reads_linked_and_the_flow_detail_is_shown() {
         }
     ]);
 
-    for lang in [Lang::En, Lang::Ko] {
+    // SPEC-20261225-update-screen-language REQ-6: a Korean screen shows the sentence in Korean
+    // with the path as the JSON has it; the English screen keeps the JSON sentence.
+    for (lang, sentence) in [
+        (Lang::En, "left in place for you to delete"),
+        (
+            Lang::Ko,
+            "이전 빌드가 /home/u/.claude/rules/moai/flow.md 파일을 썼어요. 직접 지울 수 있게 그대로 둬요",
+        ),
+    ] {
         let out = screen(&v, Asked::NotAsked, &view(lang));
-        assert!(
-            out.contains("left in place for you to delete"),
-            "{lang:?}: {out}"
-        );
+        assert!(out.contains(sentence), "{lang:?}: {out}");
         assert!(out.contains("moai/flow.md"), "{lang:?}: {out}");
+        if lang == Lang::Ko {
+            assert!(!out.contains("left in place"), "{lang:?}: {out}");
+        }
     }
     let out = screen(&v, Asked::NotAsked, &view(Lang::En));
     assert!(out.contains("moai.md linked"), "{out}");

@@ -978,7 +978,7 @@ pub fn choose_flat_conflicts(
     agents: &Path,
     input: &mut dyn std::io::BufRead,
     out: &mut dyn std::io::Write,
-    korean: bool,
+    lang: crate::screen_text::ScreenLang,
 ) -> Result<Vec<String>> {
     let rendered = rendered_all(package, agents)?;
     let home = Path::new(&plan.home);
@@ -997,19 +997,10 @@ pub fn choose_flat_conflicts(
         let mine = current_file(&flat)?.ok_or("earlier file missing")?;
         let mine = String::from_utf8_lossy(&mine).into_owned();
         loop {
-            let (head, options) = if korean {
-                (
-                    format!("{file}: 내 파일이 MoAI 것과 달라요"),
-                    "  내 것 유지(k) · MoAI 것 쓰기(m) · 차이 보기(d) [k]: ",
-                )
-            } else {
-                (
-                    format!("{file}: your file differs from MoAI's"),
-                    "  keep mine (k) · use MoAI's (m) · show the difference (d) [k]: ",
-                )
-            };
-            writeln!(out, "{}", crate::ui::visible(&head)).map_err(write_err)?;
-            write!(out, "{options}").map_err(write_err)?;
+            let head = crate::screen_text::AGENT_DIFFERS.fill(lang, &[("file", file)]);
+            writeln!(out, "{head}").map_err(write_err)?;
+            write!(out, "{}", crate::screen_text::AGENT_OPTIONS.in_lang(lang))
+                .map_err(write_err)?;
             out.flush().map_err(write_err)?;
             let mut answer = String::new();
             input
