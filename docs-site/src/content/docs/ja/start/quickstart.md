@@ -3,7 +3,7 @@ title: クイックスタート
 description: 新規インストールから最初の変更のランディングまで — セッションを始め、カードを一周し、どのアップデートコマンドが何に触れるかを区別します。
 sidebar:
   order: 0
-source_blob: "80d1bd42fe40da4d5c3fba06dfb6e07dad85410e"
+source_blob: "48de99c6d6cf1b8499f91da15a489e51c4026d18"
 ---
 
 新規インストールから最初の変更がランディングされるまで:セッションを始め、ひとつの変更をカードで一周し、どのアップデートコマンドが何に触れるかを区別します。
@@ -22,7 +22,7 @@ source_blob: "80d1bd42fe40da4d5c3fba06dfb6e07dad85410e"
 | オプション | 説明 |
 | --- | --- |
 | `-l, --leader` | 調整ウィンドウを始めます:セッション `leader-<project name>`、権限バイパス、最初の入力 `/moai leader` |
-| `-a, --agent` | レーンを始めます:空いている `agent-<english name>` から無作為に選んだセッション、権限バイパス、最初の入力 `/moai agent` |
+| `-a, --agent` | レーンを始めます:空いている `agent-<english name>` から無作為に選んだセッション(ランチャーの一覧の名前がこのマシンで 1 つも空いていないときだけ `agent-<english name>-2` のような 2 から 9 の番号付きの名前を選び、それもすべて使えないときにだけ拒否します)、権限バイパス、最初の入力 `/moai agent` |
 | `--name <NAME>` | セッション名(役割フラグと一緒に付けると、この名前が自動で付く名前の代わりになります) |
 | `--model <MODEL>` | メインモデル(既定は `opus`。Claude Code 2.1.354 以降では `claude-opus-5-6`、`claude-sonnet-5-6` も選べます) |
 | `--effort <EFFORT>` | Effort(既定は `cc` と `glm` ともに `medium`) |

@@ -40,7 +40,7 @@ GLM에서 별칭 `opus`와 `fable`은 `glm-5.4[1m]`을, `sonnet`과 `haiku`는 `
 
 ## 그 밖의 실행 옵션
 
-- `--name <NAME>`: 세션 이름입니다. 기본은 없습니다. `-l`은 `leader-<project name>`으로 이름 붙이고, `-a`는 비어 있는 `agent-<english name>`을 무작위로 가져갑니다. 역할 플래그와 함께 명시한 `--name`은 그 이름들을 대체하며, 같은 방식으로 이 머신에서 보유됩니다.
+- `--name <NAME>`: 세션 이름입니다. 기본은 없습니다. `-l`은 `leader-<project name>`으로 이름 붙이고, `-a`는 비어 있는 `agent-<english name>`을 무작위로 가져가고, 런처 목록의 이름 가운데 이 머신에서 비어 있는 것이 하나도 없을 때만 `agent-<english name>-2`처럼 번호(2부터 9까지)를 붙인 이름을 가져가며, 그 이름까지 모두 쓸 수 없을 때만 거절합니다. 역할 플래그와 함께 명시한 `--name`은 그 이름들을 대체하며, 같은 방식으로 이 머신에서 보유됩니다.
 - `--permissions`: 권한 프롬프트를 유지합니다. 권한 플래그를 전혀 넘기지 않으므로 호스트는 자기 설정이 고른 모드로 시작합니다. 이 옵션이 없으면 일반 실행은 호스트별 모드로 시작합니다. `cc`는 auto 모드, `glm`은 우회이며, 역할 실행(`-l`, `-a`)은 우회로 시작합니다. 사용자 설정 `launcher.role_access`가 일반 실행에 `auto`, `full`, `prompt`를 정합니다(`moai update`가 터미널에서 `auto`나 `full`을 한 번 묻습니다). `moai glm`은 auto 모드를 쓰지 않으므로 저장된 `auto`는 그곳에서 우회이고, 역할 실행(`-l`, `-a`)은 이 값을 무시합니다.
 - `--advisor [<MODEL>]`: Claude 호스트에서 어려운 추론을 돕는 두 번째 모델입니다. `fable`, `opus`, `sonnet` 또는 전체 `claude-*` id이며, 생략하면 `opus`입니다. 기본은 없고 `-a`일 때도 없으며, 설정 `launcher.advisor`로 켜고 `--no-advisor`가 이를 덮어씁니다. 사용 크레딧에 청구될 수 있습니다.
 - `--alias-model`(glm 전용): 네 모델 별칭(`opus`, `sonnet`, `haiku`, `fable`)을 모두 이 실행의 모델로 맞춥니다. `model: opus`를 선언한 하위 에이전트도 레인과 같은 모델로 실행돼요. 모델은 `--model`이고, 없으면 저장된 launcher 모델, 그것도 없으면 역할 기본 모델입니다. `moai cc`는 거절합니다. `moai update`가 매번 물어 설정 `launcher.glm_alias_model`로 저장하고, 설정이 없으면 기본표가 그대로 적용돼요.

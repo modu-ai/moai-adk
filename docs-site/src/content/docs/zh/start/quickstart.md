@@ -3,7 +3,7 @@ title: 快速开始
 description: 从全新安装到第一个修改落地 — 启动一个会话，把一张卡片跑完一圈，并弄清每条更新命令各自改动什么。
 sidebar:
   order: 0
-source_blob: "80d1bd42fe40da4d5c3fba06dfb6e07dad85410e"
+source_blob: "48de99c6d6cf1b8499f91da15a489e51c4026d18"
 ---
 
 从全新安装到第一个修改落地：启动一个会话，让一个修改跟着一张卡片跑一圈，并弄清每条更新命令各自改动什么。
@@ -22,7 +22,7 @@ source_blob: "80d1bd42fe40da4d5c3fba06dfb6e07dad85410e"
 | 选项 | 作用 |
 | --- | --- |
 | `-l, --leader` | 启动协调窗口：会话 `leader-<project name>`、权限绕过、第一条输入 `/moai leader` |
-| `-a, --agent` | 启动一条通道：从空闲的 `agent-<english name>` 中随机取一个会话、权限绕过、第一条输入 `/moai agent` |
+| `-a, --agent` | 启动一条通道：从空闲的 `agent-<english name>` 中随机取一个会话（仅当启动器名单里的名字在本机一个都不空闲时，才取带 2 到 9 编号的名字，例如 `agent-<english name>-2`；连这些名字也全都不可用时才拒绝）、权限绕过、第一条输入 `/moai agent` |
 | `--name <NAME>` | 会话名（带角色标志时，这个名字替换自动生成的名字） |
 | `--model <MODEL>` | 主模型（默认 `opus`；Claude Code 2.1.354 及以上还可选 `claude-opus-5-6`、`claude-sonnet-5-6`） |
 | `--effort <EFFORT>` | Effort（`cc` 和 `glm` 的默认都是 `medium`） |

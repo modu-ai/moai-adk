@@ -495,8 +495,34 @@ fn bible_ac2_unseeded_picks_vary() {
     }
 }
 
-/// AC-3 (REQ-4): with every name held, `-a` is refused with one message that names `--name` and
-/// starts no host; `--name` still works then.
+/// AC-3 (REQ-4): with every listed name held, `-a` starts on a numbered name of the second round.
+#[test]
+fn bible_ac3_a_used_up_list_starts_on_a_numbered_name() {
+    let f = Fixture::new("numberedproj");
+    let held: Vec<fs::File> = moai_cli::session::AGENT_NAMES
+        .iter()
+        .map(|n| f.hold(&format!("agent-{n}")))
+        .collect();
+    let (code, v, said) = f.dry(&["cc", "-a"]);
+    assert_eq!(code, 0, "{said}");
+    let picked = v["name"].as_str().unwrap_or_default().to_string();
+    let listed = picked
+        .strip_prefix("agent-")
+        .and_then(|rest| rest.strip_suffix("-2"));
+    assert!(
+        listed.is_some_and(|n| moai_cli::session::AGENT_NAMES.contains(&n)),
+        "{said}"
+    );
+    assert_eq!(value_after(&argv(&v), "--name"), Some(picked), "{said}");
+    let (out, seen) = f.run(&["cc", "-a"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(seen.is_some(), "the host did not start: {}", text(&out));
+    drop(held);
+}
+
+/// AC-3 (REQ-4): with every name the launcher can give taken, the listed ones held here and the
+/// numbered ones owned by another project, `-a` is refused with one message that names `--name`
+/// and starts no host; `--name` still works then.
 #[test]
 fn bible_ac3_a_used_up_list_refuses_and_names_the_name_option() {
     let f = Fixture::new("fullproj");
@@ -504,6 +530,17 @@ fn bible_ac3_a_used_up_list_refuses_and_names_the_name_option() {
         .iter()
         .map(|n| f.hold(&format!("agent-{n}")))
         .collect();
+    let owners = moai_cli::session::machine_names::folder(f.home.path());
+    fs::create_dir_all(&owners).unwrap();
+    for k in 2..=moai_cli::session::LAST_SUFFIX {
+        for n in moai_cli::session::AGENT_NAMES {
+            fs::write(
+                owners.join(format!("agent-{n}-{k}.owner")),
+                "project=elsewhere-project\ntime=1\n",
+            )
+            .unwrap();
+        }
+    }
     let (code, _, said) = f.dry(&["cc", "-a"]);
     assert_ne!(code, 0, "{said}");
     assert!(said.contains("--name"), "{said}");

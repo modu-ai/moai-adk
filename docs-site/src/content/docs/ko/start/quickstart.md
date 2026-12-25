@@ -3,7 +3,7 @@ title: 빠른 시작
 description: 새로 설치한 뒤 첫 변경이 랜딩되기까지 — 세션을 시작하고, 카드 한 바퀴를 돌리고, 어떤 업데이트 명령이 무엇을 건드리는지 알아둔다.
 sidebar:
   order: 0
-source_blob: "80d1bd42fe40da4d5c3fba06dfb6e07dad85410e"
+source_blob: "48de99c6d6cf1b8499f91da15a489e51c4026d18"
 ---
 
 새로 설치한 뒤 첫 변경이 랜딩되기까지: 세션을 시작하고, 변경 하나를 카드로 한 바퀴 돌리고, 어떤 업데이트 명령이 무엇을 건드리는지 구별해 둔다.
@@ -22,7 +22,7 @@ source_blob: "80d1bd42fe40da4d5c3fba06dfb6e07dad85410e"
 | 옵션 | 하는 일 |
 | --- | --- |
 | `-l, --leader` | 조율 창을 시작한다: 세션 `leader-<project name>`, 권한 우회, 첫 입력 `/moai leader` |
-| `-a, --agent` | 레인을 시작한다: 비어 있는 `agent-<english name>` 가운데 무작위로 고른 세션, 권한 우회, 첫 입력 `/moai agent` |
+| `-a, --agent` | 레인을 시작한다: 비어 있는 `agent-<english name>` 가운데 무작위로 고른 세션(런처 목록의 이름 가운데 이 머신에서 비어 있는 것이 하나도 없을 때만 `agent-<english name>-2`처럼 2부터 9까지 번호를 붙인 이름을 고르고, 그 이름까지 모두 쓸 수 없을 때만 거절한다), 권한 우회, 첫 입력 `/moai agent` |
 | `--name <NAME>` | 세션 이름(역할 플래그와 함께 쓰면 이 이름이 자동으로 붙은 이름을 대체한다) |
 | `--model <MODEL>` | 메인 모델(기본값 `opus`. Claude Code 2.1.354 이상이면 `claude-opus-5-6`, `claude-sonnet-5-6`도 선택 가능) |
 | `--effort <EFFORT>` | Effort(기본값은 `cc`와 `glm` 모두 `medium`) |

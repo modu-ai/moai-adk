@@ -308,13 +308,15 @@ Options:
                             `--permissions` is given, and the first input `/moai leader`
   -a, --agent               Start a lane: session `agent-<english name>` (a name chosen at random
                             among the names of the launcher's list that no other session on this
-                            machine holds), the permission bypass unless `--permissions` is given,
-                            and the first input `/moai agent`
+                            machine holds; a numbered one such as `agent-<english name>-2` when no
+                            listed name is free), the permission bypass unless `--permissions` is
+                            given, and the first input `/moai agent`
   -n, --name <NAME>         Session name (none by default; `-l` names it `leader-<project name>`,
                             `-a` takes a name chosen at random among the free `agent-<english
-                            name>`; with a role flag this name replaces those and is held on this
-                            machine the same way). `-n` is the short form of `--name`; when one run
-                            spells a name with both spellings, both must spell the same one
+                            name>`, or a numbered `agent-<english name>-2` when none is free; with a
+                            role flag this name replaces those and is held on this machine the same
+                            way). `-n` is the short form of `--name`; when one run spells a name
+                            with both spellings, both must spell the same one
       --model <MODEL>       Main model (default `opus`)
       --autocompact <SIZE>  Auto-compact window of a `-l` or `-a` launch (a token count from 100000
                             to 1000000, or like `400k` or `1M`); without it the launch passes no
