@@ -166,6 +166,43 @@ fn the_ceiling_and_container_checks_are_failure_conditions() {
     );
 }
 
+/// SPEC-20261225-linux-renameat2-shim REQ-3 to REQ-7: the shipped binary moves a throwaway
+/// HOME's Go items and puts them back, on the runner and in the baseline container, and the
+/// renameat2 object it links is called directly. A failure of either environment fails the job.
+#[test]
+fn the_home_clean_up_runs_the_shipped_binary_on_the_runner_and_in_the_container() {
+    let text = repo_text(RELEASE);
+    let zgb = build_step(&text, "cargo-zigbuild (pinned)");
+    assert!(
+        zgb.contains("-O2 \"${RUNNER_TEMP}/renameat2-check.c\" \"$obj\""),
+        "the check program is no longer linked with the shipped object:\n{zgb}"
+    );
+    assert!(
+        text.contains("target/${{ matrix.bin_dir }}/renameat2-check\n"),
+        "the check program no longer travels with the binary"
+    );
+    let step = build_step(&text, "home clean-up with the shipped binary");
+    for want in [
+        format!("IMAGE: {CONTAINER}"),
+        "bash \"$script\" \"$path\" \"$check\" || host=$?".to_string(),
+        "bash /mnt/home-check.sh /mnt/moai /mnt/renameat2-check || box=$?".to_string(),
+        "[ \"$host\" = 0 ] && [ \"$box\" = 0 ]".to_string(),
+        "run update --confirm-home \"$token\"".to_string(),
+        "run home-retire-revert --stamp \"$stamp\"".to_string(),
+        "has '\"state\":\"applied\"'".to_string(),
+        "[ \"$after\" != \"$before\" ]".to_string(),
+        "move-journal-20260101T000000Z.json.tmp".to_string(),
+        "revert_conflict:destination_exists".to_string(),
+        "'-1 EEXIST '*".to_string(),
+        "'-1 ENOENT '*".to_string(),
+    ] {
+        assert!(
+            step.contains(want.as_str()),
+            "the home clean-up step lost {want:?}:\n{step}"
+        );
+    }
+}
+
 /// SPEC-20261217-ci-speed REQ-8: the 314 s Docker test stays out of the nextest check legs
 /// (`#[ignore]`, run on request), and the one container run of a release is the `build` job's
 /// `baseline container run` step, which must stay in place or nothing runs the container.
@@ -196,13 +233,13 @@ fn the_docker_test_is_ignored_and_the_build_job_keeps_the_container_run() {
 #[test]
 fn the_binary_path_goes_through_bin_dir_and_the_legs_keep_theirs() {
     let text = repo_text(RELEASE);
-    // Each of the five jobs that read the binary (ceiling, container, version check, v3 archive,
-    // installer archive) makes the downloaded file executable and then reads it, both through
-    // target/${BIN_DIR}/${EXE}: two mentions each.
+    // Each of the six steps that read the binary (ceiling, container, home clean-up, version
+    // check, v3 archive, installer archive) makes the downloaded file executable and then reads
+    // it, both through target/${BIN_DIR}/${EXE}: two mentions each.
     assert_eq!(
         text.matches("target/${BIN_DIR}/${EXE}").count(),
-        10,
-        "the ceiling, container, verify, v3 and installer steps each read \
+        12,
+        "the ceiling, container, home clean-up, verify, v3 and installer steps each read \
          target/${{BIN_DIR}}/${{EXE}}:\n{text}"
     );
     assert!(
