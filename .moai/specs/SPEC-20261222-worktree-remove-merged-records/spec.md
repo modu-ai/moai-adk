@@ -117,17 +117,20 @@ D-1 to D-5 are the user's picks. A blank answer takes the default.
 
 ## Result
 
-진행 중(2026-12-24 14:22 KST). 코드는 `src/worktree_gc.rs`에 넣었어요. 아래는 커밋 전 작업 트리에서 돌린 결과라 커밋 head의 증거가 아니에요.
+검증한 커밋은 `54bd94ab105d661cdf73ad305fe3b30e993bb46e`(base NeXT `57f70accf729edebd7bee9c744c2b3afdf2d23ad`), 2026-12-25 KST, macOS 로컬이에요. 이 Result를 넣는 커밋은 이 문서만 바꿔요. 로그는 워크트리의 `target/c1189/`에 있어요.
 
 SPEC보다 더한 동작(둘 다 워크트리를 남기는 쪽이에요):
 
 - git이 추적하는 `target/` 파일은 옮기지 않아요. 옮기면 워크트리가 변경 상태가 돼요.
 - `target/` 바로 아래의 이름이 `.git`인 파일·폴더는 기록으로 보지 않아요.
 
-- AC-1: not met. verify exit 100(3개 중 2개 통과). 실패한 테스트는 캐시 파일 시각을 과거로 돌리지 않은 준비 버그예요. 테스트만 고쳤고 다시 돌리지 않았어요.
-- AC-2, AC-3, AC-4: verify exit 0. AC-2에 링크 `target` 테스트를 하나 더했는데 그 테스트는 아직 안 돌렸어요.
-- AC-5: not met. verify exit 100. 140개 중 91개를 돌려 90개 통과, 1개(위와 같은 테스트) 실패, 49개 not_run.
-- AC-6: 위험 경로 `the_dangerous_path_of_loose_records_runs_for_real` exit 0(임시 저장소와 임시 HOME, 기기의 프로세스 표). 로그는 워크트리의 `target/c1189/ac6.log`예요.
-- AC-7: not_run. 랜딩 뒤에 리더가 해요.
-- lib 단위 테스트(`--lib worktree_gc`): not_run. 부하를 양보하려고 컴파일 중에 멈췄어요(exit 143).
-- 뮤턴트, `check affected --card`: not_run.
+- AC-1: met. verify exit 0, 3/3 통과(`final/ac1.log`).
+- AC-2: met. verify exit 0, 5/5 통과(`final/ac2.log`).
+- AC-3: met. verify exit 0, 2/2 통과(`final/ac3.log`).
+- AC-4: met. verify exit 0, 1/1 통과(`final/ac4.log`). D-3 = A라 새 코드는 없어요.
+- AC-5: met. verify exit 0, 142/142 통과(`final/ac5.log`).
+- AC-6: met. `the_dangerous_path_of_loose_records_runs_for_real` exit 0, 1/1 통과(임시 저장소와 임시 HOME, 기기의 프로세스 표). 낱개 파일이 있는 워크트리는 기록을 목적지에 옮긴 뒤 지워지고, 열린 파일·예약·현재 폴더·링크가 있는 워크트리는 남아요. 로그는 `final/ac6.log`예요.
+- AC-7: not_run. 랜딩 뒤에 리더가 설치본으로 재요. 참고치(판정 아님): 이 커밋에서 다시 빌드한 바이너리의 읽기 전용 `worktree-remove-plan`(`--budget-ms 1200000`, 2026-12-25 14:46~15:09 KST, tip `57f70accf729`, 시작 때 `git worktree list` 882곳)은 후보 745곳 중 `remove` 122, `skip` 623이에요. 745곳 중 중첩 워크트리 140곳은 plan이 검사하지 않아요. 삭제 명령은 실행하지 않았고, 재는 동안 리더가 워크트리를 정리하고 있었어요.
+- lib 단위 테스트(`--lib worktree_gc`): exit 0, 38/38 통과(`final/lib.log`).
+- 뮤턴트: 스위치 없는 대조 실행 11/11 통과, 스위치 11번 모두 exit 100(대상 테스트의 단언 실패). 로그는 `mutants/`에 있어요.
+- `check affected --card`: 이 Result를 커밋한 head에서 `moai card ci-check`로 돌리고 결과는 READY에 적어요.
