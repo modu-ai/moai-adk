@@ -95,7 +95,13 @@ fn the_linux_leg_builds_for_glibc_2_17_with_pinned_tools() {
         // The renameat2 syscall polyfill: the 2.17 stubs lack the glibc 2.28 symbol
         // rustix references (observed on the runner: ld.lld undefined symbol renameat2).
         "renameat2-polyfill".to_string(),
-        "mov $316, %rax".to_string(),
+        // A C function over glibc's syscall(), optimized and unsanitized, that refers to
+        // nothing else (SPEC-20261225-linux-renameat2-shim REQ-1 and REQ-2).
+        "return (int)syscall(316, olddirfd, oldpath, newdirfd, newpath, flags);".to_string(),
+        "zig cc -target x86_64-linux-gnu.2.17 -O2 -fno-sanitize=all".to_string(),
+        "undefined=\"$(nm -u \"$obj\")\"".to_string(),
+        "grep -vx syscall".to_string(),
+        "[ -z \"$others\" ] || fail".to_string(),
         "RUSTFLAGS=-Clink-arg=$obj".to_string(),
         // cargo-zigbuild 0.25.0 answers `--version` only as its own binary; the cargo
         // subcommand form exits 2 with "unexpected argument '--version'" (run 50014984519).
@@ -109,6 +115,11 @@ fn the_linux_leg_builds_for_glibc_2_17_with_pinned_tools() {
     assert!(
         !zgb.contains("cargo zigbuild --version"),
         "the pinned cargo-zigbuild step asks the subcommand form for its version:\n{zgb}"
+    );
+    // The hand-written stub had no return (GitHub #3279).
+    assert!(
+        !zgb.contains("__asm__"),
+        "the renameat2 polyfill is assembly again:\n{zgb}"
     );
 }
 
@@ -496,11 +507,11 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     let cargo = crate::common::cargo::cargo_path();
     // renameat2 polyfill (the release workflow's cargo-zigbuild step carries the same
     // stub): rustix references the glibc 2.28 symbol and the 2.17 stubs lack it, so the
-    // link needs the three-instruction syscall stub before the build.
+    // link needs the stub over glibc's syscall() before the build.
     let polyfill_c = zig_dir.join("renameat2-polyfill.c");
     fs::write(
         &polyfill_c,
-        "__asm__(\n    \".global renameat2\\n\"\n    \"renameat2:\\n\"\n    \"  mov $316, %rax\\n\"\n    \"  syscall\\n\"\n);\n",
+        "#define _GNU_SOURCE\n#include <unistd.h>\n\nint renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,\n              unsigned int flags)\n{\n    return (int)syscall(316, olddirfd, oldpath, newdirfd, newpath, flags);\n}\n",
     )
     .expect("the polyfill source");
     let polyfill_o = zig_dir.join("renameat2-polyfill.o");
@@ -509,7 +520,14 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     // so every zig and zigbuild child below gets this scratch cache folder instead.
     let cache_dir = zig_dir.join("cache");
     let cc = Command::new(zig_bin.join("zig"))
-        .args(["cc", "-target", "x86_64-linux-gnu.2.17", "-c"])
+        .args([
+            "cc",
+            "-target",
+            "x86_64-linux-gnu.2.17",
+            "-O2",
+            "-fno-sanitize=all",
+            "-c",
+        ])
         .arg(&polyfill_c)
         .arg("-o")
         .arg(&polyfill_o)
