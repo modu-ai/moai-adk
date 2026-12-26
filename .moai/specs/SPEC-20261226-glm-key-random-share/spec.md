@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261226-glm-key-random-share
 title: "GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-26
 branch: spec/glm-key-random-share-20261226
+approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더 채팅: 도움말 문장 수정 허용 (USER-DECISION 노트 16181; digest는 승인 대상 문서의 moai spec show approval_digest를 작성 레인이 직접 읽은 값과 같아요)", digest: "sha256:70d97506ec026b5acc0032b8cce6bfec46396776241d43842e24b9ce71d049b2"}
 ---
 
 # GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요
@@ -74,7 +75,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/key_vault.rs`
 - write: `src/session.rs`
 - write: `src/ops/key_status.rs`
-- write: `src/ops/key_which.rs` (후보 표시, REQ-16 — 승인 뒤 Scope 보완, 리더 결정 대기 없이 AC-5를 위해)
+- write: `src/ops/key_which.rs` (REQ-16의 후보 표시에 필요)
 - write: `src/ops/key_use.rs` (모듈 문서와 `--clear` 잔여 정리만)
 - write: `src/main.rs` (`--key` 도움말 문장과 그 확인 테스트만 — 개정 2, 새 명령·옵션·동작 변경 없음)
 - write: `src/ops/key_set.rs` (문서 문장만 — 개정 2)
