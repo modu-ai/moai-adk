@@ -42,6 +42,7 @@ use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde_json::{json, Value};
 use std::fs;
+use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -75,6 +76,21 @@ const TURN_LOCK_RETRY_MS: u64 = 10;
 const TURN_LOCK_WINDOW_MS: u64 = 2_000;
 /// A turn lock older than this is stale: removed once and the take retried once.
 const TURN_LOCK_STALE_MS: u64 = 10_000;
+/// The machine-wide folder of the per-session live records (D-1 of
+/// SPEC-20261226-glm-key-random-share): `<HOME state>/glm-key-live/<key>/<unique>.live`, one
+/// record per launch of a named key, its exclusive flock the liveness.
+const LIVE_DIR: &str = "glm-key-live";
+/// The machine-wide pick lock over one pick critical section (REQ-7 of the same SPEC):
+/// `<HOME state>/glm-key-pick.lock`, the turn lock's own rules at a machine-wide path.
+const PICK_LOCK_FILE: &str = "glm-key-pick.lock";
+/// The test seam of the pick's seed (REQ-2): `MOAI_TEST_PICK_SEED=<u64>` fixes the seeded
+/// draw so a test can drive it. Release builds ignore the variable and draw from the
+/// standard library's per-process hash keys (the `MOAI_TEST_FAULT` seam of
+/// `src/project_update/claude_md.rs`; D-3).
+const PICK_SEED_VAR: &str = "MOAI_TEST_PICK_SEED";
+/// The sentence every surface shows for how the pick works (REQ-16 of the same SPEC).
+const PICK_SCHEME: &str =
+    "the launch picks at random one of the names with the fewest live sessions on this machine";
 /// The environment variable the launcher pins the picked key's name to its host process with
 /// (REQ-10 of SPEC-20261209-glm-key-rotation): the name only, never a value. [`helper_value`]
 /// prefers it (REQ-11, D-4), so a running session keeps its key for its whole life.
@@ -1526,9 +1542,10 @@ fn next_pick(names: &[&str], last: Option<&str>) -> String {
     }
 }
 
-/// Creates `path` as a new private file and nothing else: the turn lock is the existence of
-/// this file. A link is not followed and nothing that is there is replaced.
-fn create_private_new(path: &Path) -> std::io::Result<()> {
+/// Creates `path` as a new private file and returns the handle: the turn lock is the
+/// existence of this file, and a live record writes its body through the same handle. A link
+/// is not followed and nothing that is there is replaced.
+fn create_private_new(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -1536,7 +1553,7 @@ fn create_private_new(path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    options.open(path).map(|_| ())
+    options.open(path)
 }
 
 /// Whether the lock file at `path` has sat there longer than the stale window. A lock whose
@@ -1562,7 +1579,9 @@ fn turn_lock_is_stale(path: &Path) -> bool {
 /// is not started (REQ-6, D-3). The refusal names the project folder, never a key name or a
 /// value.
 fn take_turn_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked> {
-    take_turn_lock_with(home, folder, cfg!(windows), create_private_new)
+    take_turn_lock_with(home, folder, cfg!(windows), |path| {
+        create_private_new(path).map(|_| ())
+    })
 }
 
 /// [`take_turn_lock`] with the host and the create call given, so a test reaches the answers
@@ -1574,8 +1593,8 @@ fn take_turn_lock_with(
     create: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::result::Result<(), Blocked> {
     take_turn_lock_timed(
-        home,
-        folder,
+        &turn_lock_path(home, folder),
+        &format!("the turn lock of the project folder {folder}"),
         windows,
         std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
         std::time::Duration::from_millis(TURN_LOCK_STALE_MS),
@@ -1601,29 +1620,29 @@ fn turn_lock_identity(path: &Path) -> Option<(std::time::SystemTime, std::time::
     }
 }
 
-/// [`take_turn_lock_with`] with the wait window and the ceiling given, so a test reaches a
-/// window that restarts without waiting seconds.
+/// [`take_turn_lock_with`] with the lock path, the refusal's subject, the wait window and the
+/// ceiling given, so a test reaches a window that restarts without waiting seconds and the
+/// pick lock takes the same rules at its own path.
 ///
 /// The window measures how long one lock file stays: when a create finds a different lock
 /// file than the attempt before, the launches ahead are moving and the window starts again
 /// (REQ-1). A lock file whose identity cannot be read keeps the window it has (REQ-2). Nothing
 /// waits past `ceiling` since the first attempt (REQ-4). The refusal for a held lock says how
-/// long it waited and how many lock files it saw (REQ-5).
+/// long it waited and how many lock files it saw (REQ-5), named with `subject`.
 // @cc:careful the window must not restart on an unreadable identity: with no way to tell two
 // files apart, a restart on every attempt would wait to the ceiling for a lock that is stuck.
 fn take_turn_lock_timed(
-    home: &Path,
-    folder: &str,
+    path: &Path,
+    subject: &str,
     windows: bool,
     window: std::time::Duration,
     ceiling: std::time::Duration,
     mut create: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::result::Result<(), Blocked> {
-    let path = turn_lock_path(home, folder);
     let busy = |why: &str| {
         Blocked::new(
             "key_turn_busy",
-            format!("the turn lock of the project folder {folder} {why}"),
+            format!("{subject} {why}"),
             "wait a moment and launch again",
         )
     };
@@ -1641,16 +1660,16 @@ fn take_turn_lock_timed(
     loop {
         held = false;
         // The reason of the last create, said if the window has ended.
-        let why = match create(&path) {
+        let why = match create(path) {
             Ok(()) => return Ok(()),
             // Held by another launch, or left behind by one that died.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if !stale_removed && turn_lock_is_stale(&path) {
-                    let _ = fs::remove_file(&path);
+                if !stale_removed && turn_lock_is_stale(path) {
+                    let _ = fs::remove_file(path);
                     stale_removed = true;
                     continue;
                 }
-                if let Some(identity) = turn_lock_identity(&path) {
+                if let Some(identity) = turn_lock_identity(path) {
                     if seen != Some(identity) {
                         // The first file starts the count; a different one later means the
                         // queue moved, so the window starts again.
@@ -1800,6 +1819,347 @@ fn advance_turn_with_remove(
     // next launch back for the stale window.
     remove_turn_lock_with(&turn_lock_path(home, folder), windows, window, remove);
     picked
+}
+
+// The machine-wide live records and the pick (SPEC-20261226-glm-key-random-share). Every real
+// launch of a named key records itself in `<HOME state>/glm-key-live/<key>/<unique>.live` and
+// holds the record's exclusive flock while its host runs; a key's live count is the number of
+// its records whose lock a shared probe finds held, read machine-wide so every project of this
+// machine counts together. The pick keeps one machine-wide pick lock — the turn lock's own
+// rules — over the whole critical section in which it sweeps the lockless leftovers, reads the
+// counts, draws one of the fewest-count names at random and locks its own record in.
+
+/// `<HOME state>/glm-key-live`, the machine-wide folder of the per-session live records (D-1).
+fn live_dir(home: &Path) -> PathBuf {
+    crate::home_workdir::root(home).join(LIVE_DIR)
+}
+
+/// One live record of `key`: `<live dir>/<key>/<unique>.live`, one file per session.
+fn live_record_path(home: &Path, key: &str, name: &str) -> PathBuf {
+    live_dir(home).join(key).join(format!("{name}.live"))
+}
+
+/// `<HOME state>/glm-key-pick.lock`, the machine-wide pick lock (REQ-7).
+fn pick_lock_path(home: &Path) -> PathBuf {
+    crate::home_workdir::root(home).join(PICK_LOCK_FILE)
+}
+
+/// One process-global counter, so two records one process makes never share a name even in
+/// the same second (Q1 of the SPEC).
+static LIVE_RECORD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A per-session unique record name: the process id, the seconds the record is made at and a
+/// random suffix drawn from the standard library's per-process hash keys (Q1, D-3). Unique
+/// within one process: the suffix mixes a process-global counter into the hash.
+fn new_record_name() -> String {
+    use std::sync::atomic::Ordering;
+    let seq = LIVE_RECORD_SEQ.fetch_add(1, Ordering::Relaxed);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u32(std::process::id());
+    h.write_u64(secs);
+    h.write_u64(seq);
+    format!("{}-{}-{:016x}", std::process::id(), secs, h.finish())
+}
+
+/// A live record this launch holds until the guard drops (REQ-3): the OS releases the lock
+/// when the guard drops or the process ends however it ends, so the session stops counting
+/// (REQ-5). The record file stays (R-5 of SPEC-20261127-launcher-session-names: lock files
+/// stay, the lock decides).
+#[derive(Debug)]
+pub struct Claim {
+    _file: fs::File,
+}
+
+/// The seed of the pick's draw (REQ-2, D-3): `MOAI_TEST_PICK_SEED` in a debug build (the
+/// `MOAI_TEST_FAULT` seam), else one value of the standard library's per-process hash keys.
+fn pick_seed() -> u64 {
+    #[cfg(debug_assertions)]
+    if let Ok(text) = std::env::var(PICK_SEED_VAR) {
+        if let Ok(seed) = text.trim().parse::<u64>() {
+            return seed;
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = PICK_SEED_VAR;
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+}
+
+/// Takes the machine-wide pick lock (REQ-7): the turn lock's own rules — a new private file
+/// (`0600`, a link is not followed), the retry window, the stale recovery — at
+/// `glm-key-pick.lock`, one lock over the picks of every project of this HOME. The refusal
+/// keeps the `key_turn_busy` shape (REQ-6).
+fn take_pick_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked> {
+    take_turn_lock_timed(
+        &pick_lock_path(home),
+        &format!("the pick lock of the project folder {folder}"),
+        cfg!(windows),
+        std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
+        std::time::Duration::from_millis(TURN_LOCK_STALE_MS),
+        |path| create_private_new(path).map(|_| ()),
+    )
+}
+
+/// Whether another session holds the exclusive lock of the live record at `path` (REQ-4): the
+/// probe asks for a shared lock and lets go at once, so two probes never block each other
+/// (the `live_lock_held` precedent of src/session.rs). A thing that is not a regular file — a
+/// directory, a link, anything else — reads not-live and is left alone (REQ-9); so does a
+/// record whose lock cannot be judged (REQ-6).
+fn live_record_held(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(file) = open_nofollow(path) else {
+        return false;
+    };
+    match file.try_lock_shared() {
+        // Not held: the probe had the lock to itself and lets it go when the file drops.
+        Ok(()) => false,
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(fs::TryLockError::Error(_)) => false,
+    }
+}
+
+/// The live count of `key` (REQ-4): the records in the key's folder whose exclusive lock a
+/// shared probe finds held, read from the shared HOME folder so every project on this machine
+/// counts together. A key with no folder, an unreadable record or a record of a session
+/// started before this change reads zero (REQ-6).
+fn count_live(home: &Path, key: &str) -> u64 {
+    let Ok(entries) = fs::read_dir(live_dir(home).join(key)) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| e.path().extension() == Some(std::ffi::OsStr::new("live")))
+        .filter(|e| live_record_held(&e.path()))
+        .count() as u64
+}
+
+/// Removes, inside the pick critical section, the leftover records of the bundle's keys whose
+/// exclusive lock the sweep takes (D-2, REQ-9): a record whose lock is held belongs to a live
+/// session and stays; a record that is not a regular file is neither counted nor removed; a
+/// record that cannot be judged is left untouched.
+fn sweep_live(home: &Path, keys: &[&str]) {
+    for key in keys {
+        let Ok(entries) = fs::read_dir(live_dir(home).join(key)) else {
+            continue;
+        };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.extension() != Some(std::ffi::OsStr::new("live")) {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let Ok(file) = open_nofollow(&path) else {
+                continue;
+            };
+            if file.try_lock().is_ok() {
+                // The lock is the sweep's: no session holds the record any more.
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Makes a live-record folder, the way [`ensure_dir`] makes a vault folder — private
+/// (`0700`, links never followed), checked after the create — but judged by the state
+/// folder's rule: the owner of HOME and no write bit for group or other users, which may
+/// read it.
+// @cc:careful the check is the state-folder rule, not the vault's strict `0700`: the
+// committed CLI tests plant record folders with plain `create_dir_all` (umask mode), and a
+// launch must count a session whose folder another tool made at the default mode.
+fn ensure_live_dir(home: &Path, dir: &Path) -> std::result::Result<(), Blocked> {
+    let refuse = |code: &'static str, why: String| {
+        Blocked::new(code, why, "check the permissions of your home state folder")
+    };
+    match fs::symlink_metadata(dir) {
+        Err(e) if nothing_there(&e) => {}
+        Err(_) => {
+            return Err(refuse(
+                "key_file_unsafe",
+                format!("{} cannot be checked", dir.display()),
+            ))
+        }
+        Ok(m) if !m.is_dir() => {
+            return Err(refuse(
+                "key_file_unsafe",
+                format!("{} is not a real folder", dir.display()),
+            ))
+        }
+        Ok(m) => return state_folder_unsafe(&m, home, dir).map_or(Ok(()), Err),
+    }
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir).map_err(|_| {
+        refuse(
+            "key_live_unwritable",
+            format!("{} cannot be created", dir.display()),
+        )
+    })?;
+    // Read the folder back: the mode the create leaves is the one that counts.
+    let m = fs::symlink_metadata(dir).map_err(|_| {
+        refuse(
+            "key_file_unsafe",
+            format!("{} cannot be checked", dir.display()),
+        )
+    })?;
+    state_folder_unsafe(&m, home, dir).map_or(Ok(()), Err)
+}
+
+/// Creates this launch's own live record of `name` and holds its exclusive lock in the
+/// [`Claim`] (REQ-3): a new private file (`0600`, a link is not followed) at
+/// `glm-key-live/<name>/<per-session unique>.live`, its body naming the key, the project
+/// folder, the process id and the start time and never a value (REQ-19). The record is made
+/// under the pick lock's critical section, so no launch reads the counts through the gap
+/// between the record's creation and its lock (REQ-7, REQ-8).
+pub fn record_live(home: &Path, folder: &str, name: &str) -> std::result::Result<Claim, Blocked> {
+    crate::home_write::check(home).map_err(|refused| {
+        Blocked::new(
+            "key_file_unsafe",
+            refused.to_string(),
+            "follow the refusal's own next step",
+        )
+    })?;
+    check_state_folder(home, true)?;
+    let dir = live_dir(home).join(name);
+    ensure_live_dir(home, &dir)?;
+    let path = live_record_path(home, name, &new_record_name());
+    let file = create_private_new(&path).map_err(|_| {
+        Blocked::new(
+            "key_live_unwritable",
+            format!("{} cannot be created", path.display()),
+            "check the permissions of your home state folder",
+        )
+    })?;
+    // The body is information only (the lock decides): a failed write leaves the record held.
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut record = &file;
+    let _ = record.write_all(
+        format!(
+            "key={name}\nproject={folder}\npid={}\ntime={secs}\n",
+            std::process::id()
+        )
+        .as_bytes(),
+    );
+    match file.try_lock() {
+        Ok(()) => Ok(Claim { _file: file }),
+        // The name is this process's own, so no other holder is expected; a lock that cannot
+        // be judged refuses the launch rather than counting it as recorded.
+        Err(_) => Err(Blocked::new(
+            "key_live_unwritable",
+            format!("{} cannot be locked", path.display()),
+            "check the permissions of your home state folder",
+        )),
+    }
+}
+
+/// Picks one name of the bundle for a launch and holds its live record (REQ-7, REQ-8): under
+/// the machine-wide pick lock the bundle's records are swept (D-2), the live counts are read
+/// (REQ-4) and one of the fewest-count names is drawn at random (REQ-1, REQ-2); the drawn
+/// name's own record is created and locked, and only then is the pick lock removed — on every
+/// exit path, so a failed inner step never leaves the lock behind. A one-name list answers
+/// its name without the pick lock (nothing to share out) and records like any launch (REQ-3).
+pub fn pick_live(
+    home: &Path,
+    folder: &str,
+    names: &[&str],
+) -> std::result::Result<(String, Claim), Blocked> {
+    if let [only] = names {
+        let claim = record_live(home, folder, only)?;
+        return Ok(((*only).to_string(), claim));
+    }
+    crate::home_write::check(home).map_err(|refused| {
+        Blocked::new(
+            "key_file_unsafe",
+            refused.to_string(),
+            "follow the refusal's own next step",
+        )
+    })?;
+    check_state_folder(home, true)?;
+    ensure_live_dir(home, &live_dir(home))?;
+    let lock = pick_lock_path(home);
+    take_pick_lock(home, folder)?;
+    let picked = (|| -> std::result::Result<(String, Claim), Blocked> {
+        sweep_live(home, names);
+        let mut fewest: Vec<&str> = Vec::new();
+        let mut best = u64::MAX;
+        for name in names {
+            let live = count_live(home, name);
+            match live.cmp(&best) {
+                std::cmp::Ordering::Less => {
+                    best = live;
+                    fewest.clear();
+                    fewest.push(name);
+                }
+                std::cmp::Ordering::Equal => fewest.push(name),
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+        let pick = draw(&fewest, pick_seed());
+        let claim = record_live(home, folder, pick)?;
+        Ok((pick.to_string(), claim))
+    })();
+    // The lock is held only while the pick and its record are made: a failed step must not
+    // hold the next launch back for the stale window (`advance_turn_with_remove`'s discipline).
+    remove_turn_lock_with(
+        &lock,
+        cfg!(windows),
+        std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
+        |path| fs::remove_file(path),
+    );
+    picked
+}
+
+/// One of `fewest` at random, every name the same chance (REQ-2): the seed decides the index,
+/// so one seed repeats its answer and a test drives the draw (D-3). `fewest` is never empty:
+/// it holds at least one name of a bundle of two or more.
+fn draw<'a>(fewest: &[&'a str], seed: u64) -> &'a str {
+    fewest[(seed % fewest.len() as u64) as usize]
+}
+
+/// The candidates of the bundle with their live counts and the picking scheme (REQ-16):
+/// read-only — creates nothing, removes nothing and touches no turn state (REQ-17). The
+/// counts are the machine-wide ones (REQ-4), so the answer is the same from every project of
+/// this machine. `_folder` rides along with [`pick_live`]'s signature; the counts and the
+/// sentence are machine-wide, so neither names the project folder.
+pub fn peek_live(
+    home: &Path,
+    _folder: &str,
+    names: &[&str],
+) -> std::result::Result<Value, Blocked> {
+    // A state root that is a link is refused, so nothing behind it is read or reported.
+    check_state_folder(home, false)?;
+    let candidates: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            json!({
+                "name": name,
+                "live": count_live(home, name),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "candidates": candidates,
+        "scheme": PICK_SCHEME,
+    }))
 }
 
 /// The project folders whose binding record's name list holds `name`, and the folders whose
@@ -2756,6 +3116,12 @@ mod tests {
         assert_eq!(unsafe { libc::utimes(c.as_ptr(), times.as_ptr()) }, 0);
     }
 
+    /// The refusal subject [`take_turn_lock_with`] passes for `folder`, what the timed take
+    /// names the lock in the tests below.
+    fn turn_subject(folder: &str) -> String {
+        format!("the turn lock of the project folder {folder}")
+    }
+
     /// REQ-1, REQ-3: the record is a comma-separated name list on one line; a single-name
     /// record reads as a list of one, and the plain read answers its first name.
     #[test]
@@ -3098,7 +3464,7 @@ mod tests {
             if calls <= 2 {
                 Err(denied())
             } else {
-                create_private_new(path)
+                create_private_new(path).map(|_| ())
             }
         });
         taken.expect("a denied create is waited out");
@@ -3229,16 +3595,23 @@ mod tests {
         );
         let mut calls = 0;
         let start = std::time::Instant::now();
-        let taken = take_turn_lock_timed(home, &folder, false, window, ceiling, |path| {
-            calls += 1;
-            if calls <= REPLACEMENTS {
-                replace_lock(path);
-                Err(exists())
-            } else {
-                let _ = fs::remove_file(path);
-                create_private_new(path)
-            }
-        });
+        let taken = take_turn_lock_timed(
+            &turn_lock_path(home, &folder),
+            &turn_subject(&folder),
+            false,
+            window,
+            ceiling,
+            |path| {
+                calls += 1;
+                if calls <= REPLACEMENTS {
+                    replace_lock(path);
+                    Err(exists())
+                } else {
+                    let _ = fs::remove_file(path);
+                    create_private_new(path).map(|_| ())
+                }
+            },
+        );
         taken.expect("a queue that keeps moving is waited out");
         assert_eq!(calls, REPLACEMENTS + 1);
         assert!(
@@ -3259,9 +3632,15 @@ mod tests {
         let window = std::time::Duration::from_millis(150);
         let ceiling = std::time::Duration::from_secs(5);
         let start = std::time::Instant::now();
-        let refused =
-            take_turn_lock_timed(home, &folder, false, window, ceiling, |_| Err(exists()))
-                .expect_err("a lock that never changes refuses");
+        let refused = take_turn_lock_timed(
+            &turn_lock_path(home, &folder),
+            &turn_subject(&folder),
+            false,
+            window,
+            ceiling,
+            |_| Err(exists()),
+        )
+        .expect_err("a lock that never changes refuses");
         let waited = start.elapsed();
         assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
         assert!(
@@ -3290,10 +3669,17 @@ mod tests {
         let window = std::time::Duration::from_millis(500);
         let ceiling = std::time::Duration::from_millis(1_000);
         let start = std::time::Instant::now();
-        let refused = take_turn_lock_timed(home, &folder, false, window, ceiling, |path| {
-            replace_lock(path);
-            Err(exists())
-        })
+        let refused = take_turn_lock_timed(
+            &turn_lock_path(home, &folder),
+            &turn_subject(&folder),
+            false,
+            window,
+            ceiling,
+            |path| {
+                replace_lock(path);
+                Err(exists())
+            },
+        )
         .expect_err("a queue that never ends refuses at the ceiling");
         let waited = start.elapsed();
         assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
@@ -3319,9 +3705,15 @@ mod tests {
         let window = std::time::Duration::from_millis(150);
         let ceiling = std::time::Duration::from_secs(5);
         let start = std::time::Instant::now();
-        let refused =
-            take_turn_lock_timed(home, &folder, false, window, ceiling, |_| Err(exists()))
-                .expect_err("an unreadable lock refuses at the window");
+        let refused = take_turn_lock_timed(
+            &turn_lock_path(home, &folder),
+            &turn_subject(&folder),
+            false,
+            window,
+            ceiling,
+            |_| Err(exists()),
+        )
+        .expect_err("an unreadable lock refuses at the window");
         let waited = start.elapsed();
         assert!(
             refused.reason.contains("is held by another launch"),
@@ -3341,9 +3733,15 @@ mod tests {
         create_private_new(&turn_lock_path(home, &folder)).unwrap();
         let window = std::time::Duration::from_millis(150);
         let ceiling = std::time::Duration::from_secs(5);
-        let refused =
-            take_turn_lock_timed(home, &folder, false, window, ceiling, |_| Err(exists()))
-                .expect_err("a lock that never changes refuses");
+        let refused = take_turn_lock_timed(
+            &turn_lock_path(home, &folder),
+            &turn_subject(&folder),
+            false,
+            window,
+            ceiling,
+            |_| Err(exists()),
+        )
+        .expect_err("a lock that never changes refuses");
         let reason = refused.reason.as_str();
         let waited_ms: u128 = reason
             .split("waited ")
@@ -3528,5 +3926,303 @@ mod tests {
         let (bound, unread) = bound_projects(home, "gamma").unwrap();
         assert!(bound.is_empty(), "{bound:?}");
         assert!(unread.is_empty(), "{unread:?}");
+    }
+
+    // The machine-wide live records and the pick (SPEC-20261226-glm-key-random-share).
+
+    /// Holds the exclusive lock of a planted record until the file drops: a planted session a
+    /// probe counts and a sweep must leave alone (the committed CLI tests' helper, in process).
+    fn hold_record(home: &Path, key: &str, name: &str) -> fs::File {
+        let path = live_record_path(home, key, name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return file,
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!(
+                    "{}: the test cannot take the exclusive lock: {e}",
+                    path.display()
+                ),
+            }
+        }
+    }
+
+    /// Q1: the record name carries the pid, the seconds and a random suffix, and two names
+    /// one process makes never collide.
+    #[test]
+    fn record_names_are_unique_within_one_process() {
+        let a = new_record_name();
+        let b = new_record_name();
+        assert_ne!(a, b, "two records of one process never share a name");
+        assert_eq!(
+            a.split('-').next(),
+            Some(std::process::id().to_string()).as_deref()
+        );
+        for name in [&a, &b] {
+            assert!(
+                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+                "a record name is a safe file name: {name}"
+            );
+        }
+    }
+
+    /// REQ-2: one seed repeats its answer, a thousand seeds split two tied names evenly, and
+    /// every name of three comes up; a single-name set always answers its name.
+    #[test]
+    fn the_draw_repeats_one_seed_and_spreads_over_ties() {
+        let ties = ["a", "b"];
+        assert_eq!(draw(&ties, 1), draw(&ties, 1), "seed 1 repeats its answer");
+        let mut a = 0;
+        let mut b = 0;
+        for seed in 0..=999u64 {
+            match draw(&ties, seed) {
+                "a" => a += 1,
+                _ => b += 1,
+            }
+        }
+        assert_eq!(a, 500, "a thousand seeds split two names evenly");
+        assert_eq!(b, 500);
+        let three = ["a", "b", "c"];
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..=299u64 {
+            seen.insert(draw(&three, seed).to_string());
+        }
+        assert_eq!(seen.len(), 3, "every tied name comes up: {seen:?}");
+        assert_eq!(draw(&["only"], 7), "only", "one name answers itself");
+    }
+
+    /// REQ-4: a locked record counts, an unlocked one does not, a key with no folder reads
+    /// zero, and a record that is not a regular file counts nothing (REQ-9).
+    #[cfg(unix)]
+    #[test]
+    fn the_count_reads_held_locks_and_skips_what_is_not_a_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let _held = hold_record(home, "a", "session-1");
+        let unlocked = live_record_path(home, "a", "leftover");
+        fs::create_dir_all(unlocked.parent().unwrap()).unwrap();
+        fs::write(&unlocked, "key=a\npid=999\n").unwrap();
+        let not_a_file = live_record_path(home, "a", "not-a-file");
+        fs::create_dir_all(&not_a_file).unwrap();
+        assert_eq!(count_live(home, "a"), 1, "only the held record counts");
+        assert_eq!(count_live(home, "b"), 0, "a key with no folder reads zero");
+        drop(_held);
+        assert_eq!(count_live(home, "a"), 0, "the dropped lock counts no more");
+    }
+
+    /// D-2, REQ-9: the sweep removes the records of the given keys whose exclusive lock it
+    /// takes, and keeps a locked one and a record that is not a regular file.
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_removes_only_the_records_it_can_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let _held = hold_record(home, "a", "held-session");
+        let leftover = live_record_path(home, "a", "leftover");
+        fs::create_dir_all(leftover.parent().unwrap()).unwrap();
+        fs::write(&leftover, "key=a\npid=999\n").unwrap();
+        let other = live_record_path(home, "b", "other-leftover");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::write(&other, "key=b\npid=999\n").unwrap();
+        let not_a_file = live_record_path(home, "a", "not-a-file");
+        fs::create_dir_all(&not_a_file).unwrap();
+        sweep_live(home, &["a", "b"]);
+        assert!(!leftover.exists(), "the lockless leftover goes");
+        assert!(!other.exists(), "the given keys' leftovers go");
+        assert!(
+            live_record_path(home, "a", "held-session").exists(),
+            "the locked record stays"
+        );
+        assert!(not_a_file.is_dir(), "the directory is not removed");
+    }
+
+    /// REQ-3, REQ-5: the record is private (0600), its body names the key, the project, the
+    /// pid and the time and never a value; the count reads live only while the claim is
+    /// held, and the file stays when the lock is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_is_private_and_counts_while_its_claim_is_held() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let claim = record_live(home, "proj-fold", "alpha").unwrap();
+        let records: Vec<_> = fs::read_dir(live_dir(home).join("alpha"))
+            .unwrap()
+            .collect();
+        assert_eq!(records.len(), 1, "one record file: {records:?}");
+        let path = records[0].as_ref().unwrap().path();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the record is private");
+        let body = fs::read_to_string(&path).unwrap();
+        assert!(body.contains("key=alpha\n"), "{body}");
+        assert!(body.contains("project=proj-fold\n"), "{body}");
+        assert!(
+            body.contains(&format!("pid={}\n", std::process::id())),
+            "{body}"
+        );
+        assert!(body.contains("time="), "{body}");
+        assert!(!body.contains("moai-test-value"), "no value: {body}");
+        assert_eq!(count_live(home, "alpha"), 1, "the held record counts");
+        drop(claim);
+        assert_eq!(count_live(home, "alpha"), 0, "the dropped lock reads zero");
+        assert!(path.exists(), "the file stays without its lock");
+    }
+
+    /// REQ-7: the pick lock refuses a fresh holder within the window — naming the code, the
+    /// lock and the folder, never a key — and a stale one is removed once and the take
+    /// proceeds; the launcher's own removal takes the file away.
+    #[cfg(unix)]
+    #[test]
+    fn the_pick_lock_refuses_a_fresh_holder_and_recovers_a_stale_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let lock = pick_lock_path(home);
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        create_private_new(&lock).unwrap();
+        let refused = take_turn_lock_timed(
+            &lock,
+            "the pick lock of the project folder fold",
+            false,
+            std::time::Duration::from_millis(60),
+            std::time::Duration::from_millis(120),
+            |path| create_private_new(path).map(|_| ()),
+        )
+        .expect_err("a held pick lock refuses");
+        assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
+        assert!(refused.reason.contains("pick lock"), "{}", refused.reason);
+        assert!(refused.reason.contains("fold"), "{}", refused.reason);
+        assert!(
+            !refused.reason.contains("alpha"),
+            "no key name: {}",
+            refused.reason
+        );
+        assert!(lock.exists(), "the refusal removes nothing");
+        backdate(&lock, 30);
+        take_pick_lock(home, "fold").expect("a stale pick lock is recovered");
+        assert!(lock.exists(), "the recovered lock is the take's own file");
+        remove_turn_lock_with(&lock, false, std::time::Duration::from_secs(1), |path| {
+            fs::remove_file(path)
+        });
+        assert!(!lock.exists(), "the pick lock is gone after the removal");
+    }
+
+    /// REQ-1, REQ-7, REQ-8: the pick answers the fewest-count name and locks its own record
+    /// before the pick lock is removed; a locked record of another key bends the pick and
+    /// survives the sweep.
+    #[cfg(unix)]
+    #[test]
+    fn the_pick_answers_the_fewest_and_leaves_no_pick_lock_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let _held = hold_record(home, "a", "busy-session");
+        let (pick, claim) = pick_live(home, "fold", &["a", "b"]).unwrap();
+        assert_eq!(pick, "b", "the only live key leaves b as the fewest");
+        assert!(
+            !pick_lock_path(home).exists(),
+            "the pick lock is removed after the pick"
+        );
+        assert_eq!(
+            count_live(home, "b"),
+            1,
+            "the pick's own record is locked when the pick returns"
+        );
+        drop(claim);
+        assert_eq!(count_live(home, "b"), 0, "the dropped claim reads zero");
+        assert!(
+            live_record_path(home, "a", "busy-session").exists(),
+            "the locked record survives the sweep"
+        );
+    }
+
+    /// A one-name list answers its name without the pick lock and records like any launch.
+    #[cfg(unix)]
+    #[test]
+    fn a_single_name_pick_answers_and_records_without_the_pick_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let (pick, claim) = pick_live(home, "fold", &["only"]).unwrap();
+        assert_eq!(pick, "only");
+        assert!(!pick_lock_path(home).exists(), "no pick lock was taken");
+        drop(claim);
+        assert_eq!(count_live(home, "only"), 0, "the lock went with the claim");
+    }
+
+    /// REQ-7: a failed inner step refuses the pick and leaves no pick lock behind — a file
+    /// at either key's folder makes the record fail under the lock.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_pick_leaves_no_pick_lock_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        fs::create_dir_all(live_dir(home)).unwrap();
+        for key in ["a", "b"] {
+            // A file where the key's record folder goes: whichever name the draw answers,
+            // its record cannot be made inside the critical section.
+            fs::write(live_dir(home).join(key), b"not a folder").unwrap();
+        }
+        let refused = pick_live(home, "fold", &["a", "b"]).unwrap_err();
+        // The record folder cannot be made or judged: the safety refusal stops the pick.
+        assert!(
+            matches!(refused.code, "key_live_unwritable" | "key_file_unsafe"),
+            "{}",
+            refused.reason
+        );
+        assert!(
+            !pick_lock_path(home).exists(),
+            "the failed pick removed the pick lock"
+        );
+    }
+
+    /// REQ-16: the peek answers the candidates with their machine-wide counts and the scheme
+    /// sentence, and makes nothing — a key with no records reads zero, the files the peek
+    /// finds are the ones the test planted, and no pick lock or record is created.
+    #[cfg(unix)]
+    #[test]
+    fn the_peek_answers_candidates_and_the_scheme_and_makes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let _held = hold_record(home, "a", "session-1");
+        let answer = peek_live(home, "fold", &["a", "b"]).unwrap();
+        let candidates = answer["candidates"].as_array().unwrap();
+        assert_eq!(candidates.len(), 2, "{answer}");
+        assert_eq!(candidates[0]["name"], "a", "{answer}");
+        assert_eq!(candidates[0]["live"], 1, "{answer}");
+        assert_eq!(candidates[1]["name"], "b", "{answer}");
+        assert_eq!(candidates[1]["live"], 0, "{answer}");
+        assert_eq!(answer["scheme"], json!(PICK_SCHEME), "{answer}");
+        assert!(
+            !live_dir(home).join("b").exists(),
+            "the peek creates nothing"
+        );
+        assert!(!pick_lock_path(home).exists(), "the peek takes no lock");
+    }
+
+    /// REQ-2: the seed seam drives the draw in a debug build, trimmed; an unparsable value
+    /// and no value fall through to the standard library's per-process keys.
+    #[test]
+    fn the_seed_seam_drives_the_draw_in_a_debug_build() {
+        // cargo-nextest runs every test as its own process, so the variable does not leak.
+        std::env::set_var(PICK_SEED_VAR, "1");
+        assert_eq!(pick_seed(), 1);
+        std::env::set_var(PICK_SEED_VAR, " 42 ");
+        assert_eq!(
+            pick_seed(),
+            42,
+            "the seam value is trimmed before the parse"
+        );
+        // Not a seed, and then no variable: the draw falls through to the per-process hash
+        // keys and answers some u64 whatever they are.
+        std::env::set_var(PICK_SEED_VAR, "not a number");
+        let _ = pick_seed();
+        std::env::remove_var(PICK_SEED_VAR);
+        let _ = pick_seed();
     }
 }

@@ -213,7 +213,7 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// The resolver call list: the defining file and the name of each function whose callers the
 /// resolver call table holds. It is a constant of its own (D-2 of
 /// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
-const RESOLVER_CALLS: [(&str, &str); 41] = [
+const RESOLVER_CALLS: [(&str, &str); 44] = [
     ("src/participation.rs", "state_file"),
     ("src/agent_install.rs", "state_root"),
     ("src/apply.rs", "receipts_dir"),
@@ -232,6 +232,9 @@ const RESOLVER_CALLS: [(&str, &str); 41] = [
     ("src/home_style.rs", "state_root"),
     ("src/hygiene.rs", "holding_root"),
     ("src/install.rs", "installations_dir"),
+    ("src/key_vault.rs", "live_dir"),
+    ("src/key_vault.rs", "live_record_path"),
+    ("src/key_vault.rs", "pick_lock_path"),
     ("src/key_vault.rs", "state_dir"),
     ("src/ledger/folders.rs", "components"),
     ("src/ledger/location.rs", "project_dir"),
@@ -5807,7 +5810,16 @@ const CALL_ROWS: &[Row] = &[
     ("src/hygiene.rs", "plan", 1, Class::Read, "lists what a hygiene apply would move to the holding folder; writes nothing"),
     ("src/install.rs", "record_receipt", 1, Class::Entry, "no_runtime: no product caller"),
     ("src/key_vault.rs", "check_state_folder", 1, Class::Read, "reads the metadata of the state folder for the named reads and writes; writes nothing"),
+    // The live records and the pick (SPEC-20261226-glm-key-random-share): the pick entry runs
+    // the write check itself and its critical section covers the sweep, the record and the
+    // lock take under it; the launcher wiring that calls it lands with the same SPEC.
+    ("src/key_vault.rs", "count_live", 1, Class::Read, "counts a key's live records by their locks; writes nothing"),
+    ("src/key_vault.rs", "live_record_path", 1, Class::Resolver, "returns the live record path of a key"),
+    ("src/key_vault.rs", "pick_live", 2, Class::Entry, "no_runtime: no product caller until the launcher wiring of the same SPEC lands (session.rs::launch)"),
     ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
+    ("src/key_vault.rs", "record_live", 2, Class::Under, "src/key_vault.rs::pick_live"),
+    ("src/key_vault.rs", "sweep_live", 1, Class::Under, "src/key_vault.rs::pick_live"),
+    ("src/key_vault.rs", "take_pick_lock", 1, Class::Under, "src/key_vault.rs::pick_live"),
     ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
     // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of
     // `update_command_core`, and the model stage and its revert in `src/update_models.rs`.
@@ -6163,6 +6175,8 @@ const ROWS: &[Row] = &[
     ("src/install.rs", "inspect", 2, Class::Read, "install-inspect; writes nothing"),
     ("src/install.rs", "installations_dir", 1, Class::Resolver, "returns the installations folder"),
     ("src/install.rs", "read_receipts", 1, Class::Read, "reads receipts"),
+    ("src/key_vault.rs", "live_dir", 1, Class::Resolver, "returns the machine-wide folder of the live records"),
+    ("src/key_vault.rs", "pick_lock_path", 1, Class::Resolver, "returns the machine-wide pick lock path"),
     ("src/key_vault.rs", "state_dir", 1, Class::Resolver, "returns the vault root; the key commands get their check at the command"),
     ("src/language.rs", "home_conversation", 1, Class::Read, "reads the recorded conversation language; writes nothing"),
     ("src/language.rs", "set_home_mode", 1, Class::Entry, "cli: language-set"),
