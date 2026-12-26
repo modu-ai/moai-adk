@@ -919,29 +919,40 @@ fn locks_mods_only_counts_only_under_the_managed_plugin_config() {
     assert_eq!(lock(&top, "allowManagedModsOnly")["state"], "unset");
 }
 
+// Since Claude Code 2.1.353 the user settings' `disableAllHooks` wins over the project's
+// `.claude/settings.json` (changelog of 2.1.353), while the managed file and
+// `settings.local.json` still beat the user settings.
 #[test]
 fn locks_disable_all_hooks_counts_from_any_file_by_the_documented_precedence() {
     let w = World::new();
-    w.claude("2.1.332 (Claude Code)", "{}", 0);
+    w.claude("2.1.358 (Claude Code)", "{}", 0);
+    w.project_file("settings.json", r#"{"disableAllHooks": false}"#);
+    let project = w.result(&[], &[]);
+    let k = lock(&project, "disableAllHooks");
+    assert_eq!(k["state"], "unset", "{k}");
+    assert_eq!(k["source"], Value::Null, "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
+
+    // The user settings beat the project settings.
     w.user_settings(r#"{"disableAllHooks": true}"#);
     let user = w.result(&[], &[]);
     let k = lock(&user, "disableAllHooks");
     assert_eq!(k["state"], "effective", "{k}");
     assert_eq!(k["source"], "user settings", "{k}");
-    // A non-managed file does not stop the managed hooks.
-    assert!(!strings(&k["surfaces"]).contains(&"managed_hooks"), "{k}");
+    // A non-managed source locks the same surfaces and adds no managed hook surface.
+    assert_eq!(
+        strings(&k["surfaces"]),
+        ["hooks", "statusline", "file_suggestion_command"],
+        "{k}"
+    );
+    assert!(k.get("old_order_differs").is_none(), "{k}");
 
-    // The project beats the user: false there turns it off again.
-    w.project_file("settings.json", r#"{"disableAllHooks": false}"#);
-    let project = w.result(&[], &[]);
-    assert_eq!(lock(&project, "disableAllHooks")["state"], "unset");
-
-    // The local file beats the project.
-    w.project_file("settings.local.json", r#"{"disableAllHooks": true}"#);
+    // The local file still beats the user settings.
+    w.project_file("settings.local.json", r#"{"disableAllHooks": false}"#);
     let local = w.result(&[], &[]);
     let k = lock(&local, "disableAllHooks");
-    assert_eq!(k["state"], "effective", "{k}");
-    assert_eq!(k["source"], "local settings", "{k}");
+    assert_eq!(k["state"], "unset", "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
 
     // The managed file also stops the managed hooks.
     w.managed_file("managed-settings.json", r#"{"disableAllHooks": true}"#);
@@ -949,15 +960,134 @@ fn locks_disable_all_hooks_counts_from_any_file_by_the_documented_precedence() {
     let k = lock(&managed, "disableAllHooks");
     assert_eq!(k["source"], "managed-settings.json", "{k}");
     assert!(strings(&k["surfaces"]).contains(&"managed_hooks"), "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
+
+    // A user true with a local true: the local file wins.
+    let w = World::new();
+    w.claude("2.1.358 (Claude Code)", "{}", 0);
+    w.user_settings(r#"{"disableAllHooks": true}"#);
+    w.project_file("settings.local.json", r#"{"disableAllHooks": true}"#);
+    let local = w.result(&[], &[]);
+    let k = lock(&local, "disableAllHooks");
+    assert_eq!(k["state"], "effective", "{k}");
+    assert_eq!(k["source"], "local settings", "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
 
     // A wrong managed value is discarded with a warning of Claude Code, so it locks nothing.
     let w = World::new();
-    w.claude("2.1.332 (Claude Code)", "{}", 0);
+    w.claude("2.1.358 (Claude Code)", "{}", 0);
     w.managed_file("managed-settings.json", r#"{"disableAllHooks": "yes"}"#);
     let wrong = w.result(&[], &[]);
     let k = lock(&wrong, "disableAllHooks");
     assert_eq!(k["state"], "unset", "{k}");
     assert_eq!(strings(&k["discarded"]), ["managed-settings.json"], "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
+}
+
+// Before 2.1.353 the project settings still beat the user settings. The old precedence rests on
+// the documented sentence of the hooks docs (read 2026-12-26), not on a run of that version.
+// @cc:careful
+#[test]
+fn locks_disable_all_hooks_keeps_project_over_user_before_2_1_353() {
+    let w = World::new();
+    w.claude("2.1.332 (Claude Code)", "{}", 0);
+    w.user_settings(r#"{"disableAllHooks": true}"#);
+    w.project_file("settings.json", r#"{"disableAllHooks": false}"#);
+    let old = w.result(&[], &[]);
+    let k = lock(&old, "disableAllHooks");
+    assert_eq!(k["state"], "unset", "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
+
+    // At the boundary version the user settings win over the project settings.
+    let w = World::new();
+    w.claude("2.1.353 (Claude Code)", "{}", 0);
+    w.user_settings(r#"{"disableAllHooks": true}"#);
+    w.project_file("settings.json", r#"{"disableAllHooks": false}"#);
+    let boundary = w.result(&[], &[]);
+    let k = lock(&boundary, "disableAllHooks");
+    assert_eq!(k["state"], "effective", "{k}");
+    assert_eq!(k["source"], "user settings", "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
+}
+
+#[test]
+fn locks_disable_all_hooks_with_an_unreadable_version_uses_the_new_order_and_names_the_difference()
+{
+    // With the version unreadable the new order applies; when the pre-2.1.353 order would give
+    // the opposite answer the key says so and the summary names the doubt.
+    let w = World::new();
+    w.claude("not a version at all", "{}", 0);
+    w.user_settings(r#"{"disableAllHooks": true}"#);
+    w.project_file("settings.json", r#"{"disableAllHooks": false}"#);
+    let user_true = w.result(&[], &[]);
+    let k = lock(&user_true, "disableAllHooks");
+    assert_eq!(k["state"], "effective", "{k}");
+    assert_eq!(k["source"], "user settings", "{k}");
+    assert_eq!(k["old_order_differs"], Value::Bool(true), "{k}");
+    let c = check(&user_true, "managed_locks");
+    assert_eq!(c["state"], "warn", "{c}");
+    assert!(
+        c["summary"]
+            .as_str()
+            .unwrap()
+            .contains("opposite answer for disableAllHooks"),
+        "{c}"
+    );
+
+    // The mirror case: the new order answers unset where the old order answered effective.
+    let w = World::new();
+    w.claude("not a version at all", "{}", 0);
+    w.user_settings(r#"{"disableAllHooks": false}"#);
+    w.project_file("settings.json", r#"{"disableAllHooks": true}"#);
+    let project_true = w.result(&[], &[]);
+    let k = lock(&project_true, "disableAllHooks");
+    assert_eq!(k["state"], "unset", "{k}");
+    assert_eq!(k["old_order_differs"], Value::Bool(true), "{k}");
+    let c = check(&project_true, "managed_locks");
+    assert_eq!(c["state"], "ok", "{c}");
+    assert!(
+        c["summary"]
+            .as_str()
+            .unwrap()
+            .contains("opposite answer for disableAllHooks"),
+        "{c}"
+    );
+
+    // Both orders agree: no marker on the key, no doubt in the summary.
+    let w = World::new();
+    w.claude("not a version at all", "{}", 0);
+    w.user_settings(r#"{"disableAllHooks": true}"#);
+    let user_only = w.result(&[], &[]);
+    let k = lock(&user_only, "disableAllHooks");
+    assert_eq!(k["state"], "effective", "{k}");
+    assert_eq!(k["source"], "user settings", "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
+    let summary = check(&user_only, "managed_locks")["summary"]
+        .as_str()
+        .unwrap();
+    assert!(
+        !summary.contains("opposite answer for disableAllHooks"),
+        "{summary}"
+    );
+
+    // The managed file decides the same way in both orders.
+    let w = World::new();
+    w.claude("not a version at all", "{}", 0);
+    w.managed_file("managed-settings.json", r#"{"disableAllHooks": true}"#);
+    w.user_settings(r#"{"disableAllHooks": true}"#);
+    w.project_file("settings.json", r#"{"disableAllHooks": false}"#);
+    let managed = w.result(&[], &[]);
+    let k = lock(&managed, "disableAllHooks");
+    assert_eq!(k["state"], "effective", "{k}");
+    assert_eq!(k["source"], "managed-settings.json", "{k}");
+    assert!(k.get("old_order_differs").is_none(), "{k}");
+    let summary = check(&managed, "managed_locks")["summary"]
+        .as_str()
+        .unwrap();
+    assert!(
+        !summary.contains("opposite answer for disableAllHooks"),
+        "{summary}"
+    );
 }
 
 #[test]
