@@ -7,9 +7,14 @@
 //! directory at a temporary git project; the real home and the real vault are never read. Keys
 //! are synthetic values made at run time and stored by the binary's own `key-set`, so the
 //! entries carry the real format. The host is a fake `claude` program placed first on `PATH`
-//! that records three variables of its environment in one line `auth|zai|name`: on unix a vault
-//! glm key reaches the host through `Z_AI_API_KEY` and the lane gets no auth token
-//! (SPEC-20261122-glm-profile REQ-2).
+//! that records seven variables of its environment in one line
+//! `auth|zai|name|subagents|wf_max|watchdog|wd_max`: on unix a vault glm key reaches the host
+//! through `Z_AI_API_KEY` and the lane gets no auth token (SPEC-20261122-glm-profile REQ-2).
+//!
+//! The `share_`, `live_` and `sweep_` cases pin SPEC-20261226-glm-key-random-share: the pick
+//! that answers one of the fewest-live names at random, the per-session live records and the
+//! machine-wide pick lock under the shared HOME state folder, and the sweep of lockless
+//! leftovers.
 //!
 //! The value sweep (AC-8): after every scenario the temporary `HOME` is walked and no synthetic
 //! value may appear in any file there (the vault stores values encrypted); the one allowed place
@@ -20,11 +25,12 @@
 mod common;
 use common::pty::{env_with, piped, Seen};
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// One fresh git project per test process — cargo-nextest runs every test as its own process,
 /// and a shared fixed folder made their `git init` runs collide on `.git/config`'s lock. A
@@ -49,15 +55,21 @@ fn project() -> &'static Path {
         .path()
 }
 
-fn bin(home: &Path) -> Command {
+/// `bin` run from an explicit project directory: one launch of this build's `moai` whose
+/// working directory is `dir` and whose `HOME` is the temporary home.
+fn bin_in(dir: &Path, home: &Path) -> Command {
     let mut cmd = Command::new(crate::common::MOAI_BIN);
-    cmd.current_dir(project())
+    cmd.current_dir(dir)
         .env("HOME", home)
         .env_remove("CLAUDE_CODE_DISABLE_ADVISOR_TOOL")
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env_remove("Z_AI_API_KEY")
         .env_remove("MOAI_GLM_KEY_NAME");
     cmd
+}
+
+fn bin(home: &Path) -> Command {
+    bin_in(project(), home)
 }
 
 fn home() -> tempfile::TempDir {
@@ -91,7 +103,12 @@ fn has_sub(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// Stores `value` as the named glm key `name` with the binary's `key-set`, value on stdin.
 fn store(home: &Path, name: &str, value: &str) {
-    let mut child = bin(home)
+    store_in(project(), home, name, value)
+}
+
+/// `store` from an explicit project directory, so a second project holds its own entries.
+fn store_in(dir: &Path, home: &Path, name: &str, value: &str) {
+    let mut child = bin_in(dir, home)
         .args(["key-set", "glm", "--name", name])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -113,7 +130,12 @@ fn store(home: &Path, name: &str, value: &str) {
 /// `(exit code, stdout envelope, both streams)` of one moai operation; neither stream may hold
 /// a synthetic value.
 fn op(home: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
-    let out = bin(home).args(args).output().unwrap();
+    op_in(project(), home, args)
+}
+
+/// `op` from an explicit project directory.
+fn op_in(dir: &Path, home: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
+    let out = bin_in(dir, home).args(args).output().unwrap();
     let text = both(&out);
     assert_no_value(&text, &format!("{args:?}"));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
@@ -123,7 +145,12 @@ fn op(home: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
 /// Binds the project to the name list `list` (`moai key-use glm a,b`) and asserts the answer
 /// wrote exactly those names.
 fn bind(home: &Path, list: &str) {
-    let (code, v, text) = op(home, &["key-use", "glm", list]);
+    bind_in(project(), home, list)
+}
+
+/// `bind` from an explicit project directory, so a second project binds its own list.
+fn bind_in(dir: &Path, home: &Path, list: &str) {
+    let (code, v, text) = op_in(dir, home, &["key-use", "glm", list]);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(v["ok"], true, "{text}");
     assert_eq!(v["result"]["written"], true, "{v}");
@@ -152,47 +179,69 @@ fn dry(home: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
     )
 }
 
-/// What the fake host saw, from the one line `auth|zai|name` it recorded.
+/// What the fake host saw, from the one line
+/// `auth|zai|name|subagents|wf_max|watchdog|wd_max` it recorded (the four tail fields are
+/// SPEC-20261226-glm-key-random-share REQ-12's variables). The tail fields are read by this
+/// SPEC's `inject_` cases; until those land the parser only records them.
+#[expect(dead_code)]
 struct HostEnv {
     auth: String,
     zai: String,
     name: String,
+    subagents: String,
+    workflow_max_agents: String,
+    watchdog: String,
+    watchdog_max_wait_ms: String,
 }
 
 fn host_env(record: &str) -> HostEnv {
     let parts: Vec<&str> = record.split('|').collect();
     assert_eq!(
         parts.len(),
-        3,
-        "the host record is auth|zai|name: {record:?}"
+        7,
+        "the host record is auth|zai|name|subagents|wf_max|watchdog|wd_max: {record:?}"
     );
     HostEnv {
         auth: parts[0].into(),
         zai: parts[1].into(),
         name: parts[2].into(),
+        subagents: parts[3].into(),
+        workflow_max_agents: parts[4].into(),
+        watchdog: parts[5].into(),
+        watchdog_max_wait_ms: parts[6].into(),
     }
 }
 
-/// A fake `claude` program first on `PATH`, in a temp folder of its own, appending the three
-/// key variables of its environment as one line to a log there. Returns the folder (the log is
+/// A fake `claude` program first on `PATH`, in a temp folder of its own, appending the seven
+/// variables of its environment as one line to a log there. Returns the folder (the log is
 /// read before it drops) and the command of one real `moai <host>` launch.
 fn host_launch(host: &str, home: &Path, args: &[&str]) -> (tempfile::TempDir, Command) {
-    let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("env.log");
-    let fake = dir.path().join("claude");
+    host_launch_in(project(), host, home, args)
+}
+
+/// `host_launch` from an explicit project directory.
+fn host_launch_in(
+    dir: &Path,
+    host: &str,
+    home: &Path,
+    args: &[&str],
+) -> (tempfile::TempDir, Command) {
+    let dir_log = tempfile::tempdir().unwrap();
+    let log = dir_log.path().join("env.log");
+    let fake = dir_log.path().join("claude");
     fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$ANTHROPIC_AUTH_TOKEN|$Z_AI_API_KEY|$MOAI_GLM_KEY_NAME\" >> '{}'\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$ANTHROPIC_AUTH_TOKEN|$Z_AI_API_KEY|$MOAI_GLM_KEY_NAME|$CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS|$CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS|$CLAUDE_CODE_RETRY_WATCHDOG|$CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS\" >> '{}'\n",
             log.display()
         ),
     )
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut cmd = bin(home);
-    cmd.env("PATH", common::git::path_env_with(&[dir.path()]));
+    let mut cmd = bin_in(dir, home);
+    cmd.env("PATH", common::git::path_env_with(&[dir_log.path()]));
     cmd.arg(host).args(args);
-    (dir, cmd)
+    (dir_log, cmd)
 }
 
 /// The fake host's record of the launch `dir` holds, one line.
@@ -342,6 +391,198 @@ fn sweep_home(home: &Path, what: &str) {
             );
         }
     }
+}
+
+/// A second fresh git project per test process, beside `project()` under the same rules, so a
+/// launch of another project under the same temporary HOME is possible (REQ-4).
+fn project2() -> &'static Path {
+    static PROJECT: OnceLock<tempfile::TempDir> = OnceLock::new();
+    PROJECT
+        .get_or_init(|| {
+            let p = tempfile::Builder::new()
+                .prefix("key-rotation-project2-")
+                .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+                .unwrap();
+            let init = common::git::command()
+                .args(["init", "-q"])
+                .current_dir(p.path())
+                .status()
+                .unwrap();
+            assert!(init.success());
+            p
+        })
+        .path()
+}
+
+/// The machine-wide folder of per-session live records under the shared HOME state folder
+/// (SPEC-20261226-glm-key-random-share D-1): `<HOME state>/glm-key-live`.
+fn live_dir(home: &Path) -> PathBuf {
+    moai_cli::home_root::path(home).join("glm-key-live")
+}
+
+/// One live record of `key`: `<HOME state>/glm-key-live/<key>/<name>.live`.
+fn live_record(home: &Path, key: &str, name: &str) -> PathBuf {
+    live_dir(home).join(key).join(format!("{name}.live"))
+}
+
+/// The machine-wide pick lock over one pick critical section (REQ-7):
+/// `<HOME state>/glm-key-pick.lock`.
+// @cc:later the launcher creates and holds the pick lock at exactly this path; the refusal test
+// plants the file here and reads no other path.
+fn pick_lock(home: &Path) -> PathBuf {
+    moai_cli::home_root::path(home).join("glm-key-pick.lock")
+}
+
+/// Plants a live record of `key` and holds its exclusive lock in the TEST process until the
+/// returned file drops: a planted session a probe counts and a sweep must leave alone. The
+/// body holds record fields and never a value (REQ-3, REQ-19).
+fn hold_record_lock(home: &Path, key: &str, name: &str) -> fs::File {
+    let path = live_record(home, key, name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    hold_exclusive(&file, &path);
+    file
+}
+
+/// Takes the exclusive lock of `file` — `try_lock`, the stable exclusive try-lock, in a
+/// bounded poll — so the TEST process holds it against any probe or launcher.
+fn hold_exclusive(file: &fs::File, path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return,
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => panic!(
+                "{}: the test cannot take the exclusive lock: {e}",
+                path.display()
+            ),
+        }
+    }
+}
+
+/// How long a barrier host waits for its condition before it gives up. The deadline sits below
+/// the test-side wait, so an expired wait finds every launch already ended and nothing hangs.
+const BARRIER_HOST_SECS: u64 = 15;
+
+/// What a barrier host waits for: `need` or more `*.live` records under `watch`, then — after
+/// touching `barrier` — every file in `release`, in any order.
+struct BarrierWait<'a> {
+    watch: &'a Path,
+    need: u32,
+    barrier: &'a Path,
+    release: &'a [&'a Path],
+}
+
+/// A fake host that waits, with a bounded poll that exits 97 on expiry, until `wait`'s
+/// condition holds, then records its environment once and exits 0. A hung run fails instead of
+/// hanging; the settle sleep before the barrier is touched puts a record's create-to-lock
+/// moment behind the barrier.
+fn barrier_host_launch_in(
+    dir: &Path,
+    host: &str,
+    home: &Path,
+    args: &[&str],
+    wait: &BarrierWait<'_>,
+) -> (tempfile::TempDir, Command) {
+    let dir_log = tempfile::tempdir().unwrap();
+    let log = dir_log.path().join("env.log");
+    let fake = dir_log.path().join("claude");
+    let mut script = format!(
+        "#!/bin/sh\nend=$(( $(date +%s) + {BARRIER_HOST_SECS} ))\nwhile [ \"$(date +%s)\" -lt \"$end\" ]; do\n  n=0\n  for f in '{watch}'/*/*.live; do [ -e \"$f\" ] && n=$((n+1)); done\n  if [ \"$n\" -ge {need} ] && [ ! -f '{barrier}' ]; then sleep 0.5; touch '{barrier}'; fi\n  if [ -f '{barrier}' ]; then\n    ok=yes\n",
+        watch = wait.watch.display(),
+        need = wait.need,
+        barrier = wait.barrier.display(),
+    );
+    if !wait.release.is_empty() {
+        let list = wait
+            .release
+            .iter()
+            .map(|p| format!("'{}'", p.display()))
+            .collect::<Vec<_>>()
+            .join(" ");
+        script.push_str(&format!(
+            "    for r in {list}; do [ -f \"$r\" ] || ok=no; done\n"
+        ));
+    }
+    script.push_str(&format!(
+        "    if [ \"$ok\" = yes ]; then\n      printf '%s\\n' \"$ANTHROPIC_AUTH_TOKEN|$Z_AI_API_KEY|$MOAI_GLM_KEY_NAME|$CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS|$CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS|$CLAUDE_CODE_RETRY_WATCHDOG|$CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS\" >> '{}'\n      exit 0\n    fi\n  fi\n  sleep 0.05\ndone\nexit 97\n",
+        log.display()
+    ));
+    fs::write(&fake, script).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut cmd = bin_in(dir, home);
+    cmd.env("PATH", common::git::path_env_with(&[dir_log.path()]));
+    cmd.arg(host).args(args);
+    (dir_log, cmd)
+}
+
+/// Whether `path` appears within `secs`, polled at 100 ms. The test-side bound sits above a
+/// barrier host's own deadline, so an expired wait leaves no launch running behind it.
+fn appears_within(path: &Path, secs: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// The `candidates` answer of `key-status glm` as `(name, live count)` pairs, in the answer's
+/// order (REQ-16).
+// @cc:later the answer's shape is pinned here: `result.candidates` lists the bundle's names,
+// each entry carrying `name` and its held live-record count as `live`.
+fn candidates(v: &Value) -> Vec<(String, u64)> {
+    v["result"]["candidates"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the status answer lists candidates: {v}"))
+        .iter()
+        .map(|e| {
+            (
+                e["name"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("a candidate names its key: {e}"))
+                    .to_string(),
+                e["live"]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("a candidate carries its live count: {e}")),
+            )
+        })
+        .collect()
+}
+
+/// The live count one `name` reads in the status answer.
+fn live_of(v: &Value, name: &str) -> u64 {
+    candidates(v)
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .unwrap_or_else(|| panic!("the answer lists {name}: {v}"))
+        .1
+}
+
+/// One launch of the seeded pick through the fake host: the launcher reads the test-only seed
+/// seam `MOAI_TEST_PICK_SEED` (REQ-2) and the host records the name it picked.
+// @cc:later the launcher reads the pick's seed from exactly this variable name; until the seam
+// exists every pick answers the bundle's first name.
+fn seeded_pick(home: &Path, seed: u64) -> HostEnv {
+    let (dir, mut cmd) = host_launch("glm", home, &[]);
+    cmd.env("MOAI_TEST_PICK_SEED", seed.to_string());
+    let out = cmd.output().unwrap();
+    let text = both(&out);
+    assert_no_value(&text, "the seeded launch");
+    assert!(
+        out.status.success(),
+        "seed {seed}: the launch failed: {text}"
+    );
+    record_of(&dir)
 }
 
 /// SPEC-20261209-glm-key-rotation AC-1 (REQ-3, REQ-4): with `a,b` bound, three sequential
@@ -928,4 +1169,353 @@ fn sweep_no_synthetic_value_appears_outside_the_pinned_variable() {
     assert!(!text.contains(&a), "a value outside the host record");
     assert!(!text.contains(&b), "a value outside the host record");
     sweep_home(h.path(), "the value sweep");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-1 (REQ-1, REQ-2): one seed answers the same name on
+/// every run, and 120 seeded launches cover every bound name with each name inside the bounds
+/// the test states — [40, 80] of 120 for two names, a margin twice the 60 a uniform pick
+/// expects. The ordered rotation this SPEC replaces passes the bounds by accident (120
+/// sequential launches alternate a and b, 60/60), so the repeated seed is what tells the
+/// seeded draw from the rotation: the rotation answers a and then b for the same seed.
+#[test]
+fn share_seeded_runs_pick_every_bound_name_within_stated_bounds() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let first = seeded_pick(h.path(), 1);
+    let second = seeded_pick(h.path(), 1);
+    assert_eq!(
+        second.name, first.name,
+        "seed 1: the seeded pick repeats its answer, the turn rotation answers \
+         a then b ({} then {})",
+        first.name, second.name
+    );
+
+    let mut a = 0usize;
+    let mut b = 0usize;
+    for seed in 1..=120u64 {
+        let record = seeded_pick(h.path(), seed);
+        match record.name.as_str() {
+            "a" => a += 1,
+            "b" => b += 1,
+            other => panic!("seed {seed}: the pick answered {other:?}"),
+        }
+    }
+    assert!((40..=80).contains(&a), "a was picked {a} times of 120");
+    assert!((40..=80).contains(&b), "b was picked {b} times of 120");
+    sweep_home(h.path(), "seeded share");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-1 (REQ-1): one locked live record makes `a` the
+/// busier key, and every seeded pick answers `b`, the fewest-count name, whatever the seed
+/// says. Before live counting exists every pick answers `a`.
+#[test]
+fn share_fewest_live_count_wins_over_a_busier_key() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+    let _held = hold_record_lock(h.path(), "a", "busier-session");
+
+    for seed in 1..=10u64 {
+        let record = seeded_pick(h.path(), seed);
+        assert_eq!(
+            record.name, "b",
+            "seed {seed}: the only live key leaves b as the fewest"
+        );
+    }
+    sweep_home(h.path(), "fewest wins");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-3 (REQ-7, REQ-8): four launches start together and
+/// each host holds at its barrier until all four live records exist, so the four picks
+/// genuinely overlap and none sweeps a live session's record away; the four recorded names
+/// then hold both keys, never one key four times.
+#[test]
+fn share_concurrent_launches_never_all_record_one_key() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let shared = tempfile::tempdir().unwrap();
+    let barrier = shared.path().join("barrier");
+    let watch = live_dir(h.path());
+    let wait = BarrierWait {
+        watch: &watch,
+        need: 4,
+        barrier: &barrier,
+        release: &[],
+    };
+
+    let mut launches = Vec::new();
+    for _ in 0..4 {
+        let (dir, mut cmd) = barrier_host_launch_in(project(), "glm", h.path(), &[], &wait);
+        let child = cmd.spawn().unwrap();
+        launches.push((dir, child));
+    }
+
+    let mut names = Vec::new();
+    for (i, (dir, child)) in launches.into_iter().enumerate() {
+        let out = child.wait_with_output().unwrap();
+        let text = both(&out);
+        assert_no_value(&text, &format!("launch {i}"));
+        names.push(record_of(&dir).name);
+    }
+    assert!(
+        names.contains(&"a".to_string()) && names.contains(&"b".to_string()),
+        "the four records hold both keys: {names:?}"
+    );
+    sweep_home(h.path(), "concurrent share");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-3 (REQ-7): a pick lock another holder keeps stops the
+/// launch before the host with the existing `key_turn_busy` refusal, and the refused launch
+/// writes nothing — the binding stays as it was.
+#[test]
+fn share_the_pick_refuses_with_key_turn_busy_when_the_pick_lock_is_held() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let lock = pick_lock(h.path());
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, b"").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
+    let held = OpenOptions::new().read(true).open(&lock).unwrap();
+    hold_exclusive(&held, &lock);
+    let before = fs::read_to_string(binding_record(h.path())).unwrap();
+
+    let (code, text, record) = run_host("glm", h.path(), &[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("blocked: key_turn_busy"), "{text}");
+    assert!(record.is_none(), "the host never ran: {text}");
+    assert_eq!(
+        fs::read_to_string(binding_record(h.path())).unwrap(),
+        before,
+        "the refused launch wrote nothing"
+    );
+    sweep_home(h.path(), "pick lock held");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-2 (REQ-3, REQ-4, REQ-5): two `--key a` launches hold
+/// two live records of one key at once and the status answer reads a: 2 while both run; after
+/// one launcher ends and the OS releases its lock, the same answer reads a: 1.
+#[test]
+fn live_two_launches_of_one_key_count_two_then_one_after_a_drop() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let shared = tempfile::tempdir().unwrap();
+    let barrier = shared.path().join("barrier");
+    let release_1 = shared.path().join("release-1");
+    let release_2 = shared.path().join("release-2");
+    let watch_a = live_dir(h.path()).join("a");
+    let (d1, mut c1) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &["--key", "a"],
+        &BarrierWait {
+            watch: &watch_a,
+            need: 2,
+            barrier: &barrier,
+            release: &[&release_1],
+        },
+    );
+    let (d2, mut c2) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &["--key", "a"],
+        &BarrierWait {
+            watch: &watch_a,
+            need: 2,
+            barrier: &barrier,
+            release: &[&release_2],
+        },
+    );
+    let p1 = c1.spawn().unwrap();
+    let p2 = c2.spawn().unwrap();
+
+    assert!(
+        appears_within(&barrier, 25),
+        "the barrier never opened: two live records of key a never existed"
+    );
+
+    let (code, v, text) = op(h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "a"), 2, "both launches hold their record: {v}");
+
+    fs::write(&release_1, b"").unwrap();
+    let o1 = p1.wait_with_output().unwrap();
+    assert!(o1.status.success(), "the first launch ended: {}", both(&o1));
+
+    let (code, v, text) = op(h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "a"), 1, "the dropped lock counts one less: {v}");
+
+    fs::write(&release_2, b"").unwrap();
+    let o2 = p2.wait_with_output().unwrap();
+    assert!(
+        o2.status.success(),
+        "the second launch ended: {}",
+        both(&o2)
+    );
+    assert_eq!(record_of(&d1).name, "a", "the first launch holds a");
+    assert_eq!(record_of(&d2).name, "a", "the second launch holds a");
+    sweep_home(h.path(), "two launches of one key");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-2 (REQ-4): a launch of a second project under the
+/// same temporary HOME counts its session into the same key total — the answer read from that
+/// second project shows both records, and after the first launcher ends it reads one less.
+#[test]
+fn live_another_project_counts_into_the_same_total() {
+    let h = home();
+    for dir in [project(), project2()] {
+        store_in(dir, h.path(), "a", &synthetic("a"));
+        store_in(dir, h.path(), "b", &synthetic("b"));
+        bind_in(dir, h.path(), "a,b");
+    }
+
+    let shared = tempfile::tempdir().unwrap();
+    let barrier_1 = shared.path().join("barrier-1");
+    let barrier_2 = shared.path().join("barrier-2");
+    let release_1 = shared.path().join("release-1");
+    let release_2 = shared.path().join("release-2");
+    let watch_a = live_dir(h.path()).join("a");
+    let (d1, mut c1) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &["--key", "a"],
+        &BarrierWait {
+            watch: &watch_a,
+            need: 1,
+            barrier: &barrier_1,
+            release: &[&release_1],
+        },
+    );
+    let p1 = c1.spawn().unwrap();
+    assert!(
+        appears_within(&barrier_1, 25),
+        "the first project's launch created no live record"
+    );
+
+    let (d2, mut c2) = barrier_host_launch_in(
+        project2(),
+        "glm",
+        h.path(),
+        &["--key", "a"],
+        &BarrierWait {
+            watch: &watch_a,
+            need: 2,
+            barrier: &barrier_2,
+            release: &[&release_2],
+        },
+    );
+    let p2 = c2.spawn().unwrap();
+    assert!(
+        appears_within(&barrier_2, 25),
+        "the second project's launch created no live record"
+    );
+
+    // The total read from the second project: both sessions of one machine, both projects.
+    let (code, v, text) = op_in(project2(), h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "a"), 2, "both projects count together: {v}");
+
+    fs::write(&release_1, b"").unwrap();
+    let o1 = p1.wait_with_output().unwrap();
+    assert!(o1.status.success(), "the first launch ended: {}", both(&o1));
+    let (code, v, text) = op_in(project(), h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "a"), 1, "the drop counts one less: {v}");
+
+    fs::write(&release_2, b"").unwrap();
+    let o2 = p2.wait_with_output().unwrap();
+    assert!(
+        o2.status.success(),
+        "the second launch ended: {}",
+        both(&o2)
+    );
+    assert_eq!(record_of(&d1).name, "a", "the first project holds a");
+    assert_eq!(record_of(&d2).name, "a", "the second project holds a");
+    sweep_home(h.path(), "another project");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-3 (REQ-9): a thing that is not a regular file where a
+/// record would be is neither counted — a locked record of another key counts beside it — nor
+/// removed by a launch, and the locked record stays.
+#[test]
+fn live_a_record_that_is_not_a_regular_file_is_skipped() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let dir_record = live_record(h.path(), "a", "not-a-file");
+    fs::create_dir_all(&dir_record).unwrap();
+    let _held = hold_record_lock(h.path(), "b", "held-session");
+
+    let (code, v, text) = op(h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "a"), 0, "the directory is not counted: {v}");
+    assert_eq!(live_of(&v, "b"), 1, "the locked record counts: {v}");
+
+    let (code, text, record) = run_host("glm", h.path(), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    let record = record.expect("the host ran");
+    assert_eq!(record.name, "a", "the directory breaks no pick: {text}");
+    assert!(dir_record.is_dir(), "the directory is not removed");
+    assert!(
+        live_record(h.path(), "b", "held-session").exists(),
+        "the locked record is not removed"
+    );
+    sweep_home(h.path(), "not a regular file");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-3 (REQ-9, D-2): the next launch's pick removes a
+/// lockless leftover record and keeps a locked one, and the locked one still counts after the
+/// launch.
+#[test]
+fn sweep_next_pick_removes_a_lockless_leftover_and_keeps_a_locked_record() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let leftover = live_record(h.path(), "a", "leftover-session");
+    fs::create_dir_all(leftover.parent().unwrap()).unwrap();
+    fs::write(
+        &leftover,
+        "key=a\nproject=key-rotation-test\npid=999\nstart=0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&leftover, fs::Permissions::from_mode(0o600)).unwrap();
+    let _held = hold_record_lock(h.path(), "b", "held-session");
+
+    let (code, text, record) = run_host("glm", h.path(), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    let record = record.expect("the host ran");
+    assert_eq!(record.name, "a", "{text}");
+
+    assert!(
+        !leftover.exists(),
+        "the next pick removed the lockless leftover"
+    );
+    assert!(
+        live_record(h.path(), "b", "held-session").exists(),
+        "the locked record survives the sweep"
+    );
+    let (code, v, text) = op(h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "b"), 1, "the locked record still counts: {v}");
+    sweep_home(h.path(), "sweep leftover");
 }
