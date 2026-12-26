@@ -1,0 +1,17 @@
+
+適用
+  ✓ スキル claude  31件変更
+  ✓ エージェント   5件変更
+  ✓ ルーティング   1件変更
+  ✓ 出力スタイル   2件変更
+  ✓ コマンド名     1件変更
+
+✓ 完了 — 40件
+  元に戻す: moai home-style-revert /home/u --receipt style-1794640615603369000-0 --permission-reference <reference>
+  元に戻す: moai home-routing-revert /home/u --receipt routing-1794640615516508000-0 --permission-reference <reference>
+  元に戻す: moai agents-home-revert /home/u --receipt agents-1794640614651673000-0 --permission-reference <reference>
+  <reference> には、元に戻すことを誰が許可したかの記録を指定します
+  実行中のセッションでは /reload が必要です
+
+→ 次の手順: 既存の各プロジェクトでは、そのプロジェクトのセッションで
+  /moai update を実行し、プロジェクト設定を必ず更新してください。

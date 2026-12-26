@@ -18,6 +18,7 @@
 //! `MOAI_OUTPUT=plain` writes without color or UTF-8 symbols, as the S4 summary does; the
 //! confirm question is still asked under `quiet`, because without it the answer is no.
 
+use crate::screen_text as tr;
 use crate::ui::{ColorFlag, Painter, Stream, Token};
 use crate::ui_summary::OutputMode;
 use crate::ui_text::{Lang, Msg};
@@ -47,8 +48,44 @@ pub fn note_msg(msg: Msg, values: &[(&str, &str)]) {
 }
 
 /// `msg` in the sink's language with `values` filled in: the text a progress line would show.
+/// The sentences of `moai update` take the run's screen language when one is decided.
 pub fn say(msg: Msg, values: &[(&str, &str)]) -> String {
-    crate::ui_text::fill(msg, LANG.with(Cell::get), values)
+    match screen_words(msg) {
+        Some(words) => words.to_string(),
+        None => crate::ui_text::fill(msg, LANG.with(Cell::get), values),
+    }
+}
+
+/// A sentence of `moai update` in the run's screen language
+/// (SPEC-20261225-update-screen-language); none of these takes a value. `None` for every other
+/// sentence, and while no screen language is decided.
+fn screen_words(msg: Msg) -> Option<&'static str> {
+    let lang = tr::run_lang()?;
+    let phrase = match msg {
+        Msg::UpdatePreview => tr::MSG_UPDATE_PREVIEW,
+        Msg::ApplyUpdate => tr::MSG_APPLY_UPDATE,
+        Msg::UpdateChecking => tr::MSG_UPDATE_CHECKING,
+        Msg::UpdatePackage => tr::MSG_UPDATE_PACKAGE,
+        Msg::UpdateLayer => tr::MSG_UPDATE_LAYER,
+        Msg::UpdateHooks => tr::MSG_UPDATE_HOOKS,
+        Msg::UpdateGitHooks => tr::MSG_UPDATE_GIT_HOOKS,
+        Msg::UpdateTidyScan => tr::MSG_UPDATE_TIDY_SCAN,
+        _ => return None,
+    };
+    Some(phrase.in_lang(lang))
+}
+
+/// The screen language of the skipped-question hint: the run's, only while stderr is a
+/// terminal. A piped stderr keeps its bytes (SPEC-20261225-update-screen-language REQ-3).
+fn hint_lang() -> Option<tr::ScreenLang> {
+    tr::run_lang().filter(|_| io::stderr().is_terminal())
+}
+
+/// The question a skipped-question hint names, in the language of that hint.
+fn hint_question(question: Msg) -> &'static str {
+    hint_lang()
+        .and_then(|_| screen_words(question))
+        .unwrap_or_else(|| crate::ui_text::text(question, crate::ui::ui_lang(Stream::Stderr)))
 }
 
 /// Installs `sink` for this thread's later [`note`] calls (tests pass a recorder), in English.
@@ -208,6 +245,21 @@ pub fn declined_question_hint(question: &str) {
     if !in_session {
         return;
     }
+    if let Some(lang) = hint_lang() {
+        // The two questions `moai update` names; another caller's words stay as given.
+        let question = match question {
+            "the model settings questions" => tr::HINT_MODEL_QUESTIONS.in_lang(lang),
+            "the per-file keep-or-replace choice for your agent files" => {
+                tr::HINT_AGENT_CHOICE.in_lang(lang)
+            }
+            other => other,
+        };
+        eprintln!(
+            "{}",
+            tr::HINT_DECLINED.fill(lang, &[("question", question)])
+        );
+        return;
+    }
     eprintln!(
         "This command skipped a question ({question}) because this Claude Code session has \
          no terminal to ask in. Run this command yourself at a terminal to answer it."
@@ -220,10 +272,7 @@ pub fn ask_terminal_screen(
     question: Msg,
 ) -> Result<bool, String> {
     if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
-        declined_question_hint(crate::ui_text::text(
-            question,
-            crate::ui::ui_lang(Stream::Stderr),
-        ));
+        declined_question_hint(hint_question(question));
         return Ok(false);
     }
     let painter = terminal_painter();
@@ -233,7 +282,7 @@ pub fn ask_terminal_screen(
         &mut io::stderr(),
         &painter,
         &screen,
-        painter.text(question),
+        screen_words(question).unwrap_or_else(|| painter.text(question)),
     )
     .map_err(|_| "could not read the answer".to_string())
 }
@@ -256,10 +305,7 @@ pub fn ask_terminal(
     question: Msg,
 ) -> Result<bool, String> {
     if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
-        declined_question_hint(crate::ui_text::text(
-            question,
-            crate::ui::ui_lang(Stream::Stderr),
-        ));
+        declined_question_hint(hint_question(question));
         return Ok(false);
     }
     let painter = terminal_painter();
@@ -269,7 +315,7 @@ pub fn ask_terminal(
         &mut io::stderr(),
         &painter,
         &preview,
-        painter.text(question),
+        screen_words(question).unwrap_or_else(|| painter.text(question)),
     )
     .map_err(|_| "could not read the answer".to_string())
 }

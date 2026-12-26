@@ -121,12 +121,14 @@ struct LaunchOpts {
     #[arg(short = 'l', long)]
     leader: bool,
     /// Start a lane: session `agent-<english name>` (a name chosen at random among the names of
-    /// the launcher's list that no other session on this machine holds),
+    /// the launcher's list that no other session on this machine holds; a numbered one such as
+    /// `agent-<english name>-2` when no listed name is free),
     /// the permission bypass unless `--permissions` is given, and the first input `/moai agent`.
     #[arg(short = 'a', long)]
     agent: bool,
     /// Session name (none by default; `-l` names it `leader-<project name>`, `-a` takes a name chosen
-    /// at random among the free `agent-<english name>`; with a role flag this name replaces those and is held on this machine the same way).
+    /// at random among the free `agent-<english name>`, or a numbered `agent-<english name>-2` when
+    /// none is free; with a role flag this name replaces those and is held on this machine the same way).
     /// `-n` is the short form of `--name`; when one run spells a name with both spellings, both
     /// must spell the same one.
     // The two spellings are collected as occurrences and collapsed by `collapsed_session_name`,
@@ -1276,8 +1278,8 @@ enum Command {
     ///
     /// Claude Code session launcher: `cc`. `-l` starts the coordination window and `-a` a lane,
     /// named `leader-<project name>` and `agent-<english name>` (no other session on this machine
-    /// holds the name), in the permission bypass with
-    /// the first input `/moai leader` or `/moai agent`. Without a role flag the session is plain
+    /// holds the name; `agent-<english name>-2` when no listed name is free), in the permission
+    /// bypass with the first input `/moai leader` or `/moai agent`. Without a role flag the session is plain
     /// and `--name` names it; the role is then entered inside it with `/moai agent` or
     /// `/moai leader`.
     Cc(HostLaunch),
@@ -1285,7 +1287,8 @@ enum Command {
     ///
     /// Claude Code on z.ai GLM: `glm` (needs ANTHROPIC_AUTH_TOKEN in the environment or a key file).
     /// `-l` starts the coordination window and `-a` a lane, named `leader-<project name>` and
-    /// `agent-<english name>` (no other session on this machine holds the name), in the permission
+    /// `agent-<english name>` (no other session on this machine holds the name;
+    /// `agent-<english name>-2` when no listed name is free), in the permission
     /// bypass with the first input `/moai leader` or
     /// `/moai agent`. Without a role flag the session is plain and `--name` names it; the role
     /// is then entered inside it with `/moai agent` or `/moai leader`.

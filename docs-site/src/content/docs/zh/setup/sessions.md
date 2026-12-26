@@ -40,7 +40,7 @@ flowchart TB
 
 ## 其他启动选项
 
-- `--name <NAME>`：会话名。默认没有；`-l` 把会话命名为 `leader-<project name>`，`-a` 从空闲的 `agent-<english name>` 中随机取一个。带角色标志时，显式给出的 `--name` 会替换这些名字，并以同样的方式在本机被持有。
+- `--name <NAME>`：会话名。默认没有；`-l` 把会话命名为 `leader-<project name>`，`-a` 从空闲的 `agent-<english name>` 中随机取一个，仅当启动器名单里的名字在本机一个都不空闲时才取 `agent-<english name>-2` 这样带编号（2 到 9）的名字，连这些名字也全都不可用时才拒绝。带角色标志时，显式给出的 `--name` 会替换这些名字，并以同样的方式在本机被持有。
 - `--permissions`：保留权限提示 — 不传任何权限标志，宿主以它自己的设置所选的模式启动。没有它时，普通启动按宿主的模式开始：`cc` 为 auto 模式，`glm` 为绕过；带角色的启动（`-l`、`-a`）则以绕过模式启动。用户设置 `launcher.role_access` 为普通启动设定 `auto`、`full` 或 `prompt`（`moai update` 会在终端里把 `auto` 或 `full` 问一次）：`moai glm` 不使用 auto 模式，所以保存的 `auto` 在那里就是绕过，带角色的启动（`-l`、`-a`）则忽略该值。
 - `--advisor [<MODEL>]`：在 Claude 宿主上为高难度推理准备的第二个模型：`fable`、`opus`、`sonnet` 或完整的 `claude-*` id，省略时为 `opus`。默认没有，带 `-a` 时也一样；设置 `launcher.advisor` 把它打开，`--no-advisor` 覆盖该设置。可能计入用量额度。
 - `--alias-model`（仅 glm）：把全部四个模型别名（`opus`、`sonnet`、`haiku`、`fable`）都对准本次启动的模型，声明 `model: opus` 的子代理也以与通道相同的模型运行。模型是 `--model`，否则是已保存的 launcher 模型，再否则是角色默认模型；`moai cc` 会拒绝。`moai update` 每次都会询问并保存为设置 `launcher.glm_alias_model`；没有该设置时沿用默认表。

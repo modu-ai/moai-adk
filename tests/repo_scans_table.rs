@@ -722,6 +722,11 @@ fn the_green_test_lock_reader_is_covered_by_its_source_table() {
 /// `.moai/specs` folder. A fixture name left in a scope only adds a run (D-2).
 const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     (
+        "tests/update_piped_bytes_cli.rs",
+        &["skills/moai", "skills/moai/workflows/update.md"],
+        "writes its own fixture package into the temporary version folder and reads the temporary home; the checked-in package is never opened",
+    ),
+    (
         "tests/path_root_direct_sites.rs",
         &[".moai/project.yaml", "skills/moai"],
         "opens the state files of the temporary project its migration tests build, and writes the skills/moai package into the temporary home of its update world; the checked-in package is never opened",

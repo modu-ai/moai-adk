@@ -9,14 +9,17 @@
 //! that share one temporary HOME; no real host starts and the real HOME is never touched.
 #![cfg(unix)]
 mod common;
+use common::CleanEnv;
+use moai_cli::session::{AGENT_NAMES, LAST_SUFFIX};
 use serde_json::Value;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// A host stub that leaves a mark, and waits for a release file when the test names one, so a
@@ -82,6 +85,8 @@ fn command(e: &Env, p: &Path, args: &[&str]) -> Command {
         .env("USERPROFILE", e.home.path())
         .env("MOAI_TEST_HOST_MARKER", p.join("host-started"))
         .env_remove("MOAI_TEST_HOST_RELEASE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
         .env("ANTHROPIC_AUTH_TOKEN", "moai-test-dummy-not-real")
         .env_remove("CLAUDE_CODE_DISABLE_ADVISOR_TOOL");
     c
@@ -229,8 +234,8 @@ fn wait_exit(mut child: Child) -> Output {
 /// this project can only be the free one, and a held `leader-<project>` refuses the second `-l`.
 /// The name the first project claimed stays its property once the launch ends
 /// (SPEC-20261210-launcher-name-ownership REQ-6, D-2: ownership is permanent, the earlier leg
-/// that let project B reuse it is replaced by this): with the other names still held B's pick
-/// is used up, and with them released B starts on a name A does not own.
+/// that let project B reuse it is replaced by this): with the other names still held B starts
+/// on a numbered name, and with them released B starts on a name A does not own.
 #[test]
 fn collision_two_projects_never_share_a_name() {
     let e = env();
@@ -247,10 +252,10 @@ fn collision_two_projects_never_share_a_name() {
     assert!(machine_live(&e, &format!("agent-{free}")).is_file());
     assert!(machine_owner(&e, &format!("agent-{free}")).is_file());
     // Project B cannot take the name A claimed though its lock is free again: the ownership
-    // record gates it (REQ-6), so with the other 47 still held B's pick is used up (REQ-7).
-    let err = refused(&run(&e, b.path(), &["glm", "-a"]));
-    assert!(err.contains("is taken on this machine"), "{err}");
-    assert!(!started(b.path()));
+    // record gates it (REQ-6), so with the other 47 still held B takes a numbered name.
+    let second = name(&run(&e, b.path(), &["glm", "-a"]));
+    assert_eq!(number_of(&second), Some(2), "{second}");
+    assert!(started(b.path()));
     // With the locks released B starts, on a name A does not own.
     drop(held);
     let taken = name(&run(&e, b.path(), &["glm", "-a"]));
@@ -267,12 +272,14 @@ fn collision_two_projects_never_share_a_name() {
     assert_eq!(name(&run(&e, b.path(), &["cc", "-l"])), leader);
 }
 
-/// AC-2 (REQ-2): with all 48 names held machine-wide, `-a` starts no host and names `--name`.
+/// AC-2 (REQ-2): with all 48 listed names held machine-wide and every numbered name owned by
+/// another project, `-a` starts no host and names `--name`.
 #[test]
 fn used_up_every_name_held_machine_wide_refuses_a_lane() {
     let e = env();
     let p = project();
     let _held = hold_all_but(&e, None);
+    own_every_round(&e);
     let err = refused(&run(&e, p.path(), &["cc", "-a"]));
     assert!(err.contains("--name"), "{err}");
     assert!(!started(p.path()));
@@ -394,19 +401,24 @@ fn plan_resumed_moves_only_a_refused_name() {
     let err =
         moai_cli::session::machine_names::plan_resumed(home, p.path(), "agent-ben", candidates)
             .unwrap_err();
-    assert!(err.contains("is taken on this machine"), "{err}");
+    assert!(err.contains("is free for this project"), "{err}");
+    assert!(err.contains("--name agent-"), "{err}");
 }
 
-/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-7): when every name of the launcher's list is
-/// owned by another project, with no live lock anywhere, the pick refuses with the used-up
-/// wording and no host starts.
+/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-7): when every name the launcher can give,
+/// listed and numbered, is owned by another project, with no live lock anywhere, the pick refuses
+/// with the used-up wording and no host starts.
 #[test]
 fn used_up_when_every_name_is_owned_by_another_project() {
     let e = env();
     let p = project();
     own_all_but(&e, None, "other-project");
+    own_every_round(&e);
     let err = refused(&run(&e, p.path(), &["cc", "-a"]));
-    assert!(err.contains("is taken on this machine"), "{err}");
+    assert!(
+        err.contains("0 are held by running sessions"),
+        "no lock is live: {err}"
+    );
     assert!(err.contains("--name"), "{err}");
     assert!(!started(p.path()));
 }
@@ -765,10 +777,11 @@ fn holder_name_without_a_held_reservation_is_picked_as_before() {
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
     assert_config_folder_line(&stderr);
-    // The session holds a card again: the only name left is skipped, so no name is left.
+    // The session holds a card again: the only listed name left is skipped, so the pick is a
+    // numbered one.
     hold_card(&e, "holder-keep", "scope-c/");
-    let err = refused(&picked(p.path()));
-    assert!(err.contains("--name"), "{err}");
+    let numbered = name(&picked(p.path()));
+    assert_eq!(number_of(&numbered), Some(2), "{numbered}");
 }
 
 /// AC-5 (REQ-12): a ledger that is no database cannot be read: the launcher picks as it does
@@ -820,4 +833,462 @@ fn holder_name_unreadable_registry_picks_as_today_and_says_so_once() {
     assert_eq!(stderr.lines().count(), 3, "{stderr}");
     assert_config_folder_line(&stderr);
     assert!(stderr.contains("session registry"), "{stderr}");
+}
+
+// ---- numbered names when no listed name is free ----
+
+/// The number of a numbered lane name, `agent-<listed name>-<k>`.
+fn number_of(lane: &str) -> Option<u32> {
+    let (listed, k) = lane.strip_prefix("agent-")?.rsplit_once('-')?;
+    AGENT_NAMES.contains(&listed).then(|| k.parse().ok())?
+}
+
+/// `agent-<name>-<k>` of the listed name at `i`.
+fn numbered(i: usize, k: u32) -> String {
+    format!("agent-{}-{k}", AGENT_NAMES[i])
+}
+
+/// Another project owns round `k` of every listed name but those at the indexes in `except`.
+fn own_round_but(e: &Env, k: u32, except: &[usize]) {
+    (0..AGENT_NAMES.len())
+        .filter(|i| !except.contains(i))
+        .for_each(|i| own_machine(e, &numbered(i, k), "other-project"));
+}
+
+/// Another project owns every numbered name the launcher can give.
+fn own_every_round(e: &Env) {
+    (2..=LAST_SUFFIX).for_each(|k| own_round_but(e, k, &[]));
+}
+
+/// The clone's own lock of `lane`, as a launcher of this clone holds it.
+fn hold_clone(p: &Path, lane: &str) -> fs::File {
+    fs::create_dir_all(clone_sessions(p)).unwrap();
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(clone_sessions(p).join(format!("{lane}.live")))
+        .unwrap();
+    f.lock().unwrap();
+    f
+}
+
+/// A registry entry of `lane` whose lease is still running.
+fn leased_entry(p: &Path, lane: &str) {
+    lane_entry(p, lane, "another-session", &[]);
+    let path = clone_sessions(p).join(format!("{lane}.json"));
+    let mut entry: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    entry["lease_until"] = serde_json::json!(4_102_444_800_i64);
+    fs::write(path, serde_json::to_vec(&entry).unwrap()).unwrap();
+}
+
+/// The names whose machine-wide lock is held right now, in name order.
+fn held_now(e: &Env) -> Vec<String> {
+    let mut held: Vec<String> = fs::read_dir(machine_dir(e))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "live") && lock_held(p))
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    held.sort();
+    held
+}
+
+/// Every file of the machine-wide names folder with its bytes and modification time.
+fn machine_files(e: &Env) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
+    fs::read_dir(machine_dir(e))
+        .unwrap()
+        .map(|f| {
+            let f = f.unwrap();
+            let modified = f.metadata().unwrap().modified().unwrap();
+            (
+                f.file_name().to_string_lossy().into_owned(),
+                (fs::read(f.path()).unwrap(), modified),
+            )
+        })
+        .collect()
+}
+
+/// Both files of `lane` in the names folder name `project`.
+fn assert_recorded(e: &Env, lane: &str, project: &str) {
+    for file in [machine_live(e, lane), machine_owner(e, lane)] {
+        let body = fs::read_to_string(&file).unwrap();
+        assert!(body.contains(&format!("project={project}\n")), "{body}");
+    }
+}
+
+/// A launcher whose host leaves `marker` and then waits for `release`.
+fn spawn_held(e: &Env, p: &Path, args: &[&str], marker: &str, release: &Path) -> Child {
+    command(e, p, args)
+        .env("MOAI_TEST_HOST_MARKER", p.join(marker))
+        .env("MOAI_TEST_HOST_RELEASE", release)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Waits until the host of `child` runs; a launcher that ends first fails with what it said.
+fn wait_host(child: &mut Child, marker: &Path) {
+    let start = Instant::now();
+    while !marker.exists() {
+        if let Some(status) = child.try_wait().unwrap() {
+            let mut said = String::new();
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut said)
+                .unwrap();
+            panic!("the launcher ended ({status}) before its host started: {said}");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "{} never appeared",
+            marker.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `moai session-register <args>` in the project as the host session `session`: its `result`.
+fn session_register(e: &Env, p: &Path, session: &str, args: &[&str]) -> Value {
+    let out = Command::new(crate::common::MOAI_BIN)
+        .arg("session-register")
+        .args(args)
+        .current_dir(p)
+        .clean_env()
+        .env("HOME", e.home.path())
+        .env("PATH", common::git::path_env())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("CLAUDE_CODE_SESSION_ID", session)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], true, "{v}");
+    v["result"].clone()
+}
+
+/// With every listed name unusable for a reason of each kind (another project's ownership,
+/// machine-wide locks, locks of this clone), `-a` starts on a second-round name that carries the
+/// machine-wide lock file and the ownership record of this project; a second-round name this
+/// clone holds, by lock or by a running lease, is skipped.
+#[test]
+fn numbered_name_when_every_listed_name_is_taken() {
+    for cli in ["cc", "glm"] {
+        let e = env();
+        let p = project();
+        own_all_but(&e, None, "other-project");
+        let lane = name(&run(&e, p.path(), &[cli, "-a"]));
+        assert_eq!(number_of(&lane), Some(2), "{cli}: {lane}");
+        assert!(started(p.path()));
+        assert_recorded(&e, &lane, &moai_cli::session::project_name(p.path()));
+    }
+    // Machine-wide locks.
+    let e = env();
+    let p = project();
+    let _held = hold_all_but(&e, None);
+    let lane = name(&run(&e, p.path(), &["cc", "-a"]));
+    assert_eq!(number_of(&lane), Some(2), "{lane}");
+    // Locks of this clone.
+    let e = env();
+    let p = project();
+    let _held: Vec<fs::File> = AGENT_NAMES
+        .iter()
+        .map(|n| hold_clone(p.path(), &format!("agent-{n}")))
+        .collect();
+    let lane = name(&run(&e, p.path(), &["cc", "-a"]));
+    assert_eq!(number_of(&lane), Some(2), "{lane}");
+    // Three second-round names are left to this project; one is locked here, one is leased.
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    own_round_but(&e, 2, &[3, 17, 30]);
+    let _locked = hold_clone(p.path(), &numbered(3, 2));
+    leased_entry(p.path(), &numbered(17, 2));
+    for _ in 0..5 {
+        let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+        assert_eq!(name(&out), numbered(30, 2));
+    }
+    assert_eq!(name(&run(&e, p.path(), &["cc", "-a"])), numbered(30, 2));
+}
+
+/// The last round is still given: with one name of round [`LAST_SUFFIX`] left, `-a` takes it.
+#[test]
+fn the_last_numbered_round_is_still_given() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    (2..LAST_SUFFIX).for_each(|k| own_round_but(&e, k, &[]));
+    own_round_but(&e, LAST_SUFFIX, &[21]);
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a"])),
+        numbered(21, LAST_SUFFIX)
+    );
+}
+
+/// A registry folder that cannot be scanned (a link) leaves the listed names; with no listed name
+/// left, the launch is refused with what stops the scan.
+#[test]
+fn an_unscannable_registry_leaves_only_the_listed_names() {
+    let e = env();
+    let p = project();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let sessions = clone_sessions(p.path());
+    fs::create_dir_all(sessions.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), &sessions).unwrap();
+    let lane = name(&run(&e, p.path(), &["cc", "-a", "--dry-run"]));
+    let listed = lane.strip_prefix("agent-").unwrap_or_default();
+    assert!(AGENT_NAMES.contains(&listed), "{lane}");
+    let _held: Vec<fs::File> = AGENT_NAMES
+        .iter()
+        .map(|n| hold_clone(p.path(), &format!("agent-{n}")))
+        .collect();
+    let err = refused(&run(&e, p.path(), &["cc", "-a", "--dry-run"]));
+    assert!(err.contains("symlink"), "{err}");
+}
+
+/// Two launches at once, with one second-round name left, get two different numbered names, each
+/// with its own machine-wide lock while its host runs.
+#[test]
+fn two_launches_at_once_get_two_numbered_names() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    own_round_but(&e, 2, &[9]);
+    let release = p.path().join("release");
+    let mut first = spawn_held(&e, p.path(), &["cc", "-a"], "first-started", &release);
+    let mut second = spawn_held(&e, p.path(), &["cc", "-a"], "second-started", &release);
+    wait_host(&mut first, &p.path().join("first-started"));
+    wait_host(&mut second, &p.path().join("second-started"));
+    let held = held_now(&e);
+    assert_eq!(held.len(), 2, "both machine-wide locks are held: {held:?}");
+    fs::write(&release, "go").unwrap();
+    let mut lanes = [name(&wait_exit(first)), name(&wait_exit(second))];
+    lanes.sort();
+    assert_eq!(lanes.to_vec(), held);
+    assert!(lanes.contains(&numbered(9, 2)), "{lanes:?}");
+    assert!(
+        lanes.iter().any(|l| number_of(l) == Some(3)),
+        "the other takes the third round: {lanes:?}"
+    );
+    let project = moai_cli::session::project_name(p.path());
+    for lane in &lanes {
+        assert_recorded(&e, lane, &project);
+    }
+}
+
+/// A numbered name another project owns is not used, and its record keeps its bytes.
+#[test]
+fn a_foreign_owned_numbered_name_is_never_used() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    own_round_but(&e, 2, &[]);
+    let before = machine_files(&e);
+    let lane = name(&run(&e, p.path(), &["cc", "-a"]));
+    assert_eq!(number_of(&lane), Some(3), "{lane}");
+    let after = machine_files(&e);
+    for (file, kept) in &before {
+        assert_eq!(after.get(file), Some(kept), "{file}");
+    }
+}
+
+/// A free listed name comes before any numbered one, and a name the caller gives stays as given.
+#[test]
+fn a_listed_name_is_preferred_over_numbered_ones() {
+    let e = env();
+    let p = project();
+    let free = AGENT_NAMES[13];
+    own_all_but(&e, Some(free), "other-project");
+    for _ in 0..3 {
+        let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+        assert_eq!(name(&out), format!("agent-{free}"));
+    }
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a"])),
+        format!("agent-{free}")
+    );
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a", "--name", "agent-x"])),
+        "agent-x"
+    );
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a", "-r", "agent-adam-2"])),
+        "agent-adam-2"
+    );
+    // The library's order with exactly one listed name free in this clone: that name first and
+    // every numbered one after it, whatever the seed.
+    let clone = project();
+    let _held: Vec<fs::File> = AGENT_NAMES
+        .iter()
+        .filter(|n| **n != free)
+        .map(|n| hold_clone(clone.path(), &format!("agent-{n}")))
+        .collect();
+    for _ in 0..5 {
+        let candidates = moai_cli::session::agent_candidates(clone.path(), 0).unwrap();
+        assert_eq!(candidates[0], format!("agent-{free}"), "{candidates:?}");
+        assert!(candidates.len() > 1, "{candidates:?}");
+        assert!(
+            candidates[1..].iter().all(|n| number_of(n).is_some()),
+            "{candidates:?}"
+        );
+    }
+}
+
+/// A resume by session id whose recorded name another project owns moves to a numbered name when
+/// no listed name is free, and the registry entry follows.
+#[test]
+fn a_refused_resumed_name_moves_to_a_numbered_one() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    let session = "22222222-2222-4222-8222-222222222222";
+    lane_entry(p.path(), "agent-adam", session, &[]);
+    let out = run(&e, p.path(), &["cc", "-a", "-r", session]);
+    let lane = name(&out);
+    assert_eq!(number_of(&lane), Some(2), "{lane}");
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let moved = format!("agent-adam is held by project other-project; resuming as {lane}");
+    assert!(stderr.contains(&moved), "{stderr}");
+    let sessions = clone_sessions(p.path());
+    assert!(!sessions.join("agent-adam.json").exists());
+    assert!(sessions.join(format!("{lane}.json")).is_file());
+}
+
+/// When no name is left the refusal counts the names running sessions hold apart from the names
+/// that are only bound to another project, and shows a `--name` that works.
+#[test]
+fn the_refusal_counts_live_and_bound_names_and_shows_a_usable_name() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, Some(AGENT_NAMES[5]), "other-project");
+    own_round_but(&e, 2, &[7]);
+    (3..=LAST_SUFFIX).for_each(|k| own_round_but(&e, k, &[]));
+    // Running sessions: two names with no ownership record, two beside another project's.
+    let live = [
+        format!("agent-{}", AGENT_NAMES[5]),
+        format!("agent-{}", AGENT_NAMES[6]),
+        numbered(7, 2),
+        numbered(8, 2),
+    ];
+    let _held: Vec<fs::File> = live
+        .iter()
+        .map(|lane| hold_machine(&e, lane, "other-project"))
+        .collect();
+    // A name whose lock file cannot be judged (a folder in its place) is in neither count.
+    fs::create_dir_all(machine_live(&e, &numbered(9, 2))).unwrap();
+    // The first name above the numbered rounds is bound too, so the example is the one after.
+    own_machine(&e, &numbered(0, LAST_SUFFIX + 1), "other-project");
+    let total = AGENT_NAMES.len() * LAST_SUFFIX as usize;
+    let err = refused(&run(&e, p.path(), &["cc", "-a"]));
+    assert!(!started(p.path()));
+    let expected = format!(
+        "none of the launcher's {total} names is free for this project on this machine: {} are held by running sessions and {} belong to other projects;",
+        live.len(),
+        total - live.len() - 1
+    );
+    assert!(err.contains(&expected), "{expected}: {err}");
+    assert!(!err.contains("SPEC") && !err.contains("C-"), "{err}");
+    let example = offered_name(&err);
+    assert_eq!(example, numbered(0, LAST_SUFFIX + 2), "{err}");
+    let out = run(&e, p.path(), &["cc", "-a", "--name", example]);
+    assert_eq!(name(&out), example);
+    assert!(started(p.path()));
+}
+
+/// The `--name` a refusal offers.
+fn offered_name(err: &str) -> &str {
+    err.split("--name ")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next())
+        .unwrap_or_else(|| panic!("no --name example: {err}"))
+}
+
+/// The refusal's `--name` example is usable in this clone too: a candidate this clone holds by a
+/// running lease, by a lock, or by a lock that cannot be read is passed over.
+#[test]
+fn the_name_example_skips_a_name_this_clone_holds() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    own_every_round(&e);
+    let offered = || offered_name(&refused(&run(&e, p.path(), &["cc", "-a"]))).to_string();
+    leased_entry(p.path(), &numbered(0, LAST_SUFFIX + 1));
+    assert_eq!(offered(), numbered(0, LAST_SUFFIX + 2));
+    let _locked = hold_clone(p.path(), &numbered(0, LAST_SUFFIX + 2));
+    assert_eq!(offered(), numbered(0, LAST_SUFFIX + 3));
+    let unreadable = format!("{}.live", numbered(0, LAST_SUFFIX + 3));
+    fs::create_dir_all(clone_sessions(p.path()).join(unreadable)).unwrap();
+    let example = offered();
+    assert_eq!(example, numbered(0, LAST_SUFFIX + 4));
+    let out = run(&e, p.path(), &["cc", "-a", "--name", &example]);
+    assert_eq!(name(&out), example);
+}
+
+/// A numbered name is a lane name like any other: it registers, passes the leader's lane check,
+/// renews, and is kept by a resume by name and by session id.
+#[test]
+fn a_numbered_name_registers_lane_checks_and_resumes() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    let release = p.path().join("release");
+    let mut child = spawn_held(&e, p.path(), &["cc", "-a"], "host-started", &release);
+    wait_host(&mut child, &p.path().join("host-started"));
+    let held = held_now(&e);
+    assert_eq!(held.len(), 1, "{held:?}");
+    let lane = held[0].as_str();
+    assert_eq!(number_of(lane), Some(2), "{lane}");
+    let session = "11111111-1111-4111-8111-111111111111";
+    let register = [".", "--name", lane, "--mode", "agent"];
+    let first = session_register(&e, p.path(), session, &register);
+    let instance = first["instance"].as_str().unwrap().to_string();
+    let check = session_register(&e, p.path(), session, &["--lane-check", lane]);
+    assert_eq!(check["status"], "lane", "{check}");
+    let mut renew = register.to_vec();
+    renew.extend(["--instance", &instance]);
+    session_register(&e, p.path(), session, &renew);
+    fs::write(&release, "go").unwrap();
+    assert_eq!(name(&wait_exit(child)), lane);
+    assert_eq!(name(&run(&e, p.path(), &["cc", "-a", "-r", lane])), lane);
+    assert_eq!(name(&run(&e, p.path(), &["cc", "-a", "-r", session])), lane);
+}
+
+/// A numbered pick changes no file that is already there: a dry run changes nothing and makes no
+/// sessions folder, and a real launch adds only the two files of its own name.
+#[test]
+fn a_numbered_pick_leaves_existing_files_untouched() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    // The lock file an ended session left behind, body and all.
+    fs::write(
+        machine_live(&e, "agent-adam"),
+        "name=agent-adam\nproject=other-project\npid=4242\ntime=1700000000\n",
+    )
+    .unwrap();
+    let before = machine_files(&e);
+    let preview = name(&run(&e, p.path(), &["cc", "-a", "--dry-run"]));
+    assert_eq!(number_of(&preview), Some(2), "{preview}");
+    assert_eq!(machine_files(&e), before);
+    assert!(!clone_sessions(p.path()).exists());
+    let lane = name(&run(&e, p.path(), &["cc", "-a"]));
+    let after = machine_files(&e);
+    for (file, kept) in &before {
+        assert_eq!(after.get(file), Some(kept), "{file}");
+    }
+    let added: Vec<&String> = after.keys().filter(|f| !before.contains_key(*f)).collect();
+    assert_eq!(
+        added,
+        [&format!("{lane}.live"), &format!("{lane}.owner")],
+        "{lane}"
+    );
 }

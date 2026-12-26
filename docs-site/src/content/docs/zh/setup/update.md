@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，替换冲突的文件，恢复停在 pending 的宿主，并让落后的项目赶上进度。
 sidebar:
   order: 4
-source_blob: "2c248259c1f53be7e687f98e3101b661c297e8c4"
+source_blob: "cf8e030828693edbcc040b9fe912ca03e229dab5"
 ---
 
 `moai update` 用随这个二进制文件一起安装的包更新 MoAI：它预览将要写入的内容，询问一次，只有回答"是"才写入。当有事情只做了一半 — **宿主**（这台机器上的 Claude Code 安装）停在 pending、文件处于冲突、项目的已应用文件落后于已安装的构建 — 本页对每种情况都有修法，并附上命令。
@@ -17,13 +17,30 @@ flowchart TD
 
 ## 更新
 
-`moai update` 从随这个二进制文件一起提供的包中，安装宿主需要的副本：`moai` 技能（Claude Code 加载以运行工作流的指令包）、基础代理，以及宿主设置文件里 MoAI 的受管小节。它显示检查了什么、会改变什么、接下来做什么，然后询问一次；只有回答"是"才写入。无法询问的运行改为传入预览的 digest：`moai update --confirm <plan-digest>`。在终端里输出的是易读的摘要；管道得到的是 JSON 信封，`--json` 让终端里也输出信封。当一切都已安装且是最新时，它会这样说明。
+`moai update` 从随这个二进制文件一起提供的包中，安装宿主需要的副本：`moai` 技能（Claude Code 加载以运行工作流的指令包）、基础代理，以及宿主设置文件里 MoAI 的受管小节。它显示检查了什么、会改变什么、接下来做什么，然后询问一次；只有回答"是"才写入。无法询问的运行改为传入预览的 digest：`moai update --confirm <plan-digest>`。在终端里输出的是用[界面语言](#界面语言)写的易读摘要；管道得到的是 JSON 信封，`--json` 让终端里也输出信封。当一切都已安装且是最新时，它会这样说明。
 
 `moai update` 不会下载 `moai` 二进制文件。要升级到新发行版，请再运行一次[安装脚本](/zh/start/install/)，然后运行 `moai update`。
 
 两条边界：`moai update` 刷新的是宿主副本，不是项目的已应用文件（落后的项目在下文有自己的一节）；它重写已安装的钩子集，但绝不在这类钩子原本不存在的地方安装钩子 — 想要钩子的项目先运行 `hooks-plan` 和 `hooks-apply`（见 [宿主设置](/zh/setup/host-settings/)）。
 
 Go 时代的清理项跟在各自的确认选项后面：归档 Go 遗留文件（`--confirm-cleanup`）、让 Go 的 `~/.moai` 条目退役（`--confirm-home`）、整理步骤（`--confirm-tidy`）、把 `moai` 名称脚本切换到这个构建（`--confirm-switch`）、替换 Go 世代的 git 钩子（`--confirm-git-hooks`），以及把 PATH 上第一个的 v3 `moai` 挪到一边（`--confirm-go-aside <token>`，它单独运行）。没有 `--confirm` 时，每一项都仍只是预览。它们属于[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/)。
+
+## 界面语言
+
+`moai update` 的界面和 `moai config models --ask` 的提问，每次运行只用一种界面语言显示。支持韩语（`ko`）、英语（`en`）、日语（`ja`）和中文（`zh`）。按下面的顺序，第一个有值的来源决定语言：
+
+1. `MOAI_LANG`
+2. 项目 `.moai/project.yaml` 中的 `language.user_chat`
+3. 主目录中记录的对话语言
+4. 区域设置变量 `LC_ALL`、`LC_MESSAGES`、`LANG`（按此顺序）
+
+任何地方都没有值时使用英语。指向其他语言的值同样使用英语，并且不再查看后面的来源：`MOAI_LANG=fr` 时，即使项目设置为 `ko` 也是英语。只为某一次运行指定语言时，这样写：
+
+```sh
+MOAI_LANG=zh moai update
+```
+
+错误消息和失败原因保持英语，`--help` 和 `--json` 的输出也是英语。输出到管道（非终端）的内容和静默输出（`MOAI_OUTPUT=quiet`）不随语言变化。
 
 ## 当文件处于冲突
 
@@ -49,7 +66,7 @@ MoAI 在项目的 generation manifest 里记录最后一次应用项目文件的
 
 ## 结束提示
 
-在终端里，技能和代理就位后结束的安装，以及以"已是最新"或"全部应用完成"结束的 `moai update`，都会以四行收尾：官方文档在哪里（https://adk.mo.ai.kr），以及请求 GitHub star（https://github.com/modu-ai/moai-adk）。这两句话在你的语言是韩语、日语或中文时用该语言显示，否则用英语。失败、被拒绝或还有事情没做完的运行不显示它们，管道输出和 `--json` 输出也不显示。显示它们不发网络请求，也不写文件。
+在终端里，技能和代理就位后结束的安装，以及以"已是最新"或"全部应用完成"结束的 `moai update`，都会以四行收尾：官方文档在哪里（https://adk.mo.ai.kr），以及请求 GitHub star（https://github.com/modu-ai/moai-adk）。这两句话用韩语、日语、中文或英语显示，语言按与[界面语言](#界面语言)相同的顺序决定。失败、被拒绝或还有事情没做完的运行不显示它们，管道输出和 `--json` 输出也不显示。显示它们不发网络请求，也不写文件。
 
 ## MoAI 安装在哪里
 

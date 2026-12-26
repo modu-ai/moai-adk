@@ -12,9 +12,11 @@
 //! REQ-5). No release of an ownership record exists yet.
 //!
 //! A probe (`--dry-run`) asks for a shared lock and lets go at once: it creates no folder, no file
-//! and no lock. The lock files stay (R-5 of the SPEC): at most the names of the launcher's list
-//! plus one leader file per project name — each claimed name now holds its `.live` lock and its
-//! `.owner` record, two files per name (SPEC-20261210-launcher-name-ownership REQ-4).
+//! and no lock. The lock files stay (R-5 of the SPEC), one set per name ever claimed: the names
+//! the launcher can give (its list, and the numbered forms of each up to
+//! [`LAST_SUFFIX`](super::LAST_SUFFIX)), one leader name per project name and the names a person
+//! gave beside a role flag. Each claimed name holds its `.live` lock and its `.owner` record, two
+//! files per name (SPEC-20261210-launcher-name-ownership REQ-4).
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -27,11 +29,14 @@ const FOLDER: &str = "session-names";
 pub enum Refusal {
     /// Another launcher holds the name, or the ownership record names another project, or the
     /// lock cannot be judged: the project that holds or owns it, when that could be read, with
-    /// the process id and the start time the lock body names.
+    /// the process id and the start time the lock body names. `live_file` is the name's `.live`
+    /// file, for a caller that asks whether a session holds it; `None` when the name's files
+    /// cannot be judged.
     Held {
         project: Option<String>,
         pid: Option<String>,
         time: Option<u64>,
+        live_file: Option<PathBuf>,
     },
     /// The folder or the lock file cannot be used: the reason.
     Unusable(String),
@@ -149,6 +154,7 @@ pub fn claim(home: &Path, name: &str, project: &str) -> Result<Claim, Refusal> {
                 project: holder_project(&path),
                 pid,
                 time,
+                live_file: Some(path.clone()),
             });
         }
         Err(fs::TryLockError::Error(_)) => return Err(unusable()),
@@ -164,6 +170,7 @@ pub fn claim(home: &Path, name: &str, project: &str) -> Result<Claim, Refusal> {
             project: Some(other),
             pid,
             time,
+            live_file: Some(path.clone()),
         });
     }
     // An absent, empty or same-project record is written or refreshed, with the same time the
@@ -207,6 +214,7 @@ pub fn probe(home: &Path, name: &str, project: &str) -> Result<(), Refusal> {
         project: None,
         pid: None,
         time: None,
+        live_file: None,
     };
     if super::refuse_unless_regular(&path).is_err() {
         return Err(taken());
@@ -228,6 +236,7 @@ pub fn probe(home: &Path, name: &str, project: &str) -> Result<(), Refusal> {
             project: foreign,
             pid,
             time,
+            live_file: owner_guard.is_ok().then_some(path),
         });
     }
     let file = match OpenOptions::new().read(true).open(&path) {
@@ -243,6 +252,7 @@ pub fn probe(home: &Path, name: &str, project: &str) -> Result<(), Refusal> {
                 project: holder_project(&path),
                 pid,
                 time,
+                live_file: Some(path),
             })
         }
         Err(fs::TryLockError::Error(_)) => Err(taken()),
@@ -295,10 +305,60 @@ pub fn held_message(
     )
 }
 
-/// The text of a launcher list used up machine-wide (REQ-2).
-pub fn used_up_message(count: usize) -> String {
+/// How many numbers above [`LAST_SUFFIX`](super::LAST_SUFFIX) the refusal tries for its
+/// `--name` example.
+const EXAMPLE_TRIES: u32 = 100;
+
+/// Where a probed name counts in [`used_up_message`]: `Some(true)` when a running session holds
+/// its `.live` lock, `Some(false)` when it is only bound to another project, `None` when it is
+/// free or its files cannot be judged. Only the message asks this, since asking takes a shared
+/// lock that [`probe`] does not take on a name another project owns.
+fn held_by_a_session(probed: Result<(), Refusal>) -> Option<bool> {
+    let Err(Refusal::Held {
+        project,
+        live_file: Some(file),
+        ..
+    }) = probed
+    else {
+        return None;
+    };
+    match super::live_lock_held(&file) {
+        Ok(true) => Some(true),
+        Ok(false) => project.map(|_| false),
+        Err(_) => None,
+    }
+}
+
+/// The text of a pick with no name left (REQ-2). Every name the launcher can give is probed now:
+/// the names running sessions hold are counted apart from those only bound to another project.
+/// The `--name` shown passes [`probe`] and is free in the clone at `here`; a registry that cannot
+/// be scanned leaves the example to [`probe`] alone.
+pub fn used_up_message(home: &Path, here: &Path, project: &str) -> String {
+    let listed = super::AGENT_NAMES.iter().map(|n| format!("agent-{n}"));
+    let numbered = (2..=super::LAST_SUFFIX).flat_map(|k| {
+        super::AGENT_NAMES
+            .iter()
+            .map(move |n| format!("agent-{n}-{k}"))
+    });
+    let (mut total, mut live, mut bound) = (0, 0, 0);
+    for name in listed.chain(numbered) {
+        total += 1;
+        match held_by_a_session(probe(home, &name, project)) {
+            Some(true) => live += 1,
+            Some(false) => bound += 1,
+            None => {}
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let taken_here = super::names_taken_here(here, now).unwrap_or_default();
+    let example = (super::LAST_SUFFIX + 1..=super::LAST_SUFFIX + EXAMPLE_TRIES)
+        .map(|k| format!("agent-{}-{k}", super::AGENT_NAMES[0]))
+        .find(|name| !taken_here.contains(name) && probe(home, name, project).is_ok())
+        .unwrap_or_else(|| "<name>".to_string());
     format!(
-        "every name of the launcher's list ({count} names) is taken on this machine: name this session with `--name <name>`"
+        "none of the launcher's {total} names is free for this project on this machine: {live} are held by running sessions and {bound} belong to other projects; name this session with `--name {example}`"
     )
 }
 
@@ -311,9 +371,9 @@ pub struct Plan {
 
 fn refusal_text(name: &str, why: Refusal) -> String {
     match why {
-        Refusal::Held { project, pid, time } => {
-            held_message(name, project.as_deref(), pid.as_deref(), time)
-        }
+        Refusal::Held {
+            project, pid, time, ..
+        } => held_message(name, project.as_deref(), pid.as_deref(), time),
         Refusal::Unusable(reason) => reason,
     }
 }
@@ -355,7 +415,7 @@ pub fn without_holder_names(here: &Path, candidates: Vec<String>) -> Result<Vec<
         .collect();
     if free.is_empty() && count > 0 {
         return Err(format!(
-            "every name of the launcher's list ({count} names) belongs to a lane that holds a card: name this session with `--name <name>`"
+            "every name the launcher can give ({count} names) belongs to a lane that holds a card: name this session with `--name <name>`"
         ));
     }
     Ok(free)
@@ -366,7 +426,6 @@ pub fn without_holder_names(here: &Path, candidates: Vec<String>) -> Result<Vec<
 /// ones after it are kept for a race at the claim (REQ-1, REQ-2).
 pub fn plan_lane(home: &Path, here: &Path, candidates: Vec<String>) -> Result<Plan, String> {
     let project = super::project_name(here);
-    let count = candidates.len();
     let mut free: Vec<String> = Vec::new();
     for name in candidates {
         match probe(home, &name, &project) {
@@ -376,7 +435,7 @@ pub fn plan_lane(home: &Path, here: &Path, candidates: Vec<String>) -> Result<Pl
         }
     }
     if free.is_empty() {
-        return Err(used_up_message(count));
+        return Err(used_up_message(home, here, &project));
     }
     let name = free.remove(0);
     Ok(Plan {

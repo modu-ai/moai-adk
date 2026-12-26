@@ -1698,22 +1698,48 @@ mod resume_pick {
             );
         }
 
-        /// AC-5 (REQ-2): with no free name the launch is refused with the used-up message and
-        /// starts nothing; the registry keeps the old name.
+        /// AC-5 (REQ-2): with no free listed name the resume moves to a numbered name of the
+        /// second round.
+        #[test]
+        fn no_free_listed_name_resumes_under_a_numbered_name() {
+            let f = ended_lane("numberedproj");
+            owned_by_another_project(&f, OLD);
+            for n in moai_cli::session::AGENT_NAMES {
+                owned_by_another_project(&f, &format!("agent-{n}"));
+            }
+            let out = f.launch(&["cc", "-a"]).output().unwrap();
+            let new = assert_resumed_under_new_name(&f, &out);
+            let listed = new
+                .strip_prefix("agent-")
+                .and_then(|rest| rest.strip_suffix("-2"));
+            assert!(
+                listed.is_some_and(|n| moai_cli::session::AGENT_NAMES.contains(&n)),
+                "a numbered name: {new}"
+            );
+            assert_eq!(registry_name(&f).as_deref(), Some(new.as_str()));
+            assert_reservation_stays(&f);
+        }
+
+        /// AC-5 (REQ-2): with no free name, listed or numbered, the launch is refused with the
+        /// used-up message and starts nothing; the registry keeps the old name.
         #[test]
         fn no_free_name_refuses_and_starts_nothing() {
             let f = ended_lane("fullproj");
             owned_by_another_project(&f, OLD);
             for n in moai_cli::session::AGENT_NAMES {
                 owned_by_another_project(&f, &format!("agent-{n}"));
+                for k in 2..=moai_cli::session::LAST_SUFFIX {
+                    owned_by_another_project(&f, &format!("agent-{n}-{k}"));
+                }
             }
             let out = f.launch(&["cc", "-a"]).output().unwrap();
             assert_ne!(out.status.code(), Some(0), "{}", text(&out));
             assert!(
-                text(&out).contains("names) is taken"),
+                text(&out).contains("is free for this project"),
                 "the used-up message: {}",
                 text(&out)
             );
+            assert!(text(&out).contains("--name"), "{}", text(&out));
             assert!(!f.args_log.exists(), "nothing was started");
             assert_eq!(registry_name(&f).as_deref(), Some(OLD));
         }

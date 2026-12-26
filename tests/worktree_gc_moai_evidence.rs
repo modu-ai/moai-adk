@@ -1218,3 +1218,432 @@ fn lane_notes_with_a_link_a_nested_clone_or_an_unmerged_head_stay_skipped() {
         "{plan}"
     );
 }
+
+// ---- SPEC-20261222-worktree-remove-merged-records: the records a merged worktree still holds are
+// moved to the reports folder, then the worktree is removed
+
+/// `(name, head12, base12)` of a landed worktree: what its receipt folder and summary name.
+fn landed_heads(fx: &Fx, name: &str) -> (PathBuf, String, String) {
+    let wt = fx.landed(name);
+    let head = git(&wt, &["rev-parse", "HEAD"]);
+    let base = git(&wt, &["rev-parse", "HEAD~1"]);
+    (wt, head[..12].to_string(), base[..12].to_string())
+}
+
+/// The destination of the moved entry `rel` of the worktree `name`.
+fn moved(fx: &Fx, name: &str, rel: &str) -> PathBuf {
+    fx.reports().join("worktree-evidence").join(name).join(rel)
+}
+
+fn move_sources(e: &Value) -> Vec<String> {
+    e["evidence_moves"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no evidence_moves: {e}"))
+        .iter()
+        .map(|m| m["source"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn assert_kept(plan: &Value, wt: &Path) {
+    let e = entry(plan, wt);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(
+        reasons(e).contains(&"ignored_files_outside_build_output".to_string()),
+        "{e}"
+    );
+    assert!(e["evidence_moves"].is_null(), "{e}");
+}
+
+fn link(to: &str, at: &Path) {
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(to, at).unwrap();
+}
+
+mod receipt_forms {
+    use super::*;
+
+    /// A landed worktree with today's receipt, `summary` replacing its summary tail and `extra`
+    /// written into the receipt folder. Returns the worktree and the folder's relative path.
+    fn receipt(fx: &Fx, name: &str, tail: &str, extra: &[&str]) -> (PathBuf, String) {
+        let (wt, head12, base12) = landed_heads(fx, name);
+        fx.receipt_folder(&wt, &head12, &base12);
+        let rel = format!("target/check-affected-{head12}");
+        if !tail.is_empty() {
+            let line = receipt_line(&base12, &head12);
+            write(
+                &wt.join(&rel).join("summary.txt"),
+                &format!("{}{tail}\n", line.trim_end()),
+            );
+        }
+        for file in extra {
+            write(&wt.join(&rel).join(file), "record\n");
+        }
+        (wt, rel)
+    }
+
+    // SPEC-20261222-worktree-remove-merged-records AC-1 (REQ-1, REQ-2)
+    #[test]
+    fn receipt_forms_of_each_new_shape_are_moved_and_the_worktree_removed() {
+        let fx = fixture();
+        let cases: [(&str, &str, &[&str]); 6] = [
+            ("art", "", &["actions-artifacts/run/card-check/summary.txt"]),
+            ("osart", "", &["os-artifacts/os-windows-head/05-test.log"]),
+            ("merged", "", &["merged-01.log"]),
+            ("label", "", &["05-bash_n_tools_local-rc1.sh.log"]),
+            ("reused", " reused_of=/t/out", &[]),
+            ("waited", " reused_of=/t/out reuse_wait=3", &[]),
+        ];
+        let made: Vec<(PathBuf, String)> = cases
+            .iter()
+            .map(|(name, tail, extra)| receipt(&fx, name, tail, extra))
+            .collect();
+        for (wt, _) in &made {
+            age(wt, 30);
+        }
+
+        let plan = fx.plan();
+        for (wt, rel) in &made {
+            let e = entry(&plan, wt);
+            assert_eq!(e["action"], json!("remove"), "{e}");
+            assert_eq!(e["evidence_kinds"], json!(["check_affected"]), "{e}");
+            assert_eq!(move_sources(e), std::slice::from_ref(rel), "{e}");
+        }
+        let applied = fx.apply(&plan, "empty");
+        assert_eq!(applied["ok"], json!(true), "{applied}");
+        for ((name, _, extra), (wt, rel)) in cases.iter().zip(&made) {
+            let dest = moved(&fx, name, rel);
+            assert!(dest.join("summary.txt").is_file(), "{name}: {applied}");
+            for file in *extra {
+                assert_eq!(
+                    fs::read_to_string(dest.join(file))
+                        .unwrap_or_else(|e| panic!("{name} {file}: {e}: {applied}")),
+                    "record\n"
+                );
+            }
+            assert!(!wt.exists(), "{name} stayed: {applied}");
+        }
+    }
+
+    // AC-1 (REQ-3)
+    #[test]
+    fn receipt_forms_with_a_link_a_git_entry_or_an_unnamed_entry_stay() {
+        let fx = fixture();
+        let (linked, rel) = receipt(&fx, "linked", "", &["actions-artifacts/a.txt"]);
+        link(
+            "../../../a.txt",
+            &linked.join(&rel).join("actions-artifacts/away"),
+        );
+        let (stand_in, rel) = receipt(&fx, "stand-in", "", &["merged-01.log"]);
+        link(
+            "../../../a.txt",
+            &stand_in.join(&rel).join("windows-stand-ins/cc"),
+        );
+        let (cloned, _) = receipt(&fx, "cloned", "", &["os-artifacts/side/.git/HEAD"]);
+        let (link_log, rel) = receipt(&fx, "link-log", "", &[]);
+        link("../../a.txt", &link_log.join(&rel).join("merged-02.log"));
+        let (unnamed, _) = receipt(&fx, "unnamed", "", &["merged-01.log", "local-check.log"]);
+        let (short, _) = receipt(&fx, "short", "", &["merged-1.log"]);
+        let (flat, _) = receipt(&fx, "flat", "", &["actions-artifacts"]);
+        let (other_word, _) = receipt(&fx, "other-word", " reused_of=/t/out extra=1", &[]);
+        let (two_results, _) = receipt(&fx, "two-results", " result=FAIL reused_of=/t/out", &[]);
+        let all = [
+            linked,
+            stand_in,
+            cloned,
+            link_log,
+            unnamed,
+            short,
+            flat,
+            other_word,
+            two_results,
+        ];
+        for wt in &all {
+            age(wt, 30);
+        }
+
+        let plan = fx.plan();
+        for wt in &all {
+            assert_kept(&plan, wt);
+        }
+    }
+
+    // AC-1 (REQ-4): beside disposable files a new form is moved, never dropped with them.
+    #[test]
+    fn receipt_forms_beside_disposable_files_are_moved_not_deleted() {
+        let fx = fixture();
+        let (art, art_rel) = receipt(&fx, "mixed-art", "", &["actions-artifacts/a.txt"]);
+        let (reused, reused_rel) = receipt(&fx, "mixed-reused", " reused_of=/t/out", &[]);
+        for wt in [&art, &reused] {
+            let cache = wt.join("target/flycheck0/stderr");
+            write(&cache, "cache\n");
+            // The disposable file is dated too: the recent-change guard reads it, `age` does not.
+            let month_ago = SystemTime::now() - Duration::from_secs(30 * 86_400);
+            fs::File::open(&cache)
+                .unwrap()
+                .set_modified(month_ago)
+                .unwrap();
+            age(wt, 30);
+        }
+
+        let plan = fx.plan();
+        for (wt, rel) in [(&art, &art_rel), (&reused, &reused_rel)] {
+            let e = entry(&plan, wt);
+            assert_eq!(e["action"], json!("remove"), "{e}");
+            assert_eq!(move_sources(e), std::slice::from_ref(rel), "{e}");
+            assert_eq!(e["disposable_rules"], json!(["flycheck_cache"]), "{e}");
+        }
+        let applied = fx.apply(&plan, "empty");
+        assert_eq!(applied["ok"], json!(true), "{applied}");
+        for (name, wt, rel) in [
+            ("mixed-art", &art, &art_rel),
+            ("mixed-reused", &reused, &reused_rel),
+        ] {
+            assert!(
+                moved(&fx, name, rel).join("summary.txt").is_file(),
+                "{applied}"
+            );
+            assert!(!wt.exists(), "{applied}");
+        }
+    }
+}
+
+mod loose_files {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    // SPEC-20261222-worktree-remove-merged-records AC-2 (REQ-5, REQ-6)
+    #[test]
+    fn loose_files_in_target_are_moved_and_the_worktree_removed() {
+        let fx = fixture();
+        let wt = fx.landed("loose");
+        write(&wt.join("target/debug/.cargo-lock"), "");
+        let files = ["out.json", "run.log", "audit-note.md"];
+        for file in files {
+            write(&wt.join("target").join(file), &format!("{file}\n"));
+        }
+        fs::set_permissions(wt.join("target/run.log"), fs::Permissions::from_mode(0o666)).unwrap();
+        age(&wt, 30);
+
+        let plan = fx.plan();
+        let e = entry(&plan, &wt);
+        assert_eq!(e["action"], json!("remove"), "{e}");
+        assert_eq!(
+            e["evidence_kinds"],
+            json!(["lane_notes", "lane_notes", "lane_notes"]),
+            "{e}"
+        );
+        let applied = fx.apply(&plan, "empty");
+        assert_eq!(applied["ok"], json!(true), "{applied}");
+        for file in files {
+            let dest = moved(&fx, "loose", &format!("target/{file}"));
+            assert_eq!(
+                fs::read_to_string(&dest).unwrap_or_else(|e| panic!("{file}: {e}: {applied}")),
+                format!("{file}\n")
+            );
+            let mode = fs::metadata(&dest).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{file}: {mode:o}");
+        }
+        assert!(!wt.exists(), "{applied}");
+        assert!(!fx.registered(&wt), "{applied}");
+    }
+
+    // AC-2 (REQ-6)
+    #[test]
+    fn loose_files_with_a_taken_destination_name_are_refused_and_stay() {
+        let fx = fixture();
+        let wt = fx.landed("taken");
+        write(&wt.join("target/note.md"), "lane note\n");
+        age(&wt, 30);
+        let planted = moved(&fx, "taken", "target/note.md");
+        write(&planted, "planted\n");
+
+        let plan = fx.plan();
+        let applied = fx.apply(&plan, "empty");
+        assert_eq!(applied["result"]["status"], json!("partial"), "{applied}");
+        let detail = applied["result"]["results"][0]["detail"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{applied}"));
+        assert!(detail.contains("destination name exists"), "{applied}");
+        assert_eq!(fs::read_to_string(&planted).unwrap(), "planted\n");
+        assert_eq!(
+            fs::read_to_string(wt.join("target/note.md")).unwrap(),
+            "lane note\n"
+        );
+        assert!(fx.registered(&wt), "{applied}");
+    }
+
+    // AC-2 (REQ-7): a link or a special file beside loose files, a linked `target`, and a file
+    // git tracks under `target/` keep the worktree.
+    #[test]
+    fn loose_files_beside_a_link_a_pipe_a_linked_target_or_a_tracked_file_stay() {
+        let fx = fixture();
+        let linked = fx.landed("linked-file");
+        write(&linked.join("target/note.md"), "note\n");
+        link("../a.txt", &linked.join("target/away"));
+        let piped = fx.landed("piped");
+        write(&piped.join("target/note.md"), "note\n");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(piped.join("target/pipe"))
+            .status()
+            .unwrap()
+            .success());
+
+        let outside = fx.home.path().join("outside");
+        write(&outside.join("target"), "not the worktree's\n");
+        write(&outside.join("note.md"), "not the worktree's\n");
+        let linked_target = fx.landed("linked-target");
+        write(&fx.project.join(".git/info/exclude"), "target\n");
+        std::os::unix::fs::symlink(&outside, linked_target.join("target")).unwrap();
+
+        let tracked = fx.fresh("tracked", &fx.place("tracked"));
+        write(&tracked.join("target/kept.txt"), "tracked\n");
+        git(&tracked, &["add", "-f", "target/kept.txt"]);
+        git(&tracked, &["commit", "-q", "-m", "tracked"]);
+        let head = git(&tracked, &["rev-parse", "HEAD"]);
+        git(&fx.project, &["update-ref", "refs/heads/integ", &head]);
+        for wt in [&linked, &piped, &linked_target, &tracked] {
+            age(wt, 30);
+        }
+
+        let plan = fx.plan();
+        for wt in [&linked, &piped, &linked_target] {
+            let e = entry(&plan, wt);
+            assert_eq!(e["action"], json!("skip"), "{e}");
+            assert!(e["evidence_moves"].is_null(), "{e}");
+        }
+        assert_kept(&plan, &tracked);
+        assert!(outside.join("target").is_file());
+    }
+
+    // AC-2 (REQ-7): a `.git` mark directly in `target/` is no record, as a file or a folder.
+    #[test]
+    fn loose_files_beside_a_git_mark_stay() {
+        let fx = fixture();
+        let file = fx.landed("git-file");
+        write(&file.join("target/.git"), "gitdir: elsewhere\n");
+        let folder = fx.landed("git-folder");
+        write(&folder.join("target/.git/HEAD"), "ref\n");
+        for wt in [&file, &folder] {
+            write(&wt.join("target/note.md"), "note\n");
+            age(wt, 30);
+        }
+
+        let plan = fx.plan();
+        for wt in [&file, &folder] {
+            assert_kept(&plan, wt);
+        }
+    }
+
+    // AC-2 (REQ-7): git reports nothing for a `target` link it tracks, so only the check of
+    // `target` itself keeps the file the link leads to.
+    #[test]
+    fn loose_files_behind_a_tracked_target_link_stay() {
+        let fx = fixture();
+        let outside = fx.home.path().join("outside");
+        write(&outside.join("target"), "not the worktree's\n");
+        let wt = fx.fresh("committed-link", &fx.place("committed-link"));
+        std::os::unix::fs::symlink(&outside, wt.join("target")).unwrap();
+        git(&wt, &["add", "-f", "target"]);
+        git(&wt, &["commit", "-q", "-m", "link"]);
+        let head = git(&wt, &["rev-parse", "HEAD"]);
+        git(&fx.project, &["update-ref", "refs/heads/integ", &head]);
+        // `age` follows the link, so the file behind it and the link itself are dated here.
+        for at in [outside.join("target"), wt.join("target")] {
+            assert!(std::process::Command::new("touch")
+                .args(["-h", "-t", "202001010000"])
+                .arg(&at)
+                .status()
+                .unwrap()
+                .success());
+        }
+        age(&wt, 30);
+
+        let plan = fx.plan();
+        assert_kept(&plan, &wt);
+        assert_eq!(
+            fs::read_to_string(outside.join("target")).unwrap(),
+            "not the worktree's\n"
+        );
+    }
+}
+
+mod audit_notes {
+    use super::*;
+
+    // SPEC-20261222-worktree-remove-merged-records AC-3 (REQ-8)
+    #[test]
+    fn audit_notes_without_findings_are_moved() {
+        let fx = fixture();
+        let wt = fx.landed("audit-notes");
+        write(&wt.join("target/audit-q/clippy.log"), "log\n");
+        write(&wt.join("target/audit-q/repro/a.rs"), "fn main() {}\n");
+        age(&wt, 30);
+
+        let plan = fx.plan();
+        let e = entry(&plan, &wt);
+        assert_eq!(e["action"], json!("remove"), "{e}");
+        assert_eq!(e["evidence_kinds"], json!(["lane_notes"]), "{e}");
+        let applied = fx.apply(&plan, "empty");
+        assert_eq!(applied["ok"], json!(true), "{applied}");
+        let dest = moved(&fx, "audit-notes", "target/audit-q");
+        assert_eq!(
+            fs::read_to_string(dest.join("repro/a.rs"))
+                .unwrap_or_else(|e| panic!("{e}: {applied}")),
+            "fn main() {}\n"
+        );
+        assert!(!wt.exists(), "{applied}");
+    }
+
+    // AC-3 (REQ-9)
+    #[test]
+    fn audit_notes_with_another_schema_a_link_or_a_git_entry_stay() {
+        let fx = fixture();
+        let valid = r#"{"schema_version":1,"findings":[]}"#;
+        let (schema, _) =
+            fx.landed_with_audit("schema", "audit-a", r#"{"schema_version":2,"findings":[]}"#);
+        let linked = fx.landed("note-link");
+        write(&linked.join("target/audit-b/note.md"), "note\n");
+        link("../../a.txt", &linked.join("target/audit-b/away"));
+        let cloned = fx.landed("note-git");
+        write(&cloned.join("target/audit-c/repro/.git/HEAD"), "ref\n");
+        let linked_findings = fx.landed("findings-link");
+        write(&linked_findings.join("target/audit-d/real.json"), valid);
+        link(
+            "real.json",
+            &linked_findings.join("target/audit-d/findings.json"),
+        );
+        let (with_link, _) = fx.landed_with_audit("findings-beside-link", "audit-e", valid);
+        link("../../a.txt", &with_link.join("target/audit-e/away"));
+        for wt in [&linked, &cloned, &linked_findings, &with_link] {
+            age(wt, 30);
+        }
+
+        let plan = fx.plan();
+        for wt in [&schema, &linked, &cloned, &linked_findings, &with_link] {
+            assert_kept(&plan, wt);
+        }
+    }
+}
+
+mod unmerged_records {
+    use super::*;
+
+    // SPEC-20261222-worktree-remove-merged-records AC-4 (D-3 = A): a gate-log folder of a head
+    // off the integration line stays, submit and summary-less check folders alike.
+    #[test]
+    fn unmerged_records_stay_skipped() {
+        let fx = fixture();
+        let submit = fx.landed_with_submit("off-submit", "deadbeef1234");
+        let check = fx.landed("off-check");
+        write(
+            &check.join("target/check-affected-deadbeef1234/01-fmt.log"),
+            "",
+        );
+        age(&check, 30);
+
+        let plan = fx.plan();
+        for wt in [&submit, &check] {
+            assert_kept(&plan, wt);
+        }
+    }
+}

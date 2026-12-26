@@ -3140,17 +3140,14 @@ fn update_command_core(
         // REQ-3/7: at a terminal the person chooses for each flat agent file that is not ours;
         // anywhere else every one of them is kept.
         let chosen = if crate::update_tux::human() && crate::update_tux::can_ask() {
-            let korean = crate::update_tux::view_for(crate::ui::Stream::Stderr)
-                .painter
-                .lang
-                == crate::ui_text::Lang::Ko;
+            let painter = crate::update_tux::view_for(crate::ui::Stream::Stderr).painter;
             crate::agent_install::choose_flat_conflicts(
                 &p,
                 &package,
                 &agents_dir,
                 &mut std::io::stdin().lock(),
                 &mut std::io::stderr(),
-                korean,
+                crate::screen_text::screen_lang(painter.lang),
             )?
         } else {
             // No terminal to ask the per-file choice on: every flat conflict is kept, and a
@@ -3398,6 +3395,18 @@ pub fn update_command(
     )
 }
 
+/// Decides the screen language of a run that draws screens, once and before anything is written
+/// (SPEC-20261225-update-screen-language REQ-1), and answers the language of its closing notice:
+/// the same one. A run that prints the envelope has neither.
+fn run_language(home: &Path) -> Option<&'static str> {
+    if crate::update_tux::human() {
+        Some(crate::update_tux::set_run_language(home))
+    } else {
+        crate::screen_text::clear_run_lang();
+        None
+    }
+}
+
 /// `moai update --confirm-go-aside <token>` (SPEC-20261207-v3-stop-and-update-aside REQ-11 to
 /// REQ-13): stops the processes that run the Go `moai` first on PATH (SIGTERM once, never
 /// anything else) and moves the file aside as `moai.v3-backup-<UTC>`. It runs alone: beside any
@@ -3411,6 +3420,10 @@ pub fn update_command_go_aside(token: &str, others: bool) -> Result<serde_json::
                 .into(),
         );
     }
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    run_language(&home);
     let cwd = std::env::current_dir().map_err(|_| "current directory unavailable")?;
     let env = std::env::var("PATH").unwrap_or_default();
     let layer = go_aside::plan_for(&env, &cwd);
@@ -3482,6 +3495,7 @@ pub fn update_command_full(
     process_home: Option<&Path>,
     ask: impl FnOnce(&str, &serde_json::Value) -> Result<bool>,
 ) -> Result<serde_json::Value> {
+    let notice = run_language(home);
     if let Some(stamp) = revert_switch {
         if confirm.is_some()
             || confirm_cleanup.is_some()
@@ -3507,13 +3521,7 @@ pub fn update_command_full(
     // SPEC-20261208-star-notice REQ-11: a run that draws screens takes the language of its
     // closing notice from the settings it reads anyway; a run that prints the envelope sets none.
     crate::update_tux::set_left_in_place(false);
-    crate::update_tux::set_notice_language(crate::update_tux::human().then(|| {
-        crate::update_tux::notice_language(
-            &|name| std::env::var(name).ok(),
-            &std::env::current_dir().unwrap_or_default(),
-            home,
-        )
-    }));
+    crate::update_tux::set_notice_language(notice);
     let scripted = confirm.is_some()
         || confirm_cleanup.is_some()
         || confirm_home.is_some()

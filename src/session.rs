@@ -108,6 +108,10 @@ pub const AGENT_NAMES: [&str; 48] = [
     "priscilla",
 ];
 
+/// The highest number a lane name takes when no name of [`AGENT_NAMES`] is free: the first round
+/// is `agent-<name>`, the later rounds are `agent-<name>-2` up to `agent-<name>-9`.
+pub const LAST_SUFFIX: u32 = 9;
+
 /// The project name that ends the leader session name `-l` gives, `leader-<project name>`
 /// (SPEC-20261127-launcher-session-names REQ-3; earlier it prefixed both names, SPEC-20261125-
 /// session-names-project-prefix D-2, D-3): the `project_id` of the project profile when it is a
@@ -242,15 +246,47 @@ pub fn pick_agent_name_seeded(dir: &Path, now: i64, seed: u64) -> Result<String,
     Ok(candidates.swap_remove(0))
 }
 
-/// Every name this clone holds in neither form, the seeded pick first and then the others in
-/// list order from there on, so a launcher whose first name is held machine-wide goes on to the
-/// next without a new random draw.
+/// The names a launcher may try, in order: every listed name this clone holds in neither form,
+/// the seeded pick first and then the others in list order from there on, so a launcher whose
+/// first name is held machine-wide goes on to the next without a new random draw; then the
+/// numbered names this clone does not hold, round by round (`-2` up to [`LAST_SUFFIX`]). A
+/// registry that cannot be scanned for the numbered names leaves the listed ones, and is the
+/// answer only when there is no listed one.
 pub fn agent_candidates(dir: &Path, now: i64) -> Result<Vec<String>, String> {
-    agent_candidates_seeded(dir, now, agent_pick_seed(now))
+    let seed = agent_pick_seed(now);
+    let mut candidates = free_listed_names(dir, now, seed)?;
+    match free_numbered_names(dir, now, seed) {
+        Ok(numbered) => candidates.extend(numbered),
+        Err(why) if candidates.is_empty() => return Err(why),
+        Err(_) => {}
+    }
+    Ok(candidates)
 }
 
-/// [`agent_candidates`] with the seed given.
+/// The listed names of [`agent_candidates`] with the seed given; an error when none is free.
 pub fn agent_candidates_seeded(dir: &Path, now: i64, seed: u64) -> Result<Vec<String>, String> {
+    let free = free_listed_names(dir, now, seed)?;
+    if free.is_empty() {
+        return Err(format!(
+            "every name of the launcher's list ({} names) is taken: name this session with `--name <name>`",
+            AGENT_NAMES.len()
+        ));
+    }
+    Ok(free)
+}
+
+/// `names` starting at the one at `seed % count`; an empty list stays empty.
+fn rotated(mut names: Vec<String>, seed: u64) -> Vec<String> {
+    if !names.is_empty() {
+        let at = (seed % names.len() as u64) as usize;
+        names.rotate_left(at);
+    }
+    names
+}
+
+/// The listed names this clone holds in neither form, rotated by `seed`; empty when all are
+/// taken.
+fn free_listed_names(dir: &Path, now: i64, seed: u64) -> Result<Vec<String>, String> {
     let sessions = agent_seq_dir(dir).ok();
     let earlier = earlier_agent_prefix(dir);
     let mut free: Vec<String> = Vec::new();
@@ -272,15 +308,39 @@ pub fn agent_candidates_seeded(dir: &Path, now: i64, seed: u64) -> Result<Vec<St
         }
         free.push(name);
     }
-    if free.is_empty() {
-        return Err(format!(
-            "every name of the launcher's list ({} names) is taken: name this session with `--name <name>`",
-            AGENT_NAMES.len()
-        ));
+    Ok(rotated(free, seed))
+}
+
+/// The names of this clone's registry that are not free here: the lock is held, the lock or the
+/// entry cannot be read, or the entry has a running lease. One scan of the folder judges them
+/// all; empty with no registry to read.
+fn names_taken_here(dir: &Path, now: i64) -> Result<std::collections::BTreeSet<String>, String> {
+    let scan = crate::lane_registry::scan_registry(dir)?.unwrap_or_default();
+    let mut taken = scan.locked;
+    taken.extend(scan.unreadable);
+    taken.extend(
+        scan.entries
+            .into_iter()
+            .filter(|e| e.lease_until > now)
+            .map(|e| e.name),
+    );
+    Ok(taken)
+}
+
+/// `agent-<name>-<k>` for every listed name and `k` from 2 to [`LAST_SUFFIX`], round by round and
+/// each round rotated by `seed`, without the names [`names_taken_here`] finds.
+fn free_numbered_names(dir: &Path, now: i64, seed: u64) -> Result<Vec<String>, String> {
+    let taken = names_taken_here(dir, now)?;
+    let mut names = Vec::new();
+    for k in 2..=LAST_SUFFIX {
+        let round = AGENT_NAMES
+            .iter()
+            .map(|n| format!("agent-{n}-{k}"))
+            .filter(|name| !taken.contains(name))
+            .collect();
+        names.extend(rotated(round, seed));
     }
-    let at = (seed % free.len() as u64) as usize;
-    free.rotate_left(at);
-    Ok(free)
+    Ok(names)
 }
 
 /// A seed for [`pick_agent_name_seeded`] from the standard library only: the clock nanoseconds,

@@ -11,6 +11,7 @@ use crate::model_effort_settings::{
     any_model_saved, default_choice, has_flat_entry, launch_default_choice, role_choice,
     split_flat_entry, supported, unsupported_entries, with_choice, Choice, ROLES, TOOLS,
 };
+use crate::screen_text::{self as tr, ScreenLang};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -52,6 +53,12 @@ pub struct Question {
     pub defaults: Vec<usize>,
 }
 
+/// The language of the questions: the run's screen language, English without one
+/// (SPEC-20261225-update-screen-language).
+fn question_lang() -> ScreenLang {
+    tr::run_lang().unwrap_or(ScreenLang::En)
+}
+
 fn tool_label(tool: &str) -> &'static str {
     match tool {
         "claude" => "Claude",
@@ -71,7 +78,7 @@ fn option(value: &str, label: &str) -> QOption {
 pub fn tool_question(installed: &[&str]) -> Question {
     Question {
         id: "tools".into(),
-        prompt: "Which coding tools do you want to set up?".into(),
+        prompt: tr::Q_TOOLS.in_lang(question_lang()).into(),
         kind: Kind::Many,
         options: TOOL_CHOICES
             .iter()
@@ -114,7 +121,7 @@ pub fn model_question_with(tool: &str, saved: Option<&Choice>) -> Option<Questio
     );
     Some(Question {
         id: format!("{tool}.model"),
-        prompt: format!("{}: which model?", tool_label(tool)),
+        prompt: tr::Q_MODEL.fill(question_lang(), &[("tool", tool_label(tool))]),
         kind: Kind::One,
         options,
         defaults: vec![0],
@@ -141,7 +148,7 @@ pub fn effort_question_with(tool: &str, model: &str, saved: Option<&Choice>) -> 
         .unwrap_or(0);
     Some(Question {
         id: format!("{tool}.effort"),
-        prompt: format!("{}: which effort for that model?", tool_label(tool)),
+        prompt: tr::Q_EFFORT.fill(question_lang(), &[("tool", tool_label(tool))]),
         kind: Kind::One,
         options: row.efforts.iter().map(|e| option(e, e)).collect(),
         defaults: vec![default],
@@ -161,28 +168,14 @@ pub const ACCESS_CHOICES: [&str; 2] = ["auto", "full"];
 /// bypass and that the role runs keep the bypass (SPEC-20261211-first-run-choices REQ-1 to
 /// REQ-4, REQ-12).
 pub fn access_question() -> Question {
+    let lang = question_lang();
     Question {
         id: "role_access".into(),
-        prompt: "Permission mode of a plain `moai cc`.\n\
-                 `moai cc` uses the account of your Claude Code login; `moai glm` uses the GLM key \
-                 saved by moai and always starts in the permission bypass, whatever you pick here. \
-                 The role runs (-l, -a) also keep starting in the permission bypass.\n\
-                 In which permission mode should `moai cc` start?"
-            .into(),
+        prompt: tr::Q_ACCESS.in_lang(lang).into(),
         kind: Kind::One,
         options: vec![
-            option(
-                "auto",
-                "Auto mode (recommended): most actions run without asking; a classifier model \
-                 blocks risky ones such as curl|bash, production deploys, force pushes and secret writes",
-            ),
-            option(
-                "full",
-                &format!(
-                    "Permission bypass: every tool call runs without asking and nothing blocks a \
-                     risky one; Claude Code's documentation says \"{BYPASS_WARNING}\""
-                ),
-            ),
+            option("auto", tr::Q_ACCESS_AUTO.in_lang(lang)),
+            option("full", tr::Q_ACCESS_FULL.in_lang(lang)),
         ],
         defaults: vec![0],
     }
@@ -259,13 +252,14 @@ fn for_role(mut question: Question, tool: &str, role: &str) -> Question {
 
 /// Keep the saved model settings or ask the model questions again. The default is keep.
 pub fn keep_question() -> Question {
+    let lang = question_lang();
     Question {
         id: "models.keep".into(),
-        prompt: "Keep these model settings, or set them again?".into(),
+        prompt: tr::Q_KEEP.in_lang(lang).into(),
         kind: Kind::One,
         options: vec![
-            option("keep", "Keep them"),
-            option("again", "Set them again"),
+            option("keep", tr::Q_KEEP_THEM.in_lang(lang)),
+            option("again", tr::Q_SET_AGAIN.in_lang(lang)),
         ],
         defaults: vec![0],
     }
@@ -273,13 +267,15 @@ pub fn keep_question() -> Question {
 
 /// The leader and agent values of each tool, and the saved entries a launch would refuse.
 fn show_saved<W: Write>(out: &mut W, launcher: &Map<String, Value>) -> io::Result<()> {
-    writeln!(out, "Model settings in use now:")?;
+    let lang = question_lang();
+    writeln!(out, "{}", tr::Q_IN_USE.in_lang(lang))?;
     for tool in TOOLS {
         for role in ROLES {
             let source = match role_choice(launcher, tool, role) {
-                Some(_) => "saved",
-                None => "default",
-            };
+                Some(_) => tr::Q_SOURCE_SAVED,
+                None => tr::Q_SOURCE_DEFAULT,
+            }
+            .in_lang(lang);
             if let Some(choice) = offered(launcher, tool, role) {
                 writeln!(
                     out,
@@ -291,7 +287,7 @@ fn show_saved<W: Write>(out: &mut W, launcher: &Map<String, Value>) -> io::Resul
     }
     // A broken structure is refused by the plan; here there is then nothing to list.
     for path in unsupported_entries(launcher).unwrap_or_default() {
-        writeln!(out, "  saved but not supported: {path}")?;
+        writeln!(out, "{}", tr::Q_UNSUPPORTED.fill(lang, &[("path", &path)]))?;
     }
     Ok(())
 }
@@ -313,20 +309,21 @@ pub enum Outcome {
 }
 
 fn show<W: Write>(out: &mut W, question: &Question) -> io::Result<()> {
+    let lang = question_lang();
     writeln!(out, "{}", question.prompt)?;
     for (index, option) in question.options.iter().enumerate() {
         let mark = if question.defaults.contains(&index) {
-            " (default)"
+            tr::Q_DEFAULT_MARK.in_lang(lang)
         } else {
             ""
         };
         writeln!(out, "  {}) {}{mark}", index + 1, option.label)?;
     }
     let hint = match question.kind {
-        Kind::Many => "Numbers separated by commas, Enter for the default",
-        Kind::One => "One number, Enter for the default",
+        Kind::Many => tr::Q_HINT_MANY,
+        Kind::One => tr::Q_HINT_ONE,
     };
-    write!(out, "{hint}: ")?;
+    write!(out, "{}: ", hint.in_lang(lang))?;
     out.flush()
 }
 
@@ -368,7 +365,7 @@ fn ask<R: BufRead, W: Write>(
         match read_answer(question, line.as_deref()) {
             Answer::Values(values) => return Ok(Some(values)),
             Answer::Cancelled => return Ok(None),
-            Answer::Invalid => writeln!(out, "That is not one of the numbers above.")?,
+            Answer::Invalid => writeln!(out, "{}", tr::Q_NOT_A_NUMBER.in_lang(question_lang()))?,
         }
     }
     Ok(None)
@@ -912,11 +909,9 @@ fn glm_key_step_in<R: BufRead, W: Write>(
     }
     let resolved =
         folder.map(|dir| crate::key_vault::project_scope_in_from(dir, Some(home), process_home));
+    let lang = question_lang();
     let Some(Ok(project)) = resolved else {
-        writeln!(
-            out,
-            "The workspace of this folder could not be resolved, so the glm key entry was skipped (once it resolves, run `moai key-set glm --prompt` in the project)."
-        )?;
+        writeln!(out, "{}", tr::KEY_WORKSPACE_UNRESOLVED.in_lang(lang))?;
         return Ok(());
     };
     // A binding outranks every entry a typed key would be written to
@@ -926,18 +921,21 @@ fn glm_key_step_in<R: BufRead, W: Write>(
         match crate::key_vault::bound_key(home, folder) {
             Ok(None) => {}
             Ok(Some((_, scope))) => {
+                let name = scope.key_name().unwrap_or_default();
                 writeln!(
                     out,
-                    "This project uses the GLM key named {}; change it with `moai key-use glm <name>`.",
-                    scope.key_name().unwrap_or_default()
+                    "{}",
+                    tr::KEY_PROJECT_BOUND.fill(lang, &[("name", name)])
                 )?;
                 return Ok(());
             }
             Err(b) => {
+                let reason = tr::state_sentence(&b.reason.to_string(), lang);
+                let next = b.next.to_string();
                 writeln!(
                     out,
-                    "No glm key was asked for or written: {} (next: {})",
-                    b.reason, b.next
+                    "{}",
+                    tr::KEY_NOT_ASKED.fill(lang, &[("reason", &reason), ("next", &next)])
                 )?;
                 return Ok(());
             }
@@ -947,8 +945,8 @@ fn glm_key_step_in<R: BufRead, W: Write>(
     let outside_project = project.is_none();
     let (shared_new, shared_kept) = if outside_project {
         (
-            " This folder is not inside a project, so the key is shared by every project.",
-            " This folder is not inside a project, so the key, old or new, is shared by every project.",
+            tr::KEY_SHARED_NEW.in_lang(lang),
+            tr::KEY_SHARED_KEPT.in_lang(lang),
         )
     } else {
         ("", "")
@@ -972,9 +970,11 @@ fn glm_key_step_in<R: BufRead, W: Write>(
         Err(_) => None,
     };
     let replace_question = if unreadable_shared {
-        Some("The shared GLM key in the key vault cannot be read. This folder is not inside a project, so the key is shared by every project. Press Enter to leave it as it is, or type n to enter a new one.".to_string())
+        Some(tr::KEY_SHARED_UNREADABLE.in_lang(lang).to_string())
     } else {
-        stored.is_some().then(|| format!("A GLM key is already in the key vault.{shared_kept} Press Enter to keep it, or type n to enter a new one."))
+        stored
+            .is_some()
+            .then(|| tr::KEY_PRESENT.fill(lang, &[("shared_kept", shared_kept)]))
     };
     if let Some(question) = replace_question {
         writeln!(out, "{question}")?;
@@ -989,7 +989,8 @@ fn glm_key_step_in<R: BufRead, W: Write>(
     } else {
         writeln!(
             out,
-            "The glm pick needs a GLM API key.{shared_new} The input is hidden on a terminal and is stored only in the key vault; press Enter to skip."
+            "{}",
+            tr::KEY_NEEDED.fill(lang, &[("shared_new", shared_new)])
         )?;
     }
     let value = if hidden {
@@ -1000,9 +1001,14 @@ fn glm_key_step_in<R: BufRead, W: Write>(
             Err(reason) => {
                 // An empty answer is the skip the question offers, not a failure to report.
                 if reason.starts_with("no usable value") {
-                    writeln!(out, "No key was entered; the key entry was skipped.")?;
+                    writeln!(out, "{}", tr::KEY_NONE_ENTERED.in_lang(lang))?;
                 } else {
-                    writeln!(out, "The key entry was skipped: {reason}")?;
+                    let reason = reason.to_string();
+                    writeln!(
+                        out,
+                        "{}",
+                        tr::KEY_SKIPPED.fill(lang, &[("reason", &reason)])
+                    )?;
                 }
                 None
             }
@@ -1016,7 +1022,12 @@ fn glm_key_step_in<R: BufRead, W: Write>(
     // A refused write is told on the screen and the step goes on, so the model pick and the
     // save question after it are not lost; the first glm run keeps asking for the key.
     if let Err(reason) = crate::key_vault::set(home, &scope, "glm", &value) {
-        writeln!(out, "The key could not be stored: {reason}")?;
+        let reason = reason.to_string();
+        writeln!(
+            out,
+            "{}",
+            tr::KEY_NOT_STORED.fill(lang, &[("reason", &reason)])
+        )?;
     }
     Ok(())
 }

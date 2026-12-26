@@ -1,0 +1,22 @@
+◆ MoAI update
+  已安装 2026.11.0-rc.1 = 软件包
+  2026.11.0-rc.1
+  HOME ~
+
+检查
+  ✗ 技能 claude
+    受阻: SKILL.md was changed by hand
+    since the last update
+  ✓ 代理
+    claude 5 · 已是最新 5 个
+  ✓ 路由
+    CLAUDE.md 已是最新
+  ✓ 输出样式
+    已是最新 2 个
+  ✓ 命令名
+    已是最新
+  – 钩子
+    已跳过: 此项目中没有 MoAI 钩子
+
+✗ 本次运行未应用任何内容。有 1 项需要您
+  处理：

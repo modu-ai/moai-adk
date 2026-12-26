@@ -21,7 +21,7 @@ Run `moai cc` in your project folder (or `moai glm` for a z.ai GLM session): one
 | Option | What it does |
 | --- | --- |
 | `-l, --leader` | Start the coordination window: session `leader-<project name>`, permission bypass, first input `/moai leader` |
-| `-a, --agent` | Start a lane: session `agent-<english name>` chosen at random among the free names, permission bypass, first input `/moai agent` |
+| `-a, --agent` | Start a lane: session `agent-<english name>` chosen at random among the free names (only when no name of the launcher's list is free on this machine, a numbered one such as `agent-<english name>-2`, numbers 2 to 9; refused only when those are all taken too), permission bypass, first input `/moai agent` |
 | `--name <NAME>` | Session name (with a role flag this name replaces the derived one) |
 | `--model <MODEL>` | Main model (default `opus`; `claude-opus-5-6` and `claude-sonnet-5-6` can be chosen with Claude Code 2.1.354 or later) |
 | `--effort <EFFORT>` | Effort (default `medium` on `cc` and `glm`) |

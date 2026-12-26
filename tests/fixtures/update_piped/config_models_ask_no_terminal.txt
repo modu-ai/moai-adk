@@ -1,0 +1,8 @@
+exit: 1
+--- stdout: 143 bytes
+{"protocol_version":1,"operation":"config.models","ok":false,"error":{"kind":"internal","message":"--ask needs a terminal","retryable":false}}
+
+--- stderr: 23 bytes
+--ask needs a terminal
+
+--- end

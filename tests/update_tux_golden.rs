@@ -1,8 +1,11 @@
 //! #2894 U-3 and U-6: the human `moai update` screens, drawn from saved `update.run` results
 //! (`tests/fixtures/update_tux/*.json`, taken from a temporary HOME and with the paths fixed),
 //! compared with `tests/fixtures/ui/{en,ko}/update-*.golden`. Regenerate the goldens with
-//! `MOAI_UPDATE_GOLDEN_WRITE=1 cargo test --test update_tux_golden` and review the diff.
+//! `MOAI_UPDATE_GOLDEN_WRITE=1 cargo test --test update_tux_golden` and review the diff. The
+//! screens in Japanese and Chinese (SPEC-20261225-update-screen-language) are kept the same way
+//! under `ja` and `zh`.
 
+use moai_cli::screen_text::{clear_run_lang, set_run_lang, ScreenLang};
 use moai_cli::state_root::MOAI_DIR;
 use moai_cli::ui::Painter;
 use moai_cli::ui_text::Lang;
@@ -129,16 +132,28 @@ fn the_keys_rows_are_one_plain_line_each() {
     changes["keys"] = keys;
     for lang in [Lang::En, Lang::Ko] {
         let v = view(lang, Look::Plain, 100, None);
-        let (import, keep) = if lang == Lang::Ko {
-            ("금고로 가져오기(원본 유지)", "그대로 둠")
+        // A row's reason is a state sentence moai wrote, so the Korean screen shows it in Korean
+        // (SPEC-20261225-update-screen-language REQ-6).
+        let (import, keep, other, unknown) = if lang == Lang::Ko {
+            (
+                "금고로 가져오기(원본 유지)",
+                "그대로 둠",
+                "다른 glm 파일을 가져와요",
+                "알 수 없는 제공자예요. glm만 가져와요",
+            )
         } else {
-            ("import into the vault (original kept)", "keep")
+            (
+                "import into the vault (original kept)",
+                "keep",
+                "another glm file is imported",
+                "unknown provider: only glm is imported",
+            )
         };
         let q = question(&changes, &v);
         for want in [
             format!("glm .moai/.env.glm — {import}"),
-            format!("glm .moai-cli/.env.glm — {keep}: another glm file is imported"),
-            format!("openai .moai/.env.openai — {keep}: unknown provider: only glm is imported"),
+            format!("glm .moai-cli/.env.glm — {keep}: {other}"),
+            format!("openai .moai/.env.openai — {keep}: {unknown}"),
         ] {
             let lines: Vec<&str> = q.lines().filter(|l| l.contains(&want)).collect();
             assert_eq!(lines.len(), 1, "{want}: {q}");
@@ -370,6 +385,131 @@ fn the_update_screens_match_their_goldens() {
         &question(&changes, &view(Lang::En, Look::Ascii, 40, None)),
         40,
     );
+}
+
+/// Whether `line` may be wider than `width`: it keeps a command or a path whole.
+fn keeps_whole(line: &str, width: usize) -> bool {
+    let shown = strip_ansi(line);
+    let start = shown.trim_start();
+    let indent = shown.len() - start.len();
+    start.starts_with("moai ")
+        || start.starts_with("cd ")
+        || (shown.contains("moai ") && shown.contains(" --"))
+        || start
+            .split(|c: char| c.is_whitespace() || !c.is_ascii())
+            .any(|token| token.contains('/') && indent + token.len() > width)
+}
+
+/// The display column where the text of a marked row (`  <mark> <label>  <text>`) starts.
+fn text_column(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix("  ")?;
+    let mut chars = rest.chars();
+    let mark = chars.next()?;
+    if mark.is_alphanumeric() || mark == ' ' || chars.next() != Some(' ') {
+        return None;
+    }
+    let label_at = 2 + mark.len_utf8() + 1;
+    let after = &line[label_at..];
+    let gap = after.find("  ")?;
+    let text_at = label_at + gap + (after[gap..].len() - after[gap..].trim_start().len());
+    Some(UnicodeWidthStr::width(&line[..text_at]))
+}
+
+/// The rows of one block start their text in the same column, counted in cells.
+fn assert_label_columns(text: &str, case: &str) {
+    let mut column = None;
+    for line in text.lines() {
+        let line = strip_ansi(line).replace('\u{a0}', " ");
+        match text_column(&line) {
+            Some(here) => {
+                assert_eq!(
+                    *column.get_or_insert(here),
+                    here,
+                    "{case}: {line:?}\n{text}"
+                )
+            }
+            // A wrapped row's next line is indented past the label; it keeps the block.
+            None if line.starts_with("      ") => {}
+            None => column = None,
+        }
+    }
+}
+
+/// SPEC-20261225-update-screen-language AC-7 (REQ-9): the preview, the up-to-date, the applied
+/// and the blocked screens of the four languages at 80 and 40 columns. The run's language picks
+/// the words, the goldens hold the screens, and no Korean, Japanese or Chinese line is wider
+/// than the screen but a command or path kept whole. The English goldens are only compared,
+/// never written here.
+#[test]
+fn the_screens_of_four_languages_match_their_goldens_within_width() {
+    let changes = fixture("preview-changes");
+    let latest = fixture("preview-latest");
+    let applied = fixture("applied");
+    let blocked = fixture("preview-blocked");
+    let draw = |lang: ScreenLang, which: &str, width: usize| {
+        set_run_lang(lang);
+        let v = view(Lang::En, Look::Plain, width, None);
+        let text = match which {
+            "question" => question(&changes, &v),
+            "latest" => screen(&latest, Asked::NotAsked, &v),
+            "applied" => screen(&applied, Asked::Yes, &v),
+            _ => screen(&blocked, Asked::NotAsked, &v),
+        };
+        clear_run_lang();
+        text
+    };
+    for lang in [
+        ScreenLang::Ko,
+        ScreenLang::Ja,
+        ScreenLang::Zh,
+        ScreenLang::En,
+    ] {
+        let code = lang.code();
+        for which in ["question", "latest", "applied", "blocked"] {
+            for width in [80, 40] {
+                let case = format!("{code} {which} at {width}");
+                let text = draw(lang, which, width);
+                if lang != ScreenLang::En {
+                    assert_ne!(
+                        text,
+                        draw(ScreenLang::En, which, width),
+                        "{case} is drawn in English"
+                    );
+                    for line in text.lines().filter(|l| !keeps_whole(l, width)) {
+                        let shown = strip_ansi(line);
+                        assert!(
+                            UnicodeWidthStr::width(shown.as_str()) <= width,
+                            "{case}: line wider than {width}: {shown:?}"
+                        );
+                    }
+                    if width == 80 {
+                        assert_label_columns(&text, &case);
+                    }
+                }
+                let name = match (which, width) {
+                    ("question", 80) => "question",
+                    ("question", 40) => "question-40",
+                    ("latest", 80) => "latest",
+                    ("applied", 80) => "applied",
+                    ("blocked", 40) => "blocked-40",
+                    _ => continue,
+                };
+                let path = root().join(format!("tests/fixtures/ui/{code}/update-{name}.golden"));
+                let stored = format!("{}\n", text.trim_end_matches('\n'));
+                if lang != ScreenLang::En && std::env::var_os("MOAI_UPDATE_GOLDEN_WRITE").is_some()
+                {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, &stored).unwrap();
+                }
+                assert_eq!(
+                    stored,
+                    fs::read_to_string(&path).unwrap_or_default(),
+                    "{} differs; regenerate and review",
+                    path.display()
+                );
+            }
+        }
+    }
 }
 
 /// U-6: text read from the result (a path, a reason) cannot reach the terminal as a control
@@ -770,10 +910,10 @@ fn a_notice_is_its_own_row_never_a_skipped_one() {
     done["notices"] = notice;
     for lang in [Lang::En, Lang::Ko] {
         let v = view(lang, Look::Plain, 100, None);
-        let (word, skipped) = if lang == Lang::Ko {
-            ("알림", "건너뜀")
+        let (word, skipped, label) = if lang == Lang::Ko {
+            ("알림", "건너뜀", "출력 스타일 claude")
         } else {
-            ("notice", "skipped")
+            ("notice", "skipped", "style claude")
         };
         for text in [question(&changes, &v), screen(&done, Asked::Yes, &v)] {
             let lines: Vec<&str> = text
@@ -781,7 +921,7 @@ fn a_notice_is_its_own_row_never_a_skipped_one() {
                 .filter(|l| l.contains("open /status"))
                 .collect();
             assert_eq!(lines.len(), 1, "{text}");
-            assert!(lines[0].contains("style claude"), "{text}");
+            assert!(lines[0].contains(label), "{text}");
             assert!(
                 lines[0].contains(&format!("{word}: if the style")),
                 "{text}"
@@ -818,6 +958,45 @@ fn a_notice_is_its_own_row_never_a_skipped_one() {
             "{text}"
         );
         check(name, lang, &text, 40);
+    }
+}
+
+/// SPEC-20261225-update-screen-language REQ-1, REQ-7: a skipped or notice row names its part in
+/// the screen language; English keeps the part id, and a part with no word stays as it is.
+#[test]
+fn a_skipped_or_notice_row_names_its_part_in_the_screen_language() {
+    for (part, host, ko) in [
+        ("agents", "claude", "에이전트"),
+        ("routing", "claude", "라우팅"),
+        ("language", "claude", "언어 규칙"),
+        ("style", "claude", "출력 스타일"),
+        ("folders", "claude", "폴더"),
+        ("guard", "git", "가드"),
+        ("hooks", "claude", "훅"),
+        ("future_part", "claude", "future_part"),
+    ] {
+        for key in ["notices", "skipped"] {
+            let mut v = fixture("preview-changes");
+            v[key] = serde_json::json!([{"part": part, "host": host, "reason": "why it is here"}]);
+            for (lang, label) in [(Lang::Ko, ko), (Lang::En, part)] {
+                let text = question(&v, &view(lang, Look::Plain, 100, None));
+                let lines: Vec<&str> = text
+                    .lines()
+                    .filter(|l| l.contains("why it is here"))
+                    .collect();
+                assert_eq!(lines.len(), 1, "{text}");
+                assert!(
+                    lines[0].contains(&format!("{label} {host}")),
+                    "{key}: {text}"
+                );
+                if label != part {
+                    assert!(
+                        !lines[0].contains(&format!("{part} {host}")),
+                        "{key}: {text}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1161,8 +1340,15 @@ fn the_waiting_notice_names_the_flow_file_once_per_real_file() {
             text.contains("~/.claude/rules/moai-flow.md"),
             "{lang:?}: the waiting notice names the flow file's folded path: {text}"
         );
+        // The waiting note is a state sentence, shown in the screen language
+        // (SPEC-20261225-update-screen-language REQ-6).
+        let waits = if lang == Lang::Ko {
+            "기다려요"
+        } else {
+            "waits"
+        };
         assert!(
-            text.contains("waits"),
+            text.contains(waits),
             "{lang:?}: the waiting wording stays: {text}"
         );
         assert_eq!(

@@ -315,6 +315,61 @@ fn held_words(lang: Lang) -> &'static str {
     }
 }
 
+/// The screen word of a candidate's action. The JSON keeps the English value; a Korean screen
+/// shows the Korean word (SPEC-20261225-update-screen-language REQ-1).
+fn action_word(lang: Lang, action: &str) -> &'static str {
+    let (en, ko) = match action {
+        "archive" => ("archive", "보관"),
+        "delete" => ("delete", "삭제"),
+        other => panic!("fixture: unknown action {other}"),
+    };
+    if lang == Lang::Ko {
+        ko
+    } else {
+        en
+    }
+}
+
+/// The screen word of a result item's state, as `action_word`.
+fn state_word(lang: Lang, state: &str) -> &'static str {
+    let (en, ko) = match state {
+        "archived" => ("archived", "보관 완료"),
+        "deleted" => ("deleted", "삭제 완료"),
+        "skipped" => ("skipped", "건너뜀"),
+        "kept" => ("kept", "유지"),
+        "failed" => ("failed", "실패"),
+        "partly_removed" => ("partly_removed", "일부만 삭제"),
+        other => panic!("fixture: unknown state {other}"),
+    };
+    if lang == Lang::Ko {
+        ko
+    } else {
+        en
+    }
+}
+
+/// The reason a result row shows: a Korean screen says moai's fixed reason of a skipped item,
+/// and every other reason stays as the result has it. `secret_name` is the one these homes make.
+fn reason_word(lang: Lang, state: &str, reason: &str) -> String {
+    match reason.strip_prefix("secret_name: ") {
+        Some(path) if lang == Lang::Ko && state == "skipped" => {
+            format!("비밀 값이 들어 있을 수 있는 이름이에요: {path}")
+        }
+        _ => reason.to_string(),
+    }
+}
+
+/// A row of a Korean screen holds none of the English words its JSON values are.
+fn assert_no_english_word(out: &str, lang: Lang, path: &str, english: &str) {
+    if lang == Lang::Ko {
+        let shown = format!(" · {english}");
+        assert!(
+            !out.lines().any(|l| l.contains(path) && l.contains(&shown)),
+            "{lang:?}: `{english}` left on the row of {path}:\n{out}"
+        );
+    }
+}
+
 fn up_to_date(lang: Lang) -> &'static str {
     if lang == Lang::Ko {
         "모두 최신이에요"
@@ -349,13 +404,16 @@ fn assert_state(out: &str, lang: Lang, want: usize) {
 }
 
 /// One line per picked item with its path, its state and, when it has one, its reason.
-fn assert_item_lines(out: &str, result: &Value) {
+fn assert_item_lines(out: &str, lang: Lang, result: &Value) {
     let done = items(&result["tidy_result"]);
     assert!(!done.is_empty(), "fixture: {result}");
     for i in done {
-        let mut parts = vec![string(&i["path"]), string(&i["state"])];
-        parts.extend(i["reason"].as_str());
+        let (path, state) = (string(&i["path"]), string(&i["state"]));
+        let mut parts = vec![path, state_word(lang, state)];
+        let reason = i["reason"].as_str().map(|r| reason_word(lang, state, r));
+        parts.extend(reason.as_deref());
         assert_line(out, &parts);
+        assert_no_english_word(out, lang, path, state);
     }
 }
 
@@ -491,14 +549,15 @@ fn screen_preview_end_screens_list_each_candidate_and_the_whole_pick_command() {
             for i in items(&p["tidy"]).iter().filter(|i| i["action"] != "keep") {
                 let path = string(&i["path"]);
                 let size = format!("{} B", i["bytes"].as_u64().unwrap());
+                let action = string(&i["action"]);
+                let word = action_word(lang, action);
                 let line = out
                     .lines()
-                    .find(|l| {
-                        l.contains(path) && l.contains(string(&i["action"])) && l.contains(&size)
-                    })
+                    .find(|l| l.contains(path) && l.contains(word) && l.contains(&size))
                     .unwrap_or_else(|| {
                         panic!("{lang:?} {asked:?}: no line for {path} with {size}:\n{out}")
                     });
+                assert_no_english_word(&out, lang, path, action);
                 assert_eq!(
                     line.contains(held_words(lang)),
                     i["held"].is_string(),
@@ -537,7 +596,11 @@ fn screen_preview_with_every_candidate_held_lists_them_and_shows_no_command() {
                 ("tmp-held-full", "archive", "48 B"),
                 ("tmp-held-empty", "delete", "0 B"),
             ] {
-                assert_line(&out, &[path, action, size, held_words(lang)]);
+                assert_line(
+                    &out,
+                    &[path, action_word(lang, action), size, held_words(lang)],
+                );
+                assert_no_english_word(&out, lang, path, action);
             }
             assert!(
                 !out.contains("--confirm-tidy"),
@@ -562,8 +625,13 @@ fn screen_preview_up_to_date_screen_stays_up_to_date_and_still_lists() {
         assert!(before.contains(up_to_date(lang)), "fixture: {before}");
         let out = drawn(&up, &p, lang);
         assert!(out.contains(up_to_date(lang)), "{lang:?}: {out}");
-        assert_line(&out, &["tmp-alpha", "archive", "64 B"]);
-        assert_line(&out, &["rescue", "delete", "0 B"]);
+        for (path, action, size) in [
+            ("tmp-alpha", "archive", "64 B"),
+            ("rescue", "delete", "0 B"),
+        ] {
+            assert_line(&out, &[path, action_word(lang, action), size]);
+            assert_no_english_word(&out, lang, path, action);
+        }
         assert!(out.contains(command), "{lang:?}: {out}");
     }
 }
@@ -624,7 +692,7 @@ fn screen_result_without_confirm_shows_state_items_and_the_restore_command_once(
     for lang in LANGS {
         let out = drawn(&up, &r, lang);
         assert_state(&out, lang, COMMITTED);
-        assert_item_lines(&out, &r);
+        assert_item_lines(&out, lang, &r);
         assert_restore_once(&up, &r, &out);
         assert!(
             !out.contains("--confirm-tidy"),
@@ -644,7 +712,7 @@ fn screen_result_with_confirm_shows_state_items_and_keeps_the_done_headline() {
         let out = drawn(&up, &r, lang);
         assert_head(&out, &done, &partly);
         assert_state(&out, lang, COMMITTED);
-        assert_item_lines(&out, &r);
+        assert_item_lines(&out, lang, &r);
         assert_restore_once(&up, &r, &out);
         assert!(!out.contains("--confirm-tidy"), "{lang:?}: {out}");
     }
@@ -660,7 +728,7 @@ fn screen_result_alone_on_an_up_to_date_home_still_shows_the_result() {
     for lang in LANGS {
         let out = drawn(&up, &r, lang);
         assert_state(&out, lang, COMMITTED);
-        assert_item_lines(&out, &r);
+        assert_item_lines(&out, lang, &r);
         assert_restore_once(&up, &r, &out);
         assert!(!out.contains("--confirm-tidy"), "{lang:?}: {out}");
     }
@@ -689,9 +757,74 @@ fn screen_result_skipped_item_shows_its_reason_and_confirm_ends_partly_applied()
                 assert_head(&out, &partly, &done);
             }
             assert_state(&out, lang, PARTIAL);
-            assert_item_lines(&out, &r);
+            assert_item_lines(&out, lang, &r);
             assert_restore_once(&up, &r, &out);
             assert!(!out.contains("--confirm-tidy"), "{lang:?}: {out}");
+        }
+    }
+}
+
+// SPEC-20261225-update-screen-language REQ-6, REQ-7
+#[test]
+fn screen_result_says_a_fixed_skip_reason_in_the_screen_language() {
+    // Edits of a real result: one run cannot produce every reason.
+    let up = skipping_home();
+    let real = picked(&up, false, &["tmp-locked"]);
+    let path = string(&real["tidy_result"]["items"][0]["path"]).to_string();
+    for (state, reason, ko) in [
+        ("skipped", "in_use", "이전 Go 버전 세션이 실행 중이에요"),
+        (
+            "skipped",
+            "in_use_unknown",
+            "이전 Go 버전이 실행 중인지 확인할 수 없어요",
+        ),
+        (
+            "skipped",
+            "receipt_not_written",
+            "실행 기록을 쓰지 못했어요",
+        ),
+        (
+            "skipped",
+            "secret_name: a/.env",
+            "비밀 값이 들어 있을 수 있는 이름이에요: a/.env",
+        ),
+        ("skipped", "link: a/l", "링크예요: a/l"),
+        (
+            "skipped",
+            "special_file: a/s is not a folder",
+            "폴더가 아니에요: a/s",
+        ),
+        ("skipped", "special_file: a/s", "일반 파일이 아니에요: a/s"),
+        (
+            "skipped",
+            "over_limit: the walk stopped at a/b",
+            "상한을 넘어 a/b 경로에서 확인을 멈췄어요",
+        ),
+        (
+            "skipped",
+            "unsafe_path: ../a",
+            "안전하지 않은 경로예요: ../a",
+        ),
+        ("kept", "not_empty: a/d", "폴더가 비어 있지 않아요: a/d"),
+        // An error, an unknown value and the reason of a failed item stay as written.
+        (
+            "skipped",
+            "unreadable: a/f: permission denied",
+            "unreadable: a/f: permission denied",
+        ),
+        ("skipped", "some_new_code", "some_new_code"),
+        ("failed", "receipt_not_written", "receipt_not_written"),
+        ("partly_removed", "not_empty: a/d", "not_empty: a/d"),
+    ] {
+        let mut r = real.clone();
+        r["tidy_result"]["items"][0]["state"] = json!(state);
+        r["tidy_result"]["items"][0]["reason"] = json!(reason);
+        for (lang, shown) in [(Lang::Ko, ko), (Lang::En, reason)] {
+            let out = drawn(&up, &r, lang);
+            assert_line(&out, &[&path, state_word(lang, state), shown]);
+            if shown != reason {
+                assert!(!out.contains(reason), "{lang:?}: `{reason}` left:\n{out}");
+            }
         }
     }
 }
@@ -742,7 +875,7 @@ fn screen_result_says_a_receipt_not_written_and_why_an_item_is_partly_in_place()
                 assert_head(&out, &partly, &done);
             }
             assert_state(&out, lang, PARTIAL);
-            assert_item_lines(&out, &r);
+            assert_item_lines(&out, lang, &r);
             assert!(
                 receipt_lines(&out) > receipt_lines(&drawn(&up, &written, lang)),
                 "{lang:?} confirm {confirm}: no line says the receipt was not written:\n{out}"
@@ -761,7 +894,7 @@ fn screen_result_with_nothing_archived_names_no_restore_command() {
         for lang in LANGS {
             let out = drawn(&up, &r, lang);
             assert_state(&out, lang, COMMITTED);
-            assert_item_lines(&out, &r);
+            assert_item_lines(&out, lang, &r);
             assert!(!out.contains("tidy-restore"), "{lang:?}: {out}");
         }
     }
