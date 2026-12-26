@@ -90,4 +90,26 @@ approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더
 
 ## Result
 
-아직 없어요.
+2026-12-26 14:11 KST, 구현 head `bd627d3dd0aa40c9d6f74aa131631936c271d2bf`.
+
+### 바뀐 것
+
+- `card split`(`src/card/split.rs`): 예약이 `released`인 랜딩된 `review` 카드는 `--by leader`만 분리해요. `met` 기준이 있으면 카드를 만들기 전에 닫기의 관문을 쓰기 없이 먼저 묻고, 옮긴 기준의 철회와 닫기를 한 번에 써요.
+- `card finish --withdraw`(`src/card/finish.rs`, `src/ledger/workflow.rs`): 이름한 `USER-DECISION` 노트에 `withdraw-criteria:` 줄이 그 기준을 적었을 때만 보류를 풀고 `card.hold_released`를 남겨요. `card import`로 들어온 노트(`origin='import'`)는 보류를 풀지 않아요.
+- `card note`(`src/card/work.rs`): `withdraw-criteria:` 줄은 등록된 리더 세션만 써요.
+- `src/ops/card.rs` 도움말과 `flows/ended-holders.md`. `source-manifest.json`은 이 문서의 해시를 적지 않아 바꾸지 않았어요.
+
+### 확인
+
+| 기준 | 상태 | 근거 |
+| --- | --- | --- |
+| AC-1 ~ AC-6 | met | `cargo test --locked --offline --test card -- card_split_cli:: card_finish_withdraw:: card_finish_release_hold:: card_land_open_criteria::` 44 passed, 0 failed |
+| AC-7 | not_run | 랜딩 뒤 설치본이 있어야 해요 |
+
+- 문서 고정 테스트: `--test leader_route --test next_flow_skill_scan` 28·82 passed.
+- 뮤턴트: 표시 줄 검사, `card note` 관문, 분리의 사전 관문, 분리의 리더 확인, 가져온 노트 제외를 하나씩 뺐을 때 해당 테스트가 모두 exit 101로 실패했어요.
+
+### 남은 것
+
+- 이 변경이 설치되기 전에 쓰인 `withdraw-criteria:` 줄은 쓴 사람을 다시 확인하지 않아요. 리더가 노트를 번호로 이름해야만 쓰여요.
+- D-4(`card criterion --withdraw`의 빈틈)는 `docs/later.md`에 남겨요.
