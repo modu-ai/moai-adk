@@ -278,6 +278,31 @@ impl World {
         ));
     }
 
+    /// A note of `kind` with the body `text`, written by `session` through the CLI.
+    fn note(&self, card: &str, session: &str, kind: &str, text: &str) -> Output {
+        let mut child = self
+            .home
+            .command(&[
+                "card",
+                "note",
+                card,
+                "--kind",
+                kind,
+                "--by",
+                "agent",
+                "--project",
+                &self.p,
+            ])
+            .env(SESSION_VAR, session)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run moai");
+        common::feed_stdin(&mut child, text.as_bytes());
+        child.wait_with_output().unwrap()
+    }
+
     /// A `USER-DECISION ` note on the card, written through the CLI; returns its `note_id`.
     fn user_decision_note(&self, card: &str, tail: &str) -> i64 {
         let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
@@ -653,4 +678,129 @@ fn a_verdict_hold_refuses_the_withdraw_close() {
         )),
         Some("open".to_string()),
     );
+}
+
+/// The `--withdraw` reason that names the notes `notes`.
+fn reason_naming(notes: &[i64]) -> String {
+    let named: Vec<String> = notes
+        .iter()
+        .map(|n| format!("USER-DECISION note {n}"))
+        .collect();
+    format!("{}: the user dropped it", named.join(", "))
+}
+
+/// AC-3 of SPEC-20261226-landed-card-close (REQ-3, REQ-5): a `withdraw-criteria:` line of a
+/// named decision note releases the hold of the criterion it lists, in the closing call, and
+/// records it.
+#[test]
+fn a_marked_decision_note_releases_the_hold_it_withdraws() {
+    let w = World::new();
+    let card = w.card_named("fix", "src/", &["first", "second", "third"]);
+    let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
+    w.pass_holding(id, &w.head, &[2]);
+    w.land_unreviewed(&card, &w.head);
+    let note = w.user_decision_note(&card, "the user dropped it\nwithdraw-criteria: 2");
+
+    let done = w
+        .finish(
+            &card,
+            Some(S_L),
+            "leader",
+            None,
+            &["1=card review note", "3=card review note"],
+            &[(2, reason_naming(&[note]))],
+        )
+        .unwrap();
+    assert_eq!(done["closed"], json!(true), "{done}");
+    assert_eq!(
+        w.text(&format!(
+            "SELECT status FROM card_ac WHERE card_id = {id} AND seq = 2"
+        )),
+        Some("withdrawn".to_string()),
+    );
+    assert_eq!(
+        w.text(
+            "SELECT json_extract(payload, '$.route') || ' ' || json_extract(payload, '$.note') \
+             FROM event WHERE kind = 'card.hold_released'"
+        ),
+        Some(format!("withdrawn {note}")),
+    );
+}
+
+/// AC-4 (REQ-4, REQ-7): only the marker line of a decision note of this card releases a hold.
+/// A criterion number in prose or in a date, a line that lists another number, a malformed line,
+/// a plain note and a note of another card all leave the hold, and nothing is written.
+#[test]
+fn only_a_marker_line_releases_a_hold() {
+    let w = World::new();
+    let card = w.card_named("fix", "src/", &["first", "second", "third"]);
+    let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
+    w.pass_holding(id, &w.head, &[2, 3]);
+    w.land_unreviewed(&card, &w.head);
+    let other = w.card_named("fix", "docs/", &["other"]);
+    // Several notes on one card, so none takes the `--ref` of `user_decision_note`.
+    let noted = |card: &str, text: &str| -> i64 {
+        result(&w.note(card, S_L, "decision", text));
+        w.count("SELECT max(note_id) FROM card_note")
+    };
+    let prose = noted(&card, "USER-DECISION the user dropped criterion 2");
+    let dated = noted(&card, "USER-DECISION keep 3, it stays (2026-12-02)");
+    let another = noted(&card, "USER-DECISION drop it\nwithdraw-criteria: 1");
+    let malformed = noted(
+        &card,
+        "USER-DECISION drop it\nwithdraw-criteria: 2 and more",
+    );
+    let foreign = noted(&other, "USER-DECISION drop it\nwithdraw-criteria: 2");
+    let plain = noted(&card, "quoted\nwithdraw-criteria: 2");
+    let marked = noted(&card, "USER-DECISION drop it\nwithdraw-criteria: 2");
+
+    let refused = |notes: &[i64], withdraw: i64, met: &[&str]| {
+        let before = w.dump();
+        let err = w
+            .finish(
+                &card,
+                Some(S_L),
+                "leader",
+                None,
+                met,
+                &[(withdraw, reason_naming(notes))],
+            )
+            .unwrap_err();
+        assert!(err.contains("finish_held"), "{notes:?}: {err}");
+        assert_eq!(w.dump(), before, "{notes:?}: a refused call wrote nothing");
+        err
+    };
+    let both = ["1=card review note", "3=card review note"];
+    for notes in [
+        vec![prose],
+        vec![dated],
+        vec![another],
+        vec![malformed],
+        vec![prose, foreign],
+        vec![prose, plain],
+    ] {
+        refused(&notes, 2, &both);
+    }
+    // The marked note releases the criterion it lists and no other: 3 stays held.
+    let err = refused(&[marked], 2, &both);
+    assert!(err.contains("criterion 3 held by reviewer"), "{err}");
+    assert!(!err.contains("criterion 2 held by reviewer"), "{err}");
+}
+
+/// AC-5 (REQ-6): a session that is not the live leader writes no `withdraw-criteria:` line.
+#[test]
+fn a_marker_line_is_written_by_the_leader_only() {
+    let w = World::new();
+    let (card, _, _) = landed_card(&w);
+    let before = w.dump();
+    let out = w.note(
+        &card,
+        S_A,
+        "report",
+        "USER-DECISION quoted\n  withdraw-criteria: 2",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let message = envelope(&out)["error"]["message"].to_string();
+    assert!(message.contains("withdraw-criteria"), "{message}");
+    assert_eq!(w.dump(), before, "a refused note wrote nothing");
 }

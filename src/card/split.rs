@@ -20,16 +20,21 @@
 //! are copied, not withdrawn one by one. The card is refused first unless its lease ended; its
 //! criteria stay open on the withdrawn card and its withdrawal names the new card.
 //!
+//! A `review` card whose reservation is `released` has nothing to reclaim
+//! (SPEC-20261226-landed-card-close): only `--by leader` splits it. With a met criterion step 1
+//! asks every gate of the close and writes nothing, and steps 4 and 5 are one write: the close
+//! withdraws the moved criteria and drops the holds on them, which do not follow to the new card.
+//!
 //! A stop after step 2 leaves this session holding the card; a stop after step 3 leaves the new
 //! card beside the old criteria. A second run reads the ledger again and moves only what is still
 //! open, so it never copies a criterion twice.
 
 use super::command::{self, open_for_write, AddRequest};
 use super::dispatch::{self, ReclaimRequest};
-use super::finish::{self, FinishRequest};
+use super::finish::{self, FinishRequest, Withdrawal};
 use super::input::{self, CardRef};
 use super::{spec_link, work};
-use crate::ledger::workflow::{self, CriterionChange};
+use crate::ledger::workflow::{self, CriterionChange, LEADER_BY};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -183,12 +188,23 @@ pub fn split(
         return Err(format!("{why}; nothing was moved"));
     }
     let head12 = req.head.get(..12).unwrap_or(req.head);
+    // A landed `review` card whose reservation is `released` has nothing to reclaim
+    // (SPEC-20261226-landed-card-close REQ-1): the leader splits it, and the old card closes
+    // with the moved criteria withdrawn in the one write of the close.
+    let released = before.state == "review"
+        && matches!(&before.reservation, Some((_, _, status, _)) if status == "released");
+    if released && req.by != LEADER_BY {
+        return Err(refused(format!(
+            "only the leader splits {name}, whose reservation is released: give --by {LEADER_BY}; \
+             nothing was moved"
+        )));
+    }
     // A card none of whose criteria was met cannot close: it is withdrawn, and `card withdraw`
     // refuses a lease that still runs, so no reclaim comes first (a reclaim makes the lease
     // live). Its criteria are copied and stay open on the withdrawn card. The refusal comes
     // before any write.
     let withdrawn_whole = before.met == 0;
-    if withdrawn_whole {
+    if withdrawn_whole && !released {
         match &before.reservation {
             None => {}
             Some((_, _, status, false)) if status == "held" => {}
@@ -205,25 +221,44 @@ pub fn split(
 
     // 1. Prove and record the landing. With no `--met` this never closes a card that has an
     // open criterion; it refuses a head that git does not show inside the integration branch.
-    let landing = finish::finish(
-        project,
-        home,
-        reference,
-        &FinishRequest {
-            session: Some(req.session),
-            head: Some(req.head),
-            met: &[],
-            evidence_report: None,
-            evidence_note: None,
-            generation: None,
-            by: req.by,
-        },
-    )
+    // A released card with a met criterion closes in step 5, so every gate of that close is
+    // asked here instead, with nothing written (REQ-2).
+    let close_released = released && !withdrawn_whole;
+    let request = |generation| FinishRequest {
+        session: Some(req.session),
+        head: Some(req.head),
+        met: &[],
+        evidence_report: None,
+        evidence_note: None,
+        generation,
+        by: req.by,
+    };
+    let moving = |reason: &str| -> Vec<(i64, String)> {
+        before
+            .open
+            .iter()
+            .map(|(seq, _)| (*seq, reason.to_string()))
+            .collect()
+    };
+    let landing = if close_released {
+        finish::close(
+            project,
+            home,
+            reference,
+            &request(None),
+            &moving("moved"),
+            &[],
+            Withdrawal::Moved { check_only: true },
+        )
+    } else {
+        finish::finish(project, home, reference, &request(None))
+    }
     .map_err(|why| format!("{why}; nothing was moved"))?;
 
-    // 2. Hold the card as this session: reclaim it unless this session's own lease is live.
+    // 2. Hold the card as this session: reclaim it unless this session's own lease is live. A
+    // released card is closed by the leader without a reservation.
     let generation = match &before.reservation {
-        _ if withdrawn_whole => None,
+        _ if withdrawn_whole || released => None,
         Some((generation, holder, status, live))
             if holder == req.session && *live && status != "reclaimed" && status != "released" =>
         {
@@ -327,21 +362,27 @@ pub fn split(
 
     // 5. Close the old card on the landing, or withdraw it when no criterion was ever met.
     let (closed, how) = if before.met > 0 {
-        let done = finish::finish(
-            project,
-            home,
-            reference,
-            &FinishRequest {
-                session: Some(req.session),
-                head: Some(req.head),
-                met: &[],
-                evidence_report: None,
-                evidence_note: None,
-                generation,
-                by: req.by,
-            },
-        )
-        .map_err(|why| format!("{why}; the criteria moved to {new_name}, {name} is not closed"))?;
+        let done = if close_released {
+            finish::close(
+                project,
+                home,
+                reference,
+                &request(None),
+                &moving(&reason),
+                &[],
+                Withdrawal::Moved { check_only: false },
+            )
+            .map_err(|why| {
+                format!(
+                    "{why}; {new_name} exists with the open criteria, {name} is unchanged: \
+                     withdraw {new_name} or close {name} once the refusal is lifted"
+                )
+            })?
+        } else {
+            finish::finish(project, home, reference, &request(generation)).map_err(|why| {
+                format!("{why}; the criteria moved to {new_name}, {name} is not closed")
+            })?
+        };
         (done["closed"].as_bool().unwrap_or(false), "finish")
     } else {
         work::withdraw(

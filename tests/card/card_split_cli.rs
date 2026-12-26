@@ -249,6 +249,14 @@ impl World {
         ));
     }
 
+    /// The reservation of the card as a landed review card is left: `released`.
+    fn release(&self, card: &str) {
+        self.sql(&format!(
+            "UPDATE reservation SET status = 'released' WHERE card_id = {}",
+            number(card)
+        ));
+    }
+
     fn end_lease(&self, card: &str) {
         self.sql(&format!(
             "UPDATE reservation SET lease_until = unixepoch() - 100 WHERE card_id = {}",
@@ -496,4 +504,126 @@ fn a_head_outside_the_integration_branch_moves_nothing() {
     assert_eq!(w.cards(), 1);
     let statuses: Vec<String> = w.criteria(&card).into_iter().map(|c| c.1).collect();
     assert_eq!(statuses, ["met", "open"]);
+}
+
+/// AC-1 of SPEC-20261226-landed-card-close (REQ-1): a landed `review` card whose reservation is
+/// `released` is split by the leader. The held open criteria move (their holds do not follow,
+/// and each dropped hold is recorded), and the old card closes on the landing.
+#[test]
+fn split_closes_a_landed_review_card_with_a_released_reservation() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two", "three"]);
+    w.met(&card, 1);
+    let head = w.landed_head();
+    w.pass(&card, &head, &["2", "3"]);
+    w.release(&card);
+    let answer = result(&w.split(&card, &head));
+    let new = answer["new_card"].as_str().unwrap().to_string();
+    assert_eq!(answer["moved"], json!([2, 3]), "{answer}");
+    assert_eq!(answer["closed"], json!(true), "{answer}");
+    assert_eq!(answer["closed_by"], json!("finish"), "{answer}");
+    assert_eq!(w.state(&card), "done");
+    let reason = format!("moved to {new}");
+    assert_eq!(
+        w.criteria(&card),
+        vec![
+            ("one".into(), "met".into(), None),
+            ("two".into(), "withdrawn".into(), Some(reason.clone())),
+            ("three".into(), "withdrawn".into(), Some(reason)),
+        ]
+    );
+    assert_eq!(w.state(&new), "draft");
+    let texts: Vec<String> = w.criteria(&new).into_iter().map(|c| c.0).collect();
+    assert_eq!(texts, ["two", "three"]);
+    let dropped: i64 = w.query(
+        "SELECT count(*) FROM event WHERE kind = 'card.hold_released' \
+         AND json_extract(payload, '$.route') = 'moved'",
+    );
+    assert_eq!(dropped, 2);
+}
+
+/// AC-1: a released card with no met criterion is withdrawn and the new card carries them all.
+#[test]
+fn split_withdraws_a_released_review_card_with_no_met_criterion() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    let head = w.landed_head();
+    w.release(&card);
+    let answer = result(&w.split(&card, &head));
+    let new = answer["new_card"].as_str().unwrap().to_string();
+    assert_eq!(answer["closed_by"], json!("withdraw"), "{answer}");
+    assert_eq!(answer["moved"], json!([1, 2]), "{answer}");
+    assert_eq!(w.state(&card), "hold");
+    let texts: Vec<String> = w.criteria(&new).into_iter().map(|c| c.0).collect();
+    assert_eq!(texts, ["one", "two"]);
+}
+
+/// AC-2 (REQ-2): a released card with no met criterion is withdrawn, not closed, so no close
+/// asks who calls; the split itself refuses a `--by` other than the leader.
+#[test]
+fn a_released_split_is_the_leaders_alone() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    let head = w.landed_head();
+    w.release(&card);
+    let events: i64 = w.query("SELECT count(*) FROM event");
+    let why = refusal(&w.card(
+        Some(S_A),
+        &["split", &card, "--head", &head, "--by", "agent"],
+    ));
+    assert!(why.contains("only the leader splits"), "{why}");
+    assert_eq!(w.cards(), 1);
+    assert_eq!(w.query::<i64>("SELECT count(*) FROM event"), events);
+}
+
+/// AC-2 (REQ-2): every gate refuses a split of a released card before the first write: not the
+/// leader, a head outside the integration branch, no PASS verdict, a card HOLD and a held `met`
+/// criterion.
+#[test]
+fn a_refused_split_of_a_released_card_writes_nothing() {
+    let cases = ["not leader", "not landed", "no verdict", "hold", "held met"];
+    for case in cases {
+        let w = World::new();
+        let card = w.review_card(&["one", "two"]);
+        w.met(&card, 1);
+        let head = w.landed_head();
+        match case {
+            "no verdict" => {}
+            "held met" => w.pass(&card, &head, &["1"]),
+            _ => w.pass(&card, &head, &[]),
+        }
+        w.release(&card);
+        if case == "not landed" {
+            git(&w.project, &["update-ref", "refs/heads/integ", &w.c0]);
+        }
+        if case == "hold" {
+            // `card hold` takes no `review` card, so the HOLD is the event it writes.
+            w.insert_event(
+                &card,
+                S_LEAD,
+                "card.hold",
+                &json!({"category": "money", "reason": "waiting", "by": "leader"}),
+            );
+        }
+        let state = w.state(&card);
+        let events: i64 = w.query("SELECT count(*) FROM event");
+        let out = if case == "not leader" {
+            w.card(
+                Some(S_A),
+                &["split", &card, "--head", &head, "--by", "leader"],
+            )
+        } else {
+            w.split(&card, &head)
+        };
+        let why = refusal(&out);
+        assert_eq!(w.cards(), 1, "{case}: {why}");
+        assert_eq!(w.state(&card), state, "{case}: {why}");
+        assert_eq!(
+            w.query::<i64>("SELECT count(*) FROM event"),
+            events,
+            "{case}: {why}"
+        );
+        let statuses: Vec<String> = w.criteria(&card).into_iter().map(|c| c.1).collect();
+        assert_eq!(statuses, ["met", "open"], "{case}: {why}");
+    }
 }
