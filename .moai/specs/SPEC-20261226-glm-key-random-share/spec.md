@@ -1,11 +1,10 @@
 ---
 id: SPEC-20261226-glm-key-random-share
 title: "GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-26
 branch: spec/glm-key-random-share-20261226
-approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더 채팅: 승인 (USER-DECISION 노트 16180; digest는 승인 대상 문서의 moai spec show approval_digest를 작성 레인이 직접 읽은 값과 같아요)", digest: "sha256:a72ee34615a39c716d8c93e547e1c4ed29081df9e66a11a929e8ea0ee0699064"}
 ---
 
 # GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요
@@ -75,7 +74,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/key_vault.rs`
 - write: `src/session.rs`
 - write: `src/ops/key_status.rs`
+- write: `src/ops/key_which.rs` (후보 표시, REQ-16 — 승인 뒤 Scope 보완, 리더 결정 대기 없이 AC-5를 위해)
 - write: `src/ops/key_use.rs` (모듈 문서와 `--clear` 잔여 정리만)
+- write: `src/main.rs` (`--key` 도움말 문장과 그 확인 테스트만 — 개정 2, 새 명령·옵션·동작 변경 없음)
+- write: `src/ops/key_set.rs` (문서 문장만 — 개정 2)
 - write: `tests/key_rotation_cli.rs`
 - write: `.moai/specs/SPEC-20261226-glm-key-random-share/**`
 - write: `tests/fixtures/help/` (도움말 줄, `card line-lease`로 잠그고 커밋 뒤 반납)
@@ -87,9 +89,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - read-only: `tests/launcher_key_vault.rs`
 - forbidden: `Cargo.toml` (무작위는 표준 라이브러리만 — D-3)
 - forbidden: `src/lib.rs` (새 소스 파일을 만들지 않아요)
-- forbidden: `src/main.rs` (새 명령이나 플래그가 없어요)
 
-Notes on the scope, outside the path lines: live 기록과 픽 잠금은 이름·프로젝트·pid·시각만 담고 값은 없어요. 테스트와 위험 경로 실행은 임시 HOME만 쓰고, 실제 볼트(`~/.moai/vault`)의 어떤 파일도 열지 않아요. `key-use`와 `key-status`의 turn·next 문장이 바뀌어 두 ops 파일이 범위에 있고, `main.rs`는 이제 손댈 게 없어요. README와 docs-site는 SYNC가 같은 브랜치에서 써요.
+Notes on the scope, outside the path lines: live 기록과 픽 잠금은 이름·프로젝트·pid·시각만 담고 값은 없어요. 테스트와 위험 경로 실행은 임시 HOME만 쓰고, 실제 볼트(`~/.moai/vault`)의 어떤 파일도 열지 않아요. `key-use`·`key-status`·`key-which`의 turn·next 문장이 바뀌어 세 ops 파일이 범위에 있고, 개정 2로 `main.rs`의 `--key` 도움말 문장과 그 확인 테스트, `key_set.rs`의 문서 문장이 write예요(사용자 승인, 2026-12-26). README와 docs-site는 SYNC가 같은 브랜치에서 써요.
 
 ## Plan
 
