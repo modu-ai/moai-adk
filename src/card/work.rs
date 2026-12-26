@@ -369,16 +369,12 @@ fn opens_with_rejoin_marker(text: &str) -> bool {
         .is_some_and(|l| l.trim_start().starts_with("REJOIN "))
 }
 
-/// The refusal of a `REJOIN` body from a session that is not a session of a live leader entry
-/// (the entry's `session` or one of its `previous_sessions`), and `Ok` for one that is. A call
-/// with no session id, an unreadable registry and an expired lease are refusals, never a pass.
-fn refuse_rejoin_body(project: &Path, session: Option<&str>) -> Result<()> {
-    let refused = |why: &str| {
-        format!(
-            "card note refused: a note that starts with `REJOIN ` is written by `card rejoin` \
-             for the registered leader session only; {why}"
-        )
-    };
+/// The refusal of a note body that only a leader writes, from a session that is not a session of
+/// a live leader entry (the entry's `session` or one of its `previous_sessions`), and `Ok` for
+/// one that is; `rule` says which body it is. A call with no session id, an unreadable registry
+/// and an expired lease are refusals, never a pass.
+fn refuse_unless_leader(project: &Path, session: Option<&str>, rule: &str) -> Result<()> {
+    let refused = |why: &str| format!("card note refused: {rule}; {why}");
     let Some(me) = session else {
         return Err(refused("this call has no session id"));
     };
@@ -442,7 +438,22 @@ pub fn note_at(
     // body that opens with the marker is written only by a session of a live leader entry; the
     // `--by` name proves nothing.
     if opens_with_rejoin_marker(text) {
-        refuse_rejoin_body(project, req.session)?;
+        refuse_unless_leader(
+            project,
+            req.session,
+            "a note that starts with `REJOIN ` is written by `card rejoin` for the registered \
+             leader session only",
+        )?;
+    }
+    // SPEC-20261226-landed-card-close REQ-6: a `withdraw-criteria:` line releases verdict holds,
+    // so only the leader writes one.
+    if super::finish::has_withdraw_marker(text) {
+        refuse_unless_leader(
+            project,
+            req.session,
+            "a note with a `withdraw-criteria:` line is written by the registered leader session \
+             only",
+        )?;
     }
     // C-68 AC-3: the one-line fields pass the same screen as the body.
     if let Some(r) = req.reference {

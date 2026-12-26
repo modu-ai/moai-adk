@@ -39,7 +39,9 @@
 //! [`finish_with_withdrawals`], are the leader's close of a proven-landed card: the named open
 //! criteria are marked `withdrawn` with their reasons in the same close, out of the close's
 //! tally, so the card closes when every other open criterion is met. Only `--by leader` is
-//! accepted, and every reason names, by number, a `USER-DECISION` note of the card.
+//! accepted, and every reason names, by number, a `USER-DECISION` note of the card. When a
+//! verdict holds a withdrawn criterion, the hold is released only if a named note has a
+//! `withdraw-criteria:` line listing it (SPEC-20261226-landed-card-close).
 //!
 //! `--release-hold N=NOTE` (SPEC-20261218-verdict-hold-release), run through
 //! [`finish_releasing`], is the leader's release of a standing verdict hold on criterion N in the
@@ -414,6 +416,79 @@ fn check_user_decision_notes(
         }
     }
     Ok(())
+}
+
+/// The line a leader writes in a `USER-DECISION` note to name the criteria whose verdict holds a
+/// `--withdraw` may release (SPEC-20261226-landed-card-close D-1): `withdraw-criteria: 8, 9`.
+const WITHDRAW_MARKER: &str = "withdraw-criteria:";
+
+/// Whether a note body has a marker line, whatever follows the marker. `card note` asks, so that
+/// only the leader writes one (REQ-6).
+pub(super) fn has_withdraw_marker(body: &str) -> bool {
+    body.lines()
+        .any(|line| line.trim_start().starts_with(WITHDRAW_MARKER))
+}
+
+/// The criterion numbers the marker lines of `body` list. A line that holds anything but
+/// comma-separated numbers after the marker lists none.
+fn marked_criteria(body: &str) -> Vec<i64> {
+    body.lines()
+        .filter_map(|line| line.trim().strip_prefix(WITHDRAW_MARKER))
+        .filter_map(|rest| {
+            rest.split(',')
+                .map(|n| n.trim().parse::<i64>().ok().filter(|n| *n >= 1))
+                .collect::<Option<Vec<_>>>()
+        })
+        .flatten()
+        .collect()
+}
+
+/// The holds a `--withdraw` call may release (REQ-3 of SPEC-20261226-landed-card-close): the
+/// entries for which a `USER-DECISION` note of the card that the reason names has a marker line
+/// listing the criterion. A criterion no such note lists keeps its holds.
+fn marked_releases(
+    conn: &rusqlite::Connection,
+    card_id: i64,
+    withdraw: &[(i64, String)],
+) -> Result<Vec<workflow::HoldRelease>> {
+    let notes = user_decision_notes(conn, card_id)?;
+    let mut releases = Vec::new();
+    for (seq, reason) in withdraw {
+        for note in digit_runs(reason).into_iter().filter(|n| notes.contains(n)) {
+            // A note `card import` brought in never passed the leader's gate of `card note`,
+            // so its marker line releases nothing.
+            let body: Option<String> = conn
+                .query_row(
+                    "SELECT body FROM card_note \
+                     WHERE card_id = ?1 AND note_id = ?2 AND origin = 'local'",
+                    rusqlite::params![card_id, note],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| LedgerError::from(e).to_string())?;
+            if body.is_some_and(|body| marked_criteria(&body).contains(seq)) {
+                releases.push(workflow::HoldRelease {
+                    seq: *seq,
+                    note: Some(note),
+                    ended: Vec::new(),
+                    basis: workflow::ReleaseBasis::Withdrawn,
+                });
+                break;
+            }
+        }
+    }
+    Ok(releases)
+}
+
+/// What the `withdraw` entries of a close rest on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Withdrawal {
+    /// `card finish --withdraw`: each reason names a `USER-DECISION` note of the card.
+    Decision,
+    /// `card split`: the criteria move to a new card (SPEC-20261226-landed-card-close REQ-1).
+    /// With `check_only` every gate of the close runs and nothing is written, so the split adds
+    /// no card for a close that would be refused (REQ-2).
+    Moved { check_only: bool },
 }
 
 /// Each `--release-hold N=NOTE` as (criterion number, note number), the sibling of
@@ -845,6 +920,28 @@ pub fn finish_releasing(
     withdraw: &[(i64, String)],
     release: &[(i64, i64)],
 ) -> Result<Value> {
+    close(
+        project,
+        home,
+        reference,
+        req,
+        withdraw,
+        release,
+        Withdrawal::Decision,
+    )
+}
+
+/// The one close behind [`finish_releasing`] and `card split` of a card with a released
+/// reservation; `basis` says what the `withdraw` entries rest on.
+pub(super) fn close(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    req: &FinishRequest<'_>,
+    withdraw: &[(i64, String)],
+    release: &[(i64, i64)],
+    basis: Withdrawal,
+) -> Result<Value> {
     let card_id = card_id(reference)?;
     check_by(req.by)?;
     // REQ-1 to REQ-3: the gate judges the leader word only, before any ledger is opened.
@@ -981,7 +1078,9 @@ pub fn finish_releasing(
                          merged pull request link alone does not prove one",
                     ));
                 }
-                check_user_decision_notes(ledger.conn(), card_id, withdraw)?;
+                if basis == Withdrawal::Decision {
+                    check_user_decision_notes(ledger.conn(), card_id, withdraw)?;
+                }
             }
             // The SPEC the card names must pass what `card done` asks of it: read from the tip
             // git proved the landing against, because the checkout may not have moved to it yet.
@@ -1058,10 +1157,27 @@ pub fn finish_releasing(
             .iter()
             .map(|(seq, note)| workflow::HoldRelease {
                 seq: *seq,
-                note: *note,
+                note: Some(*note),
                 ended: ended.clone(),
+                basis: workflow::ReleaseBasis::Evidence,
             })
             .collect();
+    }
+    match basis {
+        Withdrawal::Decision => {
+            releases.extend(marked_releases(ledger.conn(), card_id, withdraw)?);
+        }
+        Withdrawal::Moved { check_only } => {
+            if check_only {
+                return Ok(json!({"via": "landing"}));
+            }
+            releases.extend(withdraw.iter().map(|(seq, _)| workflow::HoldRelease {
+                seq: *seq,
+                note: None,
+                ended: Vec::new(),
+                basis: workflow::ReleaseBasis::Moved,
+            }));
+        }
     }
     let done = workflow::finish_releasing(
         &mut ledger,

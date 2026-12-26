@@ -2042,18 +2042,33 @@ fn verdict_holds(
         .collect())
 }
 
-/// One `--release-hold N=NOTE` of a finish (SPEC-20261218-verdict-hold-release): the leader
-/// releases the standing hold on criterion `seq` in the call that closes the card. The caller made
-/// the proofs the ledger cannot make (git, the session registry); the transaction checks them
+/// Why a finish may drop the standing hold on a criterion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseBasis {
+    /// `--release-hold`: the criterion is met or every reviewer that holds it ended
+    /// (SPEC-20261218-verdict-hold-release).
+    Evidence,
+    /// `--withdraw` of a criterion that a `withdraw-criteria:` line of a `USER-DECISION` note
+    /// lists (SPEC-20261226-landed-card-close REQ-3).
+    Withdrawn,
+    /// `card split`: the open criterion moves to a new card, where it stays open
+    /// (SPEC-20261226-landed-card-close D-3).
+    Moved,
+}
+
+/// A hold a finish may release, in the call that closes the card. The caller made the proofs the
+/// ledger cannot make (git, the session registry, the note text); the transaction checks them
 /// against the holds as they stand when it writes.
 #[derive(Debug, Clone)]
 pub struct HoldRelease {
     /// The criterion whose hold is released.
     pub seq: i64,
-    /// The `note_id` of the `USER-DECISION` note of the card that names the criterion.
-    pub note: i64,
-    /// The reviewer sessions the caller proved ended.
+    /// The `note_id` of the `USER-DECISION` note of the card; `None` for a move.
+    pub note: Option<i64>,
+    /// The reviewer sessions the caller proved ended (read for [`ReleaseBasis::Evidence`]).
     pub ended: Vec<String>,
+    /// Why the hold may be dropped.
+    pub basis: ReleaseBasis,
 }
 
 /// How a release was proven.
@@ -2063,6 +2078,10 @@ enum ReleaseRoute {
     Met,
     /// Every holding reviewer ended and another reviewer's PASS leaves the criterion out of `open`.
     Ended,
+    /// The call withdraws the criterion on a decision note that lists it.
+    Withdrawn,
+    /// The call closes the card after the criterion moved to a new card.
+    Moved,
 }
 
 impl ReleaseRoute {
@@ -2070,6 +2089,8 @@ impl ReleaseRoute {
         match self {
             ReleaseRoute::Met => "met",
             ReleaseRoute::Ended => "ended",
+            ReleaseRoute::Withdrawn => "withdrawn",
+            ReleaseRoute::Moved => "moved",
         }
     }
 }
@@ -2106,6 +2127,17 @@ fn release_holds(
             ));
         }
         let standing: Vec<&(i64, VerdictEvent)> = holds.iter().filter(|(s, _)| *s == seq).collect();
+        // A withdrawal or a move takes the criterion off this card whether or not a verdict
+        // holds it, so there is nothing to prove beyond what the caller read.
+        let dropped = match release.basis {
+            ReleaseBasis::Evidence => None,
+            ReleaseBasis::Withdrawn => Some(ReleaseRoute::Withdrawn),
+            ReleaseBasis::Moved => Some(ReleaseRoute::Moved),
+        };
+        if let Some(route) = dropped {
+            out.extend(standing.iter().map(|(_, held)| (seq, held.clone(), route)));
+            continue;
+        }
         if standing.is_empty() {
             return refused(format!(
                 "criterion {seq} has no standing verdict hold to release; nothing was changed"
@@ -3299,9 +3331,20 @@ pub fn finish_releasing(
     withdrawals: &[(i64, String)],
     releases: &[HoldRelease],
 ) -> Result<Finished, WorkflowError> {
-    if !releases.is_empty() && !withdrawals.is_empty() {
+    let by_evidence = releases.iter().any(|r| r.basis == ReleaseBasis::Evidence);
+    if by_evidence && !withdrawals.is_empty() {
         return Err(WorkflowError::FinishRefused(
             "--release-hold and --withdraw cannot be used in one call; nothing was changed".into(),
+        ));
+    }
+    // A hold is dropped as withdrawn or moved only for a criterion this call withdraws.
+    if releases
+        .iter()
+        .any(|r| r.basis != ReleaseBasis::Evidence && !withdrawals.iter().any(|w| w.0 == r.seq))
+    {
+        return Err(WorkflowError::FinishRefused(
+            "a hold is dropped for a criterion the call does not withdraw; nothing was changed"
+                .into(),
         ));
     }
     finish_writing(
@@ -3410,7 +3453,8 @@ fn finish_writing(
         // and by nothing else; the holds it names are read here too, so the proofs are judged
         // against the holds as they stand in this transaction.
         let mut lifted: Lifted = Vec::new();
-        if !releases.is_empty() && landing_only {
+        let by_evidence = releases.iter().any(|r| r.basis == ReleaseBasis::Evidence);
+        if by_evidence && landing_only {
             return Ok(Err(WorkflowError::FinishRefused(
                 "--release-hold releases a hold only in a call that closes the card; this call \
                  closes nothing because an open criterion has no --met; nothing was changed"
@@ -3434,7 +3478,9 @@ fn finish_writing(
                 return Ok(Err(match held_refusal(&kept) {
                     WorkflowError::VerdictHeld(text) => WorkflowError::VerdictHeld(format!(
                         "{text}; the leader releases a hold with `card finish --release-hold \
-                         N=<USER-DECISION note number>`"
+                         N=<USER-DECISION note number>`, or withdraws the criterion with \
+                         `--withdraw`, naming a USER-DECISION note that has a \
+                         `withdraw-criteria: N` line"
                     )),
                     other => other,
                 }));
@@ -3555,7 +3601,7 @@ fn finish_writing(
         // One event per PASS whose hold the call released, in the transaction of the finish
         // event (SPEC-20261218-verdict-hold-release REQ-1).
         for (seq, held, route) in &lifted {
-            let note = releases.iter().find(|r| r.seq == *seq).map(|r| r.note);
+            let note = releases.iter().find(|r| r.seq == *seq).and_then(|r| r.note);
             reservation::add_event(
                 tx,
                 now,

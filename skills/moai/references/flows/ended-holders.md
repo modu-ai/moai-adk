@@ -28,6 +28,10 @@ A `verdict_hold(<reviewer>)` criterion is never put in `--met`, whatever evidenc
 
 When every open criterion has evidence and none is held, run `moai card finish <card> --head <landed head> --met <N>=<evidence> --by leader` with the landed head and one `--met` per open criterion. `card finish` with `--met` also runs the landing's verdict check, so the card stays open when that check refuses its head. `card finish` does not check holds: given every open number, held ones included, it closes the card over the reviewer.
 
+A hold also ends when the user decides to drop the criterion: the leader writes a `USER-DECISION` note with a line `withdraw-criteria: <N>[, <N>]` and closes the card with `--withdraw <N>=<reason naming that note>`. A note without that line releases no hold.
+
+A `review` card whose reservation is `released` and whose head landed, with criteria still open, is split with `moai card split <card> --head <landed head> --by leader`: the open criteria move to a new card, and holds on them do not follow.
+
 While the holder's lease runs, the leader's `card finish` of a `review` card whose `--head` git shows inside the integration branch still passes, and another session is refused. While it runs, `card reclaim` works only when the holder is proven gone, and withdrawing a criterion needs a reservation of your own.
 
 A criterion that waits for a release is closed only with the id of a green release run whose head contains the card's landed head (`git merge-base --is-ancestor <landed head> <run head>` exits 0). Until such a run exists, leave it open.

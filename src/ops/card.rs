@@ -681,7 +681,9 @@ enum Action {
     /// and only once its lease ended: its criteria are copied and stay open on the withdrawn
     /// card, and a lease that still runs is refused before anything is written. A card with no
     /// open criterion is refused (use `card finish`). A second run moves only what is still
-    /// open.
+    /// open. A `review` card whose reservation is `released` has nothing to reclaim: only
+    /// `--by leader` splits it, the old card closes with the moved criteria withdrawn, and
+    /// reviewer holds on them do not follow to the new card.
     ///
     /// Examples:{n}  moai card split C-12 --head <head> --by leader
     Split {
@@ -1875,6 +1877,8 @@ enum Action {
         met: Vec<String>,
         /// Withdraw an open criterion with its reason, `N=REASON` (repeat for each; REASON names
         /// a `USER-DECISION` note of the card by number; leader only, a proven-landed card only).
+        /// A reviewer hold on N is released only when a named note has a `withdraw-criteria:`
+        /// line listing N.
         #[arg(long = "withdraw")]
         withdraw: Vec<String>,
         /// Release the standing reviewer hold on a criterion, `N=NOTE` (repeat for each; NOTE is
