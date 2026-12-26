@@ -1,0 +1,143 @@
+---
+id: SPEC-20261226-glm-key-random-share
+title: "GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요"
+status: draft
+revision: 1
+created: 2026-12-26
+branch: spec/glm-key-random-share-20261226
+---
+
+# GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요
+
+## Intent
+
+사용자 지시(2026-12-21 18:39 KST): glm-1~4를 무작위로 나눠 쓰되, 켜진 세션이 가장 적게 쓰는 키들 가운데 무작위로 하나를 골라요. 보강(2026-12-26): "429가 안 나도록 해야 한다". 사용자 결정(2026-12-26, 리더 채팅): glm-1~4는 모두 다른 계정이고, 세션당 동시 서브에이전트 상한은 4개예요. z.ai의 동시 연결 한도는 계정별인데 숫자는 공개되지 않았어요(공식 문서에서 확인 못 함). 한 세션이 서브에이전트를 여러 개 띄우면 같은 키(같은 계정)에 요청이 몰리므로 시작 때의 나눔만으로는 부족해요. 그래서 세 겹으로 완화해요: (1) 시작 때 이 컴퓨터의 켜진 GLM 세션을 키별로 세어 가장 한가한 키들 가운데 무작위로 하나를 고르고, (2) GLM 세션의 동시 서브에이전트 수와 워크플로 에이전트 수를 4로 제한하고, (3) 그래도 429가 오면 세션이 멈추지 않게 재시도 감시를 켜되 기다림에 상한을 둬요. 지금의 순서 회전(SPEC-20261209-glm-key-rotation REQ-4)은 이 나눔으로 바뀌고 순서 기록은 은퇴해요. `--key` 고정·세션이 키를 끝까지 유지·값이 어디에도 나오지 않음은 그대로예요. 읽는 사람은 GLM 키 여러 개를 등록해 쓰는 사람이에요.
+
+## Docs
+
+`moai key-use glm a,b,c,d`로 묶으면 새 glm 실행이 켜진 세션이 가장 적은 키들 가운데 무작위로 하나를 골라요. `moai glm --key <name>`은 이번 실행만 그 키를 써요. `moai glm`으로 켜는 모든 GLM 세션(레인 포함)은 런처가 넣은 `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS=4`, `CLAUDE_CODE_RETRY_WATCHDOG=1`, `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS=1800000`으로 돌고, 사용자가 셸이나 설정 파일에 정한 값은 그대로 남아요(고정값은 설정 파일의 env에). GLM이 429로 답하면 두 종류를 나눠 봐요. `[1302]`는 잠깐 몰린 것("Rate limit reached for requests")이라 감시가 재시도해요. `[1308]`·`[1310]`은 5시간·주간/월간 사용량을 다 쓴 것("Usage limit reached …", "Weekly/Monthly Limit Exhausted")이라 다시 시도해도 풀리지 않고, 30분의 기다림이 끝나면 요청이 끝나 세션이 안내를 보여 줘요. 이 문장이 참조 문서의 키 절과 README(4개 언어), docs-site 키 페이지(4개 언어)에 들어가요(SYNC).
+
+## Non-goals
+
+- 키 값의 저장·전달 방식 변경: stdin/`--prompt` 전용과 암호화 형식은 그대로예요.
+- 실행 중 세션의 키 교체: 불가능하며(SPEC-20261209와 같음) 다시 띄우는 길만 안내해요.
+- 429의 자동 감지와 소진 키의 자동 제외: API 오류는 호스트 세션 안에서만 보여서 moai가 신호를 받지 못해요. 소진 키는 다시 묶기(`key-use`)로 목록에서 빼는 것으로 대응해요.
+- z.ai 한도 숫자의 조회나 가정: 공식 문서에 동시 연결 한도의 숫자가 없어서(2026-12-26 읽음, 확인 못 함) 초안은 숫자를 쓰지 않아요.
+- claude 레인에 네 환경 변수 넣기: 이용자 Claude 계정의 재시도 동작은 바꾸지 않아요.
+- docs-site reference 페이지 정리: C-907이 보유해요.
+- 켜진 GLM 세션 수에 따라 상한을 더 낮추는 적응형: live 기록이 있어 가능하지만 이 SPEC의 범위를 넘어요. 후속 카드 후보로 Interview Q3에 남겨요.
+
+## Requirements
+
+<!--
+Rule 1: exactly one `shall` per requirement line; a second behavior goes on its own REQ line (spec check refuses it as req_gears).
+Rule 2: every When requirement needs an IF/THEN requirement that names it in parentheses, or its line ends with "· failure: none — reason" (spec check refuses it as req_failure_path).
+-->
+- REQ-1: A real glm launch (`moai glm`, `-a`·`-l` included) whose project binding holds two or more names shall pick uniformly at random one of the names whose live count on this machine is the fewest, replacing the ordered pick of SPEC-20261209-glm-key-rotation REQ-4.
+- REQ-2 (REQ-1): IF two or more names tie at the fewest count, THEN the pick shall give every tied name the same chance, drawn from a random source a test can seed.
+- REQ-3: Every real glm launch that resolves a named vault key — a bundle pick or a `--key` override — shall create its own live record and hold its exclusive lock while its host runs: a regular private file `glm-key-live/<key name>/<per-session unique name>.live` under the shared HOME state folder, one file per session, its body holding the key name, project, process id and start time and never a value.
+- REQ-4: A key's live count shall be the number of its live records whose exclusive lock a shared probe finds held, read from the shared HOME folder so every project on this machine counts together.
+- REQ-5 (REQ-4): IF a launcher or its host ends however it ends, THEN the OS shall release the record's lock so the session stops counting · failure: none — a probe never counts a lock the OS has released, and a record left behind by an abnormal exit holds no lock.
+- REQ-6 (REQ-1): IF a key has no live record, an unreadable one, or none from a session started before this change, THEN the pick shall read its count as zero and proceed · failure: none — only a pick that cannot proceed at all refuses, with the existing `key_turn_busy` shape.
+- REQ-7: The launcher shall keep one machine-wide pick lock — with the turn lock's own rules (create-new private file, retry window, stale recovery) — over the whole critical section in which it sweeps the bundle's keys, reads the counts, picks, creates its own live record and takes the record's exclusive lock.
+- REQ-8 (REQ-7): IF the launcher's own live record is locked, THEN the launcher shall release the pick lock and not before it, so concurrent launches never all record the same key and no launch reads counts through a gap.
+- REQ-9 (REQ-7): IF the launcher can take a live record's exclusive lock itself, THEN the launcher shall remove that record inside the same critical section and not count it · failure: none — a record that is not a regular file is neither counted nor removed, and a record the launcher cannot lock is left untouched.
+- REQ-10: The launcher shall neither read nor write the turn record and its lock again · failure: none — a single-name binding never kept a turn record, so single-name behavior is unchanged.
+- REQ-11: `moai key-use glm --clear` shall still remove a leftover turn record and a stale turn lock.
+- REQ-12: A glm host launch — `moai glm`, a lane (`-a`, `-l`) included — shall receive `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS=4`, `CLAUDE_CODE_RETRY_WATCHDOG=1` and `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS=1800000` from the launcher, listed by name in `env_keys`.
+- REQ-13: A claude host launch shall receive none of the four variables.
+- REQ-14 (REQ-12): IF the launching shell's environment already carries a non-empty value of any of the four variables, THEN the launcher shall keep that value and add one note that it did not override it.
+- REQ-15: The shipped docs shall tell the reader that a value set in a settings file's `env` block wins over the launcher's injected values, because the host writes each `env` entry into the process environment replacing the value inherited from the shell.
+- REQ-16: A dry run, the compose display, `key-which` and `key-status glm` shall show the candidates with their live counts and the picking scheme instead of one next name.
+- REQ-17 (REQ-16): A dry run, the compose display, `key-which` and `key-status glm` shall create no live record, remove none and touch no turn state.
+- REQ-18: A launch with `--key <name>` shall use exactly that named key and hold that name's live record like any other launch · failure: none — a launch whose key comes from the environment variable or an unnamed vault entry records no live record, because no name is known to it.
+- REQ-19: No key value shall appear in any output, log, live-record body, vault answer or test assertion.
+- REQ-20: A value shall reach the vault only through stdin or `--prompt`, as before.
+- REQ-21: The pick distribution, the live records, the counting, the sweep, the pick lock, the `--key` override, the env injection and the value bans shall be pinned by Rust tests that run the built binary with a temporary HOME and an injected seed, and never the user's real vault.
+- REQ-22: The README (en, ko, ja, zh), the docs-site keys page (4 locales) and the help text shall describe the random share, the live counting, the guidance to relaunch sessions that predate the change, the settings-file override, and the two 429 kinds — `[1302]` transient and `[1308]`·`[1310]` usage exhausted — written in SYNC.
+
+## Acceptance
+
+- AC-1 (REQ-1, REQ-2): with a fixed seed the pick yields every name of the bundle, and over many seeded runs each name comes up within the distribution bounds the test states · verify: `cargo nextest run --locked --offline --test key_rotation_cli share_`
+- AC-2 (REQ-3, REQ-4, REQ-5): two live launches of the same key read count two through their per-session records, a probe after one lock is dropped reads one less, and a launch of another project under the same temporary HOME counts into the same total · verify: `cargo nextest run --locked --offline --test key_rotation_cli live_`
+- AC-3 (REQ-7, REQ-8, REQ-9): N launches started together under one pick lock never all record the same key, and a lock-less leftover record is removed by the next pick while a locked record survives · verify: `cargo nextest run --locked --offline --test key_rotation_cli share_ sweep_`
+- AC-4 (REQ-12, REQ-13, REQ-14): a plain `moai glm` launch's `env_keys` and fake-host env carry the four variables with 4, 4, 1, 1800000, a preset shell value is kept and noted, and a claude launch carries none · verify: `cargo nextest run --locked --offline --test key_rotation_cli inject_` and `cargo nextest run --locked --offline --test launcher_key_vault`
+- AC-5 (REQ-16, REQ-17): a dry run, `key-which`, the compose display and `key-status glm` show candidates with counts, create and remove nothing, and leave the turn state untouched · verify: `cargo nextest run --locked --offline --test key_rotation_cli peek_ status_`
+- AC-6 (REQ-10, REQ-11, REQ-18): `moai glm --key b` picks b and holds b's live record, `--clear` removes the binding and any leftover turn record, and no launch reads or writes the turn record · verify: `cargo nextest run --locked --offline --test key_rotation_cli override_ bind_`
+- AC-7 (REQ-19): no synthetic value appears in the temporary HOME tree, the fake host's env record or any launcher output · verify: the test sweep in `key_rotation_cli` plus `grep -r <synthetic value> <temp HOME>` quoted in the READY
+- AC-8 (REQ-21): the earlier rotation tests pass with their expectations updated for the random pick, and the earlier vault and launcher tests pass unchanged · verify: `cargo nextest run --locked --offline --test key_rotation_cli --test key_vault_cli --test key_names_cli --test key_helper_cli --test launcher_key_vault --test glm_profile_cli --test update_keys_cli`
+- AC-9 (REQ-12, REQ-21): the danger path — a real glm launch with a vault key in a temporary HOME — is reproduced at READY by the same harness · manual: the `moai check affected --card <base>..<head>` receipt quotes the `key_rotation_cli` and `launcher_key_vault` runs with their exit codes and log folder; `not_run` until READY
+- AC-10 (REQ-15, REQ-22): the README (4 languages), the docs-site keys page (4 locales) and the help text carry the new sentences, same meaning in every language · verify: SYNC 단계에서 각 언어 문장을 나란히 인용해요; READY 시점 `not_run`
+
+## Scope
+
+- write: `src/key_vault.rs`
+- write: `src/session.rs`
+- write: `src/ops/key_status.rs`
+- write: `src/ops/key_use.rs` (모듈 문서와 `--clear` 잔여 정리만)
+- write: `tests/key_rotation_cli.rs`
+- write: `.moai/specs/SPEC-20261226-glm-key-random-share/**`
+- write: `tests/fixtures/help/` (도움말 줄, `card line-lease`로 잠그고 커밋 뒤 반납)
+- write: `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md` (SYNC)
+- write: `docs-site/` 키 페이지 4개 언어 (SYNC; 정확한 경로는 C-907 보유 디렉터리와 겹치지 않게 SYNC에서 확인)
+- read-only: `src/glm_settings.rs`
+- read-only: `src/help.rs`
+- read-only: `tests/areas.toml`
+- read-only: `tests/launcher_key_vault.rs`
+- forbidden: `Cargo.toml` (무작위는 표준 라이브러리만 — D-3)
+- forbidden: `src/lib.rs` (새 소스 파일을 만들지 않아요)
+- forbidden: `src/main.rs` (새 명령이나 플래그가 없어요)
+
+Notes on the scope, outside the path lines: live 기록과 픽 잠금은 이름·프로젝트·pid·시각만 담고 값은 없어요. 테스트와 위험 경로 실행은 임시 HOME만 쓰고, 실제 볼트(`~/.moai/vault`)의 어떤 파일도 열지 않아요. `key-use`와 `key-status`의 turn·next 문장이 바뀌어 두 ops 파일이 범위에 있고, `main.rs`는 이제 손댈 게 없어요. README와 docs-site는 SYNC가 같은 브랜치에서 써요.
+
+## Plan
+
+1. 이 SPEC을 승인 절차로 넘겨요: 승인되면 전문을 SPEC 폴더로 옮겨 쓰고 커밋, `moai spec show`의 approval_digest를 읽어 리더에게 보고, 리더가 사용자 승인을 기록해요. 승인 전에는 구현 파일을 쓰지 않아요(tier 2).
+2. 실패하는 테스트 먼저(AC-1, AC-2, AC-3): share_/live_/sweep_ 프리픽스.
+3. `src/key_vault.rs`: 세션별 live 기록 만들기·독점 잠금·공유 probe, 개수 세기, 잔여물 치움(잠금을 얻은 파일만), 기계 공용 픽 잠금과 무작위 픽(시드 주입), turn 읽기·쓰기 제거(REQ-10·REQ-11), `unbind`의 잔여 turn 정리 유지.
+4. `src/session.rs`: `launch()`가 픽과 함께 live 잠금 파일을 받아 `.status()`가 끝날 때까지 쥐는 구조(자식 대기 경로라 런처가 살아 있는 동안 flock이 유지돼요 — session.rs:1694, 1714-1716; 이 런처에 exec 경로는 없어요), glm 호스트 실행 전부에 네 환경 변수 주입(1697-1710의 glm 분기, 역할 무관), 셸에 이미 있는 값 유지와 노트(1711-1713의 `lane_env` 선례와 같은 규칙), compose·key-which 후보 표시.
+5. `src/ops/key_status.rs`(next 대신 후보·개수·방식), `src/ops/key_use.rs`(모듈 문서, `--clear` 잔여 turn 정리 유지).
+6. `tests/key_rotation_cli.rs`: share_/live_/sweep_/inject_/peek_/status_/override_/bind_ 확장. `#![cfg(unix)]`, 합성 키만, 임시 HOME만.
+7. 도움말 줄(`tests/fixtures/help/*`, `card line-lease`), `cargo fmt --all` → clippy → AC의 nextest 명령 → READY 시점 `moai check affected --card <base>..<head>` bare.
+8. READY 노트와 LANE-DONE, 랜딩은 리더. README와 docs-site는 SYNC가 랜딩 전 같은 브랜치에서 써요.
+
+## Risks
+
+- 한 계정의 키를 여러 개 등록하면 나눔 효과가 없어요: 같은 계정의 키는 계정 한도를 함께 쓰므로 키를 바꿔도 계정 사용량은 그대로예요(사용자 결정 2026-12-26으로 glm-1~4는 서로 다른 계정이라 지금 구성에서는 해당 없어요).
+- 변경 전에 켜진 세션은 live 기록이 없어 0으로 세어져요: 새 버전 설치 직후에는 켜져 있던 세션이 개수에 안 들어가 고르게 나뉘지 않아요. 기존 세션을 다시 켜면 풀려요 — 문서와 릴리스 안내에 한 줄로 적어요(REQ-22).
+- `[1308]`·`[1310]`에서 감시의 동작은 Claude Code의 일반 429 처리로 봐요: 재시도가 이어지지만 reset이 시간 단위라 `MAX_WAIT_MS` 상한이 요청을 끝내요. "Spend limits and exhausted usage credits can end the retries"는 Anthropic 계정 문장이라 GLM 게이트웨이에서의 동작은 미검증이고, 상한이 있으므로 끝없는 기다림은 없어요.
+- live 세기는 같은 기계의 flock에서만 유효해요: 원격 기기의 세션은 안 세어요(이 컴퓨터 전체가 범위라는 사용자 지시와 같아요).
+- Windows는 이 SPEC의 테스트가 확인하지 않아요(`#![cfg(unix)]`): 세션별 파일의 독점 잠금 probe와 치움, 잠금이 host 끝까지 유지되는 것, cmd 래퍼를 거치는 시작 경로는 Windows에서 검증되지 않았어요. 기존 턴 잠금의 Windows 전용 제거 재시도(key_vault.rs:1742-1760)가 파일 잠금의 OS 차이를 다루는 선례라, 같은 주의를 live 기록에도 적용해요. 유닉스 테스트만으로 무엇이 확인 안 되는지는 이 줄이 답이에요.
+- 무작위는 "연달아 같은 이름 금지"를 보장하지 않아요: 대신 픽 잠금 한 구간(REQ-7)이 동시 실행의 몰림을 막고, 기존 `bundle_` 테스트의 순서 기대는 이 변경의 증거로 고쳐요(AC-8).
+- `RandomState` 시드는 보안용이 아니라 균등 분배용이에요(D-3).
+- 환경 변수 하한: 네 변수의 요구 버전(v2.1.186/217/269/295 이상)은 설치된 2.1.358보다 낮아요. 그보다 오래된 Claude Code에서는 모르는 변수가 무시되므로 동작이 없어질 뿐 망가지지 않아요.
+- `key-status`의 `next` 필드가 `candidates`로 바뀌는 응답 모양 변경이에요: 이 필드를 프로그램으로 읽는 곳은 저장소에 없고(`git grep`으로 확인), 기존 테스트 기대를 AC-8에서 갱신해요.
+- 상한 4는 무거운 슬라이스를 느리게 해요: 한 레인이 한 번에 띄우는 서브에이전트가 4로 줄어 병렬 확인이 순차에 가까워질 수 있어요. 사용자 결정값이라 그대로 두고, 효과 관찰은 릴리스 뒤 측정 카드에서 해요.
+
+## Decisions
+
+| Id | Decision | Basis | Undo |
+| --- | --- | --- | --- |
+| D-1 | live 기록은 세션마다 파일 하나, `<HOME>/.moai/glm-key-live/<키 이름>/<세션별 고유 이름>.live`의 독점 flock이에요 | 키당 파일 하나는 두 번째 세션이 잠글 수 없어 개수가 1을 못 넘어요(1판 REQ-3의 오류). `session-names`의 방식이 비정상 종료를 이미 증명했어요; 몸체에는 이름·프로젝트·pid·시각만 들어가요 | 볼트 안에 두는 개정(볼트의 private-file 규칙과 열린 파일 거절과 부딪혀요) |
+| D-2 | 잔여물 치움은 픽 잠금 안에서, 독점 잠금을 얻은 파일만 지워요 | 잠금을 얻었다는 것은 홀더가 없다는 뜻이라 안전해요; 잠긴 파일은 세기만 하고 손대지 않아요 | 치움을 별도 명령으로 빼는 개정 |
+| D-3 | 무작위 원천은 표준 라이브러리만(`RandomState` 기반 시드 + 테스트용 u64 시드 주입)이에요 | `Cargo.toml`과 잠금 파일을 안 바꾸고, 균등 분배에는 충분해요 | `rand` 계열 의존성을 더하는 개정 |
+| D-4 | 세기·고르기·기록은 기계 공용 픽 잠금 한 구간이에요 | 동시 띄우기가 모두 같은 개수를 보고 같은 키로 몰리는 길을 막고, 세기와 내 기록 사이의 틈을 없애요 | 잠금 없이 개수만 보는 개정(REQ-7이 깨져요) |
+| D-5 | 순서 기록(turn record)은 읽지도 쓰지도 않게 은퇴시켜요 | 순서 회전이 없어졌으니 남길 이유가 없어요; 이미 남은 파일은 그대로 두고 `--clear`의 잔여 정리는 유지해요 | turn 기록을 다른 용도로 되살리는 개정 |
+| D-6 | `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS=4`를 `moai glm`의 모든 세션에 넣어요 | 사용자 결정 2026-12-26, 리더 채팅. 워크플로 경로는 서브에이전트 상한을 읽지 않으므로 따로 필요하고, glm 호스트 실행은 전부 `launch()`의 glm 분기를 타니 역할 무관 한곳이면 충분해요 | 값이나 적용 범위를 바꾸는 개정(적응형은 후속 카드) |
+| D-7 | `CLAUDE_CODE_RETRY_WATCHDOG=1`과 `MAX_WAIT_MS=1800000`(30분)을 glm 세션에 넣어요 | 감시가 429·529를 MAX_RETRIES(기본 10) 넘어 재시도하게 해요; 30분은 문서의 예시값으로 `[1302]` 몰림은 기다려 풀고 `[1308]`·`[1310]`의 시간 단위 reset은 기다리지 않고 끝내 세션이 안내를 보여 줘요 | 3600000(1시간)이나 적응형 값으로의 개정 |
+| D-8 | 소진 키의 제외는 자동으로 하지 않고 다시 묶기(`key-use`)로 빼요 | API 오류 신호가 moai에 없어요; `--avoid <name>` 플래그는 선택 사항으로 후보에만 올려요 | `--avoid` 플래그를 더하는 개정 |
+
+## Interview
+
+- Q1: 세션별 파일 이름은 무엇으로 하나요? → A: 프로세스 id, 시작 시각과 무작위 접미를 이은 고유 이름이에요(D-1). 테스트가 같은 프로세스 안에서 둘을 만들 때 접미가 겹치지 않는 것을 확인해요.
+- Q2: 잔여물은 언제 누가 치워요? → A: 매 픽의 잠금 구간 안에서, 묶음의 키들에 대해서만, 독점 잠금을 얻은 파일만 지워요(D-2). 치움이 망가진 홀더의 기록을 지우는 길이 없어요(REQ-9).
+- Q3: 켜진 GLM 세션 수에 따라 상한을 더 낮추는 적응형은? → A: 이번 SPEC에서 뺴요(Non-goals). live 기록이 있어 나중에 가능하고, 기본값 4 고정으로 효과를 먼저 봐요. 후속 카드로 `max(2, 16÷켜진 GLM 세션 수)` 같은 식을 검토해요.
+- Q4: 감시 기다림의 상한은? → A: 1800000(30분, 문서 예시값, D-7). 대안: 3600000(1시간 — `[1302]` 몰림에는 넉넉하나 소진 reset에는 여전히 못 미달), 없음(끝없는 기다림 — 사용자 지시와 반대).
+- Q5: 사용자 고정값은 어디에 두나요? → A: 셸 환경이면 런처가 그 값을 유지하고(REQ-11), 설정 파일 env이면 호스트가 그 값을 나중에 덮어 써서(공식 문서 env-vars 111행: "Claude Code writes each `env` entry into the process environment, replacing the value inherited from the shell") 사용자 값이 이겨요(REQ-12). 런처가 설정 파일을 읽지 않는 이유는 관리·프로젝트·로컬·사용자 파일의 병합 규칙을 런처가 따로 재현하면 어긋날 수 있기 때문이에요.
+- Q6: 사용량이 끝난 키를 다음 시작 때 빼나요? → A: 자동으로 못 해요(신호가 moai에 없음). 다시 묶기로 빼는 절차를 문서로 안내하고(D-8), `--avoid <name>`은 후보로만.
+- Q7: `--key` 실행도 세나요? → A: 세어요(REQ-14). 세지 않으면 개수가 실제보다 적게 나와 나눔이 틀려져요.
+- Q8: 락의 수명 근거는? → A: 런처는 호스트를 자식으로 띄우고 `.status()`로 끝까지 기다려요(src/session.rs:1694, 1714-1716). 이 런처의 실행 경로는 `launch()` 하나이고 exec으로 바꾸는 곳은 없어서, 런처 프로세스가 살아 있는 동안 flock이 유지돼요. plain `moai glm`과 레인(`-a`·`-l`)이 같은 `launch()`를 타니 두 경로 모두 동일해요. 잠금 구간의 틈도 REQ-7이 막아요.
+
+## Result
+
+초안 2판이에요. 승인과 구현 결과는 이후 개정·SYNC에서 채워요.
