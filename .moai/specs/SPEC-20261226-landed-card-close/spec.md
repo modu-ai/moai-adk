@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261226-landed-card-close
 title: "랜딩한 review 카드의 분리와 보류된 기준의 사용자 결정 철회"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-26
+approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더 채팅: 설계 승인 여부를 묻는 항목에 모두 진행이라고 답함 (D-1에서 D-4는 추천안 그대로)", digest: "sha256:e66901ccd211e6016eccde3f70f9cde9dfff600a8834895efe256c0688386ada"}
 ---
 
 # 랜딩한 review 카드의 분리와 보류된 기준의 사용자 결정 철회
@@ -20,6 +21,10 @@ created: 2026-12-26
 - 보류된 기준을 철회하려면 리더가 그 카드에 `USER-DECISION` 노트를 쓰고, 노트 안에 `withdraw-criteria: 8` 줄(여러 개면 `8, 9`)을 넣어요. 그다음 `moai card finish C-n --head <40hex> --by leader --withdraw "8=USER-DECISION note <번호>: <사유>"`를 실행하면 8의 보류가 풀리면서 철회되고 카드가 닫혀요. `card.hold_released` 이벤트가 남아요.
 
 `withdraw-criteria:` 줄은 살아 있는 리더 세션만 쓸 수 있어요. 이 줄이 없는 노트는 지금처럼 보류를 풀지 못해요. 임대가 끝난 `active` 카드의 기준 철회는 새 명령 없이 `card reclaim` 뒤 `card criterion --withdraw`로 해요.
+
+## Interview
+
+- Q1: `SPEC-20261226-landed-card-close` 1판의 설계를 승인할까요(D-1에서 D-4는 추천안)? 리더 채팅의 질문이에요. → A: 설계 승인 여부를 묻는 항목에 모두 '진행', D-1에서 D-4는 추천안 그대로 (2026-12-26, 결정 노트 16150)
 
 ## Requirements
 
