@@ -455,14 +455,18 @@ fn marked_releases(
     let mut releases = Vec::new();
     for (seq, reason) in withdraw {
         for note in digit_runs(reason).into_iter().filter(|n| notes.contains(n)) {
-            let body: String = conn
+            // A note `card import` brought in never passed the leader's gate of `card note`,
+            // so its marker line releases nothing.
+            let body: Option<String> = conn
                 .query_row(
-                    "SELECT body FROM card_note WHERE card_id = ?1 AND note_id = ?2",
+                    "SELECT body FROM card_note \
+                     WHERE card_id = ?1 AND note_id = ?2 AND origin = 'local'",
                     rusqlite::params![card_id, note],
                     |r| r.get(0),
                 )
+                .optional()
                 .map_err(|e| LedgerError::from(e).to_string())?;
-            if marked_criteria(&body).contains(seq) {
+            if body.is_some_and(|body| marked_criteria(&body).contains(seq)) {
                 releases.push(workflow::HoldRelease {
                     seq: *seq,
                     note: Some(note),

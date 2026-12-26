@@ -753,6 +753,16 @@ fn only_a_marker_line_releases_a_hold() {
     let foreign = noted(&other, "USER-DECISION drop it\nwithdraw-criteria: 2");
     let plain = noted(&card, "quoted\nwithdraw-criteria: 2");
     let marked = noted(&card, "USER-DECISION drop it\nwithdraw-criteria: 2");
+    // A note `card import` brought in never passed the leader's gate of `card note`.
+    Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap())
+        .unwrap()
+        .execute(
+            "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
+             VALUES (?1, 'decision', 'someone', 'import', ?2, unixepoch())",
+            rusqlite::params![id, "USER-DECISION imported\nwithdraw-criteria: 2"],
+        )
+        .unwrap();
+    let imported = w.count("SELECT max(note_id) FROM card_note");
 
     let refused = |notes: &[i64], withdraw: i64, met: &[&str]| {
         let before = w.dump();
@@ -778,8 +788,14 @@ fn only_a_marker_line_releases_a_hold() {
         vec![malformed],
         vec![prose, foreign],
         vec![prose, plain],
+        vec![imported],
     ] {
-        refused(&notes, 2, &both);
+        // Criterion 3 stays held and would refuse the call by itself, so each case names 2.
+        let err = refused(&notes, 2, &both);
+        assert!(
+            err.contains("criterion 2 held by reviewer"),
+            "{notes:?}: {err}"
+        );
     }
     // The marked note releases the criterion it lists and no other: 3 stays held.
     let err = refused(&[marked], 2, &both);
