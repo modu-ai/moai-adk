@@ -8,7 +8,7 @@
 //! preferences domain, the Windows registry, server-managed settings, `policyHelper`, a session's
 //! `--settings`) is named as not read and never guessed.
 
-use super::{Check, Gathered, Scope, Settings, State};
+use super::{Check, Gathered, Scope, Settings, State, VersionResult};
 use serde_json::{json, Map, Value};
 
 /// The label of the managed file that carries the base values.
@@ -133,18 +133,27 @@ struct Key {
     ignored_in: Vec<&'static str>,
     unreadable: Vec<String>,
     discarded: Vec<String>,
+    old_order_differs: bool,
 }
 
 impl Key {
     fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "state": self.state,
             "source": self.source,
             "surfaces": self.surfaces,
             "ignored_in": self.ignored_in,
             "unreadable": self.unreadable,
             "discarded": self.discarded,
-        })
+        });
+        // The version-doubt marker is printed only when it is true, so the JSON shape stays the
+        // same in every other case.
+        if self.old_order_differs {
+            if let Value::Object(map) = &mut out {
+                map.insert("old_order_differs".to_string(), Value::Bool(true));
+            }
+        }
+        out
     }
 }
 
@@ -165,6 +174,7 @@ fn managed_only(
             ignored_in: ignored,
             unreadable,
             discarded: Vec::new(),
+            old_order_differs: false,
         };
     }
     if let Some((label, value)) = managed_value(g, path) {
@@ -177,6 +187,7 @@ fn managed_only(
                 ignored_in: ignored,
                 unreadable,
                 discarded: Vec::new(),
+                old_order_differs: false,
             };
         }
     }
@@ -191,11 +202,40 @@ fn managed_only(
         ignored_in: ignored,
         unreadable,
         discarded: Vec::new(),
+        old_order_differs: false,
     }
 }
 
-/// `disableAllHooks`: any file may set it; the managed file wins, then local, project and user.
-/// A managed value that is not a boolean is discarded by Claude Code with a warning.
+/// The version since which the user settings' `disableAllHooks` wins over the project's
+/// `.claude/settings.json`: "Changed `disableAllHooks`, `disableSkillShellExecution` and
+/// `"skipWebFetchPreflight": false` in user settings to win over a project's
+/// `.claude/settings.json`, but not over `settings.local.json`" (changelog of Claude Code
+/// 2.1.353; probed 2026-12-26 on 2.1.358: user true with project false keeps the hooks off and
+/// a local false turns them back on).
+const USER_OVER_PROJECT_SINCE: (u32, u32, u32) = (2, 1, 353);
+
+/// The scope order of `disableAllHooks` under the managed file: local, project, user before
+/// 2.1.353, local, user, project since it (and when the version is unknown).
+const OLD_ORDER: [Scope; 3] = [Scope::Local, Scope::Project, Scope::User];
+const NEW_ORDER: [Scope; 3] = [Scope::Local, Scope::User, Scope::Project];
+
+/// The first boolean at `path` among the scopes in `order`; a value of any other type is
+/// skipped, as Claude Code discards it with a warning.
+fn scope_bool(g: &Gathered, path: &[&str], order: [Scope; 3]) -> Option<bool> {
+    order
+        .iter()
+        .find_map(|scope| match scope_value(g, *scope, path) {
+            Some(Value::Bool(b)) => Some(*b),
+            _ => None,
+        })
+}
+
+/// `disableAllHooks`: any file may set it and the managed file wins. Since Claude Code 2.1.353
+/// the scope order under it is local, user, project (the changelog sentence at
+/// `USER_OVER_PROJECT_SINCE`); before that version the order was local, project, user. When the
+/// version is unknown the new order applies and, when the old order would answer the other way,
+/// the key carries `old_order_differs` and the check summary names the doubt. A managed value
+/// that is not a boolean is discarded by Claude Code with a warning.
 fn disable_all_hooks(g: &Gathered) -> Key {
     let path = ["disableAllHooks"];
     let unreadable = unreadable(g, true);
@@ -207,8 +247,16 @@ fn disable_all_hooks(g: &Gathered) -> Key {
             ignored_in: Vec::new(),
             unreadable,
             discarded: Vec::new(),
+            old_order_differs: false,
         };
     }
+    let new_order = match &g.version {
+        VersionResult::Found(v) if *v >= USER_OVER_PROJECT_SINCE => NEW_ORDER,
+        VersionResult::Found(_) => OLD_ORDER,
+        // An unreadable or missing version keeps the current order and names the doubt when the
+        // old order would answer the other way.
+        _ => NEW_ORDER,
+    };
     let mut discarded = Vec::new();
     let mut winner: Option<(String, bool, bool)> = None; // label, value, managed
     match managed_value(g, &path) {
@@ -217,13 +265,19 @@ fn disable_all_hooks(g: &Gathered) -> Key {
         None => {}
     }
     if winner.is_none() {
-        for scope in [Scope::Local, Scope::Project, Scope::User] {
+        for scope in new_order {
             if let Some(Value::Bool(b)) = scope_value(g, scope, &path) {
                 winner = Some((scope.label().to_string(), *b, false));
                 break;
             }
         }
     }
+    // The doubt marker is for the unknown version only: a read version decided the order, and a
+    // managed boolean decided the key in either order.
+    let managed_decided = winner.as_ref().is_some_and(|(_, _, managed)| *managed);
+    let old_order_differs = !matches!(&g.version, VersionResult::Found(_))
+        && !managed_decided
+        && scope_bool(g, &path, OLD_ORDER) != scope_bool(g, &path, new_order);
     match winner {
         Some((label, true, managed)) => {
             let mut surfaces = vec!["hooks", "statusline", "file_suggestion_command"];
@@ -237,6 +291,7 @@ fn disable_all_hooks(g: &Gathered) -> Key {
                 ignored_in: Vec::new(),
                 unreadable,
                 discarded,
+                old_order_differs,
             }
         }
         _ => Key {
@@ -246,6 +301,7 @@ fn disable_all_hooks(g: &Gathered) -> Key {
             ignored_in: Vec::new(),
             unreadable,
             discarded,
+            old_order_differs,
         },
     }
 }
@@ -310,6 +366,18 @@ pub(super) fn managed_locks_check(g: &Gathered) -> Check {
             State::Ok,
             "no managed lock is in effect in the files that were read".to_string(),
         )
+    };
+    // The version doubt of `disableAllHooks` is named in the summary of every state it can
+    // reach: the marker is only set when no managed boolean decided the key.
+    let summary = if keys
+        .iter()
+        .any(|(name, k)| *name == "disableAllHooks" && k.old_order_differs)
+    {
+        format!(
+            "{summary}; the Claude Code version could not be read and the pre-2.1.353 precedence would give the opposite answer for disableAllHooks"
+        )
+    } else {
+        summary
     };
     let mut map = Map::new();
     for (name, key) in &keys {
