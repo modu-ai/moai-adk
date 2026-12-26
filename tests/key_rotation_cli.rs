@@ -1404,14 +1404,14 @@ fn live_two_launches_of_one_key_count_two_then_one_after_a_drop() {
     let barrier = shared.path().join("barrier");
     let release_1 = shared.path().join("release-1");
     let release_2 = shared.path().join("release-2");
-    let watch_a = live_dir(h.path()).join("a");
+    let watch = live_dir(h.path());
     let (d1, mut c1) = barrier_host_launch_in(
         project(),
         "glm",
         h.path(),
         &["--key", "a"],
         &BarrierWait {
-            watch: &watch_a,
+            watch: &watch,
             need: 2,
             barrier: &barrier,
             release: &[&release_1],
@@ -1423,7 +1423,7 @@ fn live_two_launches_of_one_key_count_two_then_one_after_a_drop() {
         h.path(),
         &["--key", "a"],
         &BarrierWait {
-            watch: &watch_a,
+            watch: &watch,
             need: 2,
             barrier: &barrier,
             release: &[&release_2],
@@ -1478,14 +1478,14 @@ fn live_another_project_counts_into_the_same_total() {
     let barrier_2 = shared.path().join("barrier-2");
     let release_1 = shared.path().join("release-1");
     let release_2 = shared.path().join("release-2");
-    let watch_a = live_dir(h.path()).join("a");
+    let watch = live_dir(h.path());
     let (d1, mut c1) = barrier_host_launch_in(
         project(),
         "glm",
         h.path(),
         &["--key", "a"],
         &BarrierWait {
-            watch: &watch_a,
+            watch: &watch,
             need: 1,
             barrier: &barrier_1,
             release: &[&release_1],
@@ -1503,7 +1503,7 @@ fn live_another_project_counts_into_the_same_total() {
         h.path(),
         &["--key", "a"],
         &BarrierWait {
-            watch: &watch_a,
+            watch: &watch,
             need: 2,
             barrier: &barrier_2,
             release: &[&release_2],
@@ -1831,14 +1831,14 @@ fn status_bundle_shows_candidates_with_live_counts_instead_of_next() {
     let barrier = shared.path().join("barrier");
     let release_1 = shared.path().join("release-1");
     let release_2 = shared.path().join("release-2");
-    let watch_a = live_dir(h.path()).join("a");
+    let watch = live_dir(h.path());
     let (_dir1, mut c1) = barrier_host_launch_in(
         project(),
         "glm",
         h.path(),
         &["--key", "a"],
         &BarrierWait {
-            watch: &watch_a,
+            watch: &watch,
             need: 2,
             barrier: &barrier,
             release: &[&release_1],
@@ -1850,7 +1850,7 @@ fn status_bundle_shows_candidates_with_live_counts_instead_of_next() {
         h.path(),
         &["--key", "a"],
         &BarrierWait {
-            watch: &watch_a,
+            watch: &watch,
             need: 2,
             barrier: &barrier,
             release: &[&release_2],
@@ -1894,14 +1894,14 @@ fn override_key_b_holds_b_s_live_record_like_any_launch() {
     let shared = tempfile::tempdir().unwrap();
     let barrier = shared.path().join("barrier");
     let release = shared.path().join("release");
-    let watch_b = live_dir(h.path()).join("b");
+    let watch = live_dir(h.path());
     let (dir, mut cmd) = barrier_host_launch_in(
         project(),
         "glm",
         h.path(),
         &["--key", "b"],
         &BarrierWait {
-            watch: &watch_b,
+            watch: &watch,
             need: 1,
             barrier: &barrier,
             release: &[&release],
