@@ -101,10 +101,15 @@ approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더
 
 ### 확인
 
-| 기준 | 상태 | 근거 |
-| --- | --- | --- |
-| AC-1 ~ AC-6 | met | `cargo test --locked --offline --test card -- card_split_cli:: card_finish_withdraw:: card_finish_release_hold:: card_land_open_criteria::` 44 passed, 0 failed |
-| AC-7 | not_run | 랜딩 뒤 설치본이 있어야 해요 |
+`cargo test --locked --offline --test card -- card_split_cli:: card_finish_withdraw:: card_finish_release_hold:: card_land_open_criteria::` 결과는 44 passed, 0 failed예요.
+
+- AC-1: met — `card_split_cli::`의 분리 테스트(`met` 기준이 있는 카드와 없는 카드)
+- AC-2: met — `card_split_cli::`의 거절 테스트 두 개
+- AC-3: met — `card_finish_withdraw::a_marked_decision_note_releases_the_hold_it_withdraws`
+- AC-4: met — `card_finish_withdraw::only_a_marker_line_releases_a_hold`
+- AC-5: met — `card_finish_withdraw::a_marker_line_is_written_by_the_leader_only`
+- AC-6: met — `card_finish_release_hold::`와 `card_land_open_criteria::` 통과
+- AC-7: not_run — 랜딩 뒤 설치본이 있어야 해요
 
 - 문서 고정 테스트: `--test leader_route --test next_flow_skill_scan` 28·82 passed.
 - 뮤턴트: 표시 줄 검사, `card note` 관문, 분리의 사전 관문, 분리의 리더 확인, 가져온 노트 제외를 하나씩 뺐을 때 해당 테스트가 모두 exit 101로 실패했어요.
@@ -112,4 +117,4 @@ approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더
 ### 남은 것
 
 - 이 변경이 설치되기 전에 쓰인 `withdraw-criteria:` 줄은 쓴 사람을 다시 확인하지 않아요. 리더가 노트를 번호로 이름해야만 쓰여요.
-- D-4(`card criterion --withdraw`의 빈틈)는 `docs/later.md`에 남겨요.
+- D-4(`card criterion --withdraw`의 빈틈)의 후속 한 줄은 카드 노트로 리더에게 넘겨요. 레인 워크트리에서는 `docs/later.md`를 쓸 수 없어요.
