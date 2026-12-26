@@ -106,7 +106,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 - **Local first.** Cards, notes and verdicts live in a local ledger (`moai card`), so work does not wait for a server: without a GitHub answer the checks run on your machine, and `moai card-import-plan` previews importing a repository's open issues as cards.
 - **Preview, then apply, with a way back.** Commands that write files come in pairs: the `-plan` command writes nothing and prints a digest, the `-apply` command refuses to run without it; hook sets, state moves, instruction-file replacements and updates each have a `-revert` or a recovery command.
 - **Parallel work without collisions.** One card is held by one session in its own worktree, with a write scope that is checked before every write.
-- **Your language.** The conversation language is one of English, 한국어, 日本語 or 中文, chosen at install (a menu or `--language`) and asked again when a project's profile is set up; everything the commands print stays English.
+- **Your language.** The conversation language is one of English, 한국어, 日本語 or 中文, chosen at install (a menu or `--language`) and asked again when a project's profile is set up. The screens of `moai update` and the questions of `moai config models --ask` follow it too; the output of the other commands, error messages, `--help` and `--json` stay English.
 
 ## Status and compatibility
 
