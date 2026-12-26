@@ -14,7 +14,10 @@
 //! The `share_`, `live_` and `sweep_` cases pin SPEC-20261226-glm-key-random-share: the pick
 //! that answers one of the fewest-live names at random, the per-session live records and the
 //! machine-wide pick lock under the shared HOME state folder, and the sweep of lockless
-//! leftovers.
+//! leftovers. The `inject_`, `peek_`, `status_`, `override_` and `bind_` cases pin the same
+//! SPEC's launcher wiring: the four limit variables of a glm launch and their shell presets,
+//! the candidates display of a dry run, `key-which` and `key-status`, the `--key` override's
+//! own live record, and the retired turn record.
 //!
 //! The value sweep (AC-8): after every scenario the temporary `HOME` is walked and no synthetic
 //! value may appear in any file there (the vault stores values encrypted); the one allowed place
@@ -55,8 +58,15 @@ fn project() -> &'static Path {
         .path()
 }
 
+/// The four limit variables of a glm launch (REQ-12), by name.
+const VAR_SUBAGENTS: &str = "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS";
+const VAR_WORKFLOW_MAX: &str = "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS";
+const VAR_WATCHDOG: &str = "CLAUDE_CODE_RETRY_WATCHDOG";
+const VAR_WATCHDOG_MAX_MS: &str = "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS";
+
 /// `bin` run from an explicit project directory: one launch of this build's `moai` whose
-/// working directory is `dir` and whose `HOME` is the temporary home.
+/// working directory is `dir` and whose `HOME` is the temporary home. The four limit
+/// variables are removed, so a preset is only ever one a case sets on purpose.
 fn bin_in(dir: &Path, home: &Path) -> Command {
     let mut cmd = Command::new(crate::common::MOAI_BIN);
     cmd.current_dir(dir)
@@ -64,7 +74,11 @@ fn bin_in(dir: &Path, home: &Path) -> Command {
         .env_remove("CLAUDE_CODE_DISABLE_ADVISOR_TOOL")
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env_remove("Z_AI_API_KEY")
-        .env_remove("MOAI_GLM_KEY_NAME");
+        .env_remove("MOAI_GLM_KEY_NAME")
+        .env_remove(VAR_SUBAGENTS)
+        .env_remove(VAR_WORKFLOW_MAX)
+        .env_remove(VAR_WATCHDOG)
+        .env_remove(VAR_WATCHDOG_MAX_MS);
     cmd
 }
 
@@ -181,9 +195,7 @@ fn dry(home: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
 
 /// What the fake host saw, from the one line
 /// `auth|zai|name|subagents|wf_max|watchdog|wd_max` it recorded (the four tail fields are
-/// SPEC-20261226-glm-key-random-share REQ-12's variables). The tail fields are read by this
-/// SPEC's `inject_` cases; until those land the parser only records them.
-#[expect(dead_code)]
+/// SPEC-20261226-glm-key-random-share REQ-12's variables, read by the inject_ cases).
 struct HostEnv {
     auth: String,
     zai: String,
@@ -536,14 +548,13 @@ fn appears_within(path: &Path, secs: u64) -> bool {
     false
 }
 
-/// The `candidates` answer of `key-status glm` as `(name, live count)` pairs, in the answer's
-/// order (REQ-16).
-// @cc:later the answer's shape is pinned here: `result.candidates` lists the bundle's names,
-// each entry carrying `name` and its held live-record count as `live`.
-fn candidates(v: &Value) -> Vec<(String, u64)> {
-    v["result"]["candidates"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the status answer lists candidates: {v}"))
+/// A candidates list as `(name, live count)` pairs, in the answer's order (REQ-16).
+// @cc:later the shape is pinned here: a candidates list names the bundle's entries, each
+// carrying `name` and its held live-record count as `live`; the displays embed it under
+// `result.candidates` (key-status, key-which) and the dry run at its top level.
+fn candidates_of(list: &Value) -> Vec<(String, u64)> {
+    list.as_array()
+        .unwrap_or_else(|| panic!("the answer lists candidates: {list}"))
         .iter()
         .map(|e| {
             (
@@ -557,6 +568,11 @@ fn candidates(v: &Value) -> Vec<(String, u64)> {
             )
         })
         .collect()
+}
+
+/// The `candidates` answer of `key-status glm` and `key-which glm` (REQ-16).
+fn candidates(v: &Value) -> Vec<(String, u64)> {
+    candidates_of(&v["result"]["candidates"])
 }
 
 /// The live count one `name` reads in the status answer.
@@ -583,6 +599,69 @@ fn seeded_pick(home: &Path, seed: u64) -> HostEnv {
         "seed {seed}: the launch failed: {text}"
     );
     record_of(&dir)
+}
+
+/// Whether the launch answer's `env_keys` names `var`.
+fn env_keys_have(v: &Value, var: &str) -> bool {
+    v["env_keys"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|k| k.as_str() == Some(var)))
+}
+
+/// The launch answer's notes as one text, for a names-it-or-does-not assertion.
+fn notes_text(v: &Value) -> String {
+    match v["notes"].as_array() {
+        Some(list) => list
+            .iter()
+            .filter_map(|n| n.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => String::new(),
+    }
+}
+
+/// Every record path under the live folder, sorted; empty when the folder is absent. A
+/// refusal's leak check compares what the live folder held before and after.
+fn live_files(home: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(keys) = fs::read_dir(live_dir(home)) else {
+        return out;
+    };
+    for key in keys.flatten() {
+        if let Ok(records) = fs::read_dir(key.path()) {
+            out.extend(records.flatten().map(|r| r.path()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// One real `moai <host>` launch with `preset` entries added to the launcher's environment:
+/// `(exit code, stdout envelope, both streams, what the host saw)`. The inject_ cases read
+/// the envelope's `env_keys` and `notes` and the host record's four variables.
+fn launch_seen(
+    host: &str,
+    home: &Path,
+    args: &[&str],
+    preset: &[(&str, &str)],
+) -> (Option<i32>, Value, String, Option<HostEnv>) {
+    let (dir, mut cmd) = host_launch(host, home, args);
+    for (var, value) in preset {
+        cmd.env(var, value);
+    }
+    let out = cmd.output().unwrap();
+    let text = both(&out);
+    assert_no_value(&text, "the launch");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    let record = fs::read_to_string(dir.path().join("env.log"))
+        .ok()
+        .map(|r| {
+            let mut lines = r.lines();
+            let line = lines.next().unwrap_or_default().to_string();
+            assert_eq!(lines.next(), None, "one launch, one record line: {r:?}");
+            host_env(&line)
+        });
+    (out.status.code(), v, text, record)
 }
 
 /// SPEC-20261209-glm-key-rotation AC-1 (REQ-3, REQ-4): with `a,b` bound, three sequential
@@ -758,7 +837,9 @@ fn override_key_b_uses_b_and_leaves_the_turn_unchanged() {
 }
 
 /// SPEC-20261209-glm-key-rotation AC-3 (REQ-9): an absent `--key` name stops the launch before
-/// the host with `key_absent`; the name may be quoted, no value ever is.
+/// the host with `key_absent`; the name may be quoted, no value ever is. The refusal leaves
+/// nothing behind: no live record and no pick lock (SPEC-20261226-glm-key-random-share, the
+/// leader directive that a failed path leaks no lock).
 #[test]
 fn override_an_absent_key_refuses_key_absent_before_the_host() {
     let h = home();
@@ -776,6 +857,14 @@ fn override_an_absent_key_refuses_key_absent_before_the_host() {
     assert!(record.is_none(), "the host never ran: {text}");
     assert_turn(h.path(), None, "the refusal wrote no turn record");
     assert!(!turn_lock(h.path()).exists(), "no lock is left behind");
+    assert!(
+        live_files(h.path()).is_empty(),
+        "the refusal leaves no live record behind"
+    );
+    assert!(
+        !pick_lock(h.path()).exists(),
+        "the refusal leaves no pick lock behind"
+    );
     sweep_home(h.path(), "absent override");
 }
 
@@ -1518,4 +1607,370 @@ fn sweep_next_pick_removes_a_lockless_leftover_and_keeps_a_locked_record() {
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(live_of(&v, "b"), 1, "the locked record still counts: {v}");
     sweep_home(h.path(), "sweep leftover");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-4 (REQ-12): a plain roleless `moai glm` launch names
+/// the four limit variables in `env_keys`, and the fake host receives them with 4, 4, 1 and
+/// 1800000. Before session.rs calls the machinery nothing is injected.
+#[test]
+fn inject_glm_launch_lists_and_carries_the_four_limit_vars() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let (code, v, text, record) = launch_seen("glm", h.path(), &[], &[]);
+    assert_eq!(code, Some(0), "{text}");
+    for var in [
+        VAR_SUBAGENTS,
+        VAR_WORKFLOW_MAX,
+        VAR_WATCHDOG,
+        VAR_WATCHDOG_MAX_MS,
+    ] {
+        assert!(env_keys_have(&v, var), "env_keys names {var}: {text}");
+    }
+    let record = record.expect("the host ran");
+    assert_eq!(record.subagents, "4", "{text}");
+    assert_eq!(record.workflow_max_agents, "4", "{text}");
+    assert_eq!(record.watchdog, "1", "{text}");
+    assert_eq!(record.watchdog_max_wait_ms, "1800000", "{text}");
+    sweep_home(h.path(), "inject glm");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-4 (REQ-14): a value the launching shell presets is
+/// kept — the host sees 7 and 0 where they are preset, the default 4 where it is not — and
+/// the launcher's notes name the kept variables instead of claiming an override.
+#[test]
+fn inject_preset_shell_values_are_kept_and_noted() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let (code, v, text, record) = launch_seen(
+        "glm",
+        h.path(),
+        &[],
+        &[(VAR_SUBAGENTS, "7"), (VAR_WATCHDOG, "0")],
+    );
+    assert_eq!(code, Some(0), "{text}");
+    let record = record.expect("the host ran");
+    assert_eq!(record.subagents, "7", "{text}");
+    assert_eq!(record.watchdog, "0", "{text}");
+    assert_eq!(
+        record.workflow_max_agents, "4",
+        "the unpreset variables keep the default: {text}"
+    );
+    let notes = notes_text(&v);
+    assert!(
+        notes.contains(VAR_SUBAGENTS),
+        "the notes name the kept variable: {text}"
+    );
+    assert!(
+        notes.contains(VAR_WATCHDOG),
+        "the notes name the kept variable: {text}"
+    );
+    sweep_home(h.path(), "inject preset");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-4 (REQ-14, the user decision on the empty value): a
+/// preset that is present but empty counts as unset — the host receives the default 4, and
+/// no note claims a kept value for the variable.
+#[test]
+fn inject_empty_shell_value_takes_the_default() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let (code, v, text, record) = launch_seen("glm", h.path(), &[], &[(VAR_WORKFLOW_MAX, "")]);
+    assert_eq!(code, Some(0), "{text}");
+    let record = record.expect("the host ran");
+    assert_eq!(
+        record.workflow_max_agents, "4",
+        "the empty preset takes the default: {text}"
+    );
+    assert!(
+        !notes_text(&v).contains(VAR_WORKFLOW_MAX),
+        "no note claims the empty value as kept: {text}"
+    );
+    sweep_home(h.path(), "inject empty preset");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-4 (REQ-13): a claude launch receives none of the
+/// four — not in `env_keys`, not in the host's environment. The case guards the refusal
+/// direction once the glm injection exists; until then nothing injects anywhere and it holds
+/// for want of the thing it refuses.
+#[test]
+fn inject_claude_launch_carries_none_of_the_four() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+
+    let (code, v, text, record) = launch_seen("cc", h.path(), &[], &[]);
+    assert_eq!(code, Some(0), "{text}");
+    for var in [
+        VAR_SUBAGENTS,
+        VAR_WORKFLOW_MAX,
+        VAR_WATCHDOG,
+        VAR_WATCHDOG_MAX_MS,
+    ] {
+        assert!(
+            !env_keys_have(&v, var),
+            "a cc launch lists no {var}: {text}"
+        );
+    }
+    let record = record.expect("the host ran");
+    assert_eq!(record.subagents, "", "{text}");
+    assert_eq!(record.workflow_max_agents, "", "{text}");
+    assert_eq!(record.watchdog, "", "{text}");
+    assert_eq!(record.watchdog_max_wait_ms, "", "{text}");
+    sweep_home(h.path(), "inject cc");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-5 (REQ-16, REQ-17): a dry run answers the candidates
+/// with their live counts and the picking scheme, and creates no live folder, no pick lock
+/// and no turn state.
+#[test]
+fn peek_dry_run_shows_candidates_counts_scheme_and_touches_nothing() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let (code, v, text) = dry(h.path(), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    let seen = candidates_of(&v["candidates"]);
+    assert!(
+        seen.iter().any(|(n, _)| n == "a") && seen.iter().any(|(n, _)| n == "b"),
+        "the dry run lists the candidates: {v}"
+    );
+    assert!(
+        seen.iter().all(|(_, live)| *live == 0),
+        "no session is live: {v}"
+    );
+    assert!(
+        v["scheme"].as_str().is_some_and(|s| !s.is_empty()),
+        "the dry run names the scheme: {v}"
+    );
+    assert!(
+        !live_dir(h.path()).exists(),
+        "the dry run created no live folder"
+    );
+    assert!(
+        !pick_lock(h.path()).exists(),
+        "the dry run created no pick lock"
+    );
+    assert_turn(h.path(), None, "the dry run touched no turn record");
+    assert!(
+        !turn_lock(h.path()).exists(),
+        "the dry run took no turn lock"
+    );
+    sweep_home(h.path(), "dry run candidates");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-5 (REQ-16, REQ-17): `key-which glm` on a bound
+/// bundle shows the candidates with their live counts and records nothing — no live folder,
+/// no pick lock, no turn state.
+#[test]
+fn peek_key_which_shows_candidates_without_recording() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let (code, v, text) = op(h.path(), &["key-which", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    let seen = candidates(&v);
+    assert!(
+        seen.iter().any(|(n, _)| n == "a") && seen.iter().any(|(n, _)| n == "b"),
+        "key-which lists the candidates: {v}"
+    );
+    assert!(
+        seen.iter().all(|(_, live)| *live == 0),
+        "no session is live: {v}"
+    );
+    assert!(
+        !live_dir(h.path()).exists(),
+        "key-which created no live folder"
+    );
+    assert!(!pick_lock(h.path()).exists(), "key-which took no pick lock");
+    assert_turn(h.path(), None, "key-which touched no turn record");
+    assert!(!turn_lock(h.path()).exists(), "key-which took no turn lock");
+    sweep_home(h.path(), "key-which candidates");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-5 (REQ-16): `key-status glm` on a bundle answers
+/// `candidates` with live counts and the scheme instead of one `next` name, and with two
+/// `--key a` launches running the counts read a: 2.
+#[test]
+fn status_bundle_shows_candidates_with_live_counts_instead_of_next() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let (code, v, text) = op(h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(
+        v["result"].get("next").is_none(),
+        "`next` is gone from the answer: {v}"
+    );
+    let seen = candidates(&v);
+    assert!(
+        seen.iter().any(|(n, _)| n == "a") && seen.iter().any(|(n, _)| n == "b"),
+        "the answer lists the candidates: {v}"
+    );
+    assert!(
+        v["result"]["scheme"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "the answer names the scheme: {v}"
+    );
+
+    let shared = tempfile::tempdir().unwrap();
+    let barrier = shared.path().join("barrier");
+    let release_1 = shared.path().join("release-1");
+    let release_2 = shared.path().join("release-2");
+    let watch_a = live_dir(h.path()).join("a");
+    let (_dir1, mut c1) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &["--key", "a"],
+        &BarrierWait {
+            watch: &watch_a,
+            need: 2,
+            barrier: &barrier,
+            release: &[&release_1],
+        },
+    );
+    let (_dir2, mut c2) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &["--key", "a"],
+        &BarrierWait {
+            watch: &watch_a,
+            need: 2,
+            barrier: &barrier,
+            release: &[&release_2],
+        },
+    );
+    let p1 = c1.spawn().unwrap();
+    let p2 = c2.spawn().unwrap();
+
+    assert!(
+        appears_within(&barrier, 25),
+        "the barrier never opened: two live records of key a never existed"
+    );
+
+    let (code, v, text) = op(h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "a"), 2, "both launches hold their record: {v}");
+
+    fs::write(&release_1, b"").unwrap();
+    let o1 = p1.wait_with_output().unwrap();
+    assert!(o1.status.success(), "the first launch ended: {}", both(&o1));
+    fs::write(&release_2, b"").unwrap();
+    let o2 = p2.wait_with_output().unwrap();
+    assert!(
+        o2.status.success(),
+        "the second launch ended: {}",
+        both(&o2)
+    );
+    sweep_home(h.path(), "status candidates");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-6 (REQ-18): a `--key b` launch holds b's live
+/// record like any launch while its host runs — the status answer reads b: 1 during the
+/// barrier — and the host receives b.
+#[test]
+fn override_key_b_holds_b_s_live_record_like_any_launch() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let shared = tempfile::tempdir().unwrap();
+    let barrier = shared.path().join("barrier");
+    let release = shared.path().join("release");
+    let watch_b = live_dir(h.path()).join("b");
+    let (dir, mut cmd) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &["--key", "b"],
+        &BarrierWait {
+            watch: &watch_b,
+            need: 1,
+            barrier: &barrier,
+            release: &[&release],
+        },
+    );
+    let p = cmd.spawn().unwrap();
+
+    assert!(
+        appears_within(&barrier, 25),
+        "the barrier never opened: the launch created no live record of key b"
+    );
+
+    let (code, v, text) = op(h.path(), &["key-status", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(live_of(&v, "b"), 1, "the launch holds b's record: {v}");
+
+    fs::write(&release, b"").unwrap();
+    let o = p.wait_with_output().unwrap();
+    assert!(o.status.success(), "the launch ended: {}", both(&o));
+    assert_eq!(record_of(&dir).name, "b", "the host received b");
+    sweep_home(h.path(), "override holds b");
+}
+
+/// SPEC-20261226-glm-key-random-share AC-6 (REQ-10, REQ-11): a launch neither reads nor
+/// writes the turn record or its lock — a planted `glm.turn` and a stale turn lock are
+/// byte-identical after a launch that proceeds on the live counts alone — and `key-use glm
+/// --clear` still removes both.
+#[test]
+fn bind_no_launch_reads_or_writes_the_turn_record() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+    fs::write(turn_record(h.path()), "b\n").unwrap();
+    fs::set_permissions(turn_record(h.path()), fs::Permissions::from_mode(0o600)).unwrap();
+    plant_live_lock(h.path());
+    backdate(&turn_lock(h.path()), 60);
+
+    let turn_before = fs::read(turn_record(h.path())).unwrap();
+    let lock_before = fs::read(turn_lock(h.path())).unwrap();
+    let (code, text, record) = run_host("glm", h.path(), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(record.is_some(), "the launch ran the host: {text}");
+    assert_eq!(
+        fs::read(turn_record(h.path())).unwrap(),
+        turn_before,
+        "the launch wrote no turn record"
+    );
+    assert_eq!(
+        fs::read(turn_lock(h.path())).unwrap(),
+        lock_before,
+        "the launch left the planted lock"
+    );
+    assert!(
+        turn_lock(h.path()).exists(),
+        "the planted lock is not removed"
+    );
+
+    let (code, v, text) = op(h.path(), &["key-use", "glm", "--clear"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(v["result"]["removed"], true, "{v}");
+    assert_eq!(v["result"]["turn_removed"], true, "{v}");
+    assert!(
+        !turn_record(h.path()).exists(),
+        "the clear removes the turn record"
+    );
+    assert!(
+        !turn_lock(h.path()).exists(),
+        "the clear removes the stale turn lock"
+    );
+    sweep_home(h.path(), "no turn reads or writes");
 }
