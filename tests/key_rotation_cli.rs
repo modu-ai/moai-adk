@@ -664,35 +664,47 @@ fn launch_seen(
     (out.status.code(), v, text, record)
 }
 
-/// SPEC-20261209-glm-key-rotation AC-1 (REQ-3, REQ-4): with `a,b` bound, three sequential
-/// launches pick a, b, a; each launch records its pick in the host's environment and advances
-/// the turn record once.
+/// SPEC-20261226-glm-key-random-share AC-1 (REQ-1, REQ-2): three sequential launches under
+/// fixed seeds answer their seed's name — the same seed repeats its answer — and no launch
+/// leaves any turn state behind (REQ-10).
 #[test]
-fn bundle_three_sequential_launches_pick_a_then_b_then_a() {
+fn bundle_three_sequential_seeded_launches_repeat_their_seed() {
     let h = home();
     store(h.path(), "a", &synthetic("a"));
     store(h.path(), "b", &synthetic("b"));
     bind(h.path(), "a,b");
     assert_turn(h.path(), None, "before the first launch");
 
-    for expected in ["a", "b", "a"] {
-        let (code, text, record) = run_host("glm", h.path(), &[]);
-        assert_eq!(code, Some(0), "{text}");
-        let record = record.expect("the host ran");
-        assert_eq!(record.name, expected, "{text}");
-        assert_eq!(record.zai, synthetic(expected), "{text}");
+    for seed in ["1", "2", "3"] {
+        let first = launch_seen("glm", h.path(), &[], &[("MOAI_TEST_PICK_SEED", seed)]);
+        assert_eq!(first.0, Some(0), "{}: {}", seed, first.2);
+        let record = first.3.expect("the host ran");
+        assert!(
+            record.name == "a" || record.name == "b",
+            "seed {seed}: the pick answers a bound name: {}",
+            record.name
+        );
+        assert_eq!(record.zai, synthetic(&record.name), "{}", first.2);
         assert_eq!(record.auth, "", "a vault key gives the lane no auth token");
-        assert_turn(h.path(), Some(expected), "after the launch");
+        // The same seed repeats its answer.
+        let again = launch_seen("glm", h.path(), &[], &[("MOAI_TEST_PICK_SEED", seed)]);
+        assert_eq!(again.0, Some(0), "{}: {}", seed, again.2);
+        let again = again.3.expect("the host ran");
+        assert_eq!(
+            again.name, record.name,
+            "seed {seed}: the seeded pick repeats its answer"
+        );
+        assert_turn(h.path(), None, "no launch writes a turn record");
     }
     sweep_home(h.path(), "bundle three sequential launches");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-1 (REQ-5): two launches started together on an empty turn
-/// take the turn lock one after the other — the first holder picks a, the second picks b — and
-/// the final turn record holds b. The case is deterministic: the pick is computed and recorded
-/// under the lock, so no timing is asserted.
+/// SPEC-20261226-glm-key-random-share AC-3 (REQ-7, REQ-8): two launches started together pick
+/// under one pick lock one after the other — the second launch reads the first one's held
+/// record, so the two picks never land on one key — each host gets its own key value, no turn
+/// state is touched and no lock is left behind.
 #[test]
-fn bundle_two_concurrent_launches_take_different_names_and_end_on_b() {
+fn bundle_two_concurrent_launches_take_different_names_and_touch_no_turn() {
     let h = home();
     store(h.path(), "a", &synthetic("a"));
     store(h.path(), "b", &synthetic("b"));
@@ -714,13 +726,8 @@ fn bundle_two_concurrent_launches_take_different_names_and_end_on_b() {
     let r2 = record_of(&d2);
     assert_ne!(
         r1.name, r2.name,
-        "two concurrent launches never take the same name"
-    );
-    assert!(
-        (r1.name == "a" && r2.name == "b") || (r1.name == "b" && r2.name == "a"),
-        "the two picks are a and b: {} and {}",
-        r1.name,
-        r2.name
+        "the pick lock makes the second launch read the first one's held record: the two \
+         picks never land on one key"
     );
     assert_eq!(
         r1.zai,
@@ -732,52 +739,56 @@ fn bundle_two_concurrent_launches_take_different_names_and_end_on_b() {
         synthetic(&r2.name),
         "each host got its own key value"
     );
-    assert_turn(
-        h.path(),
-        Some("b"),
-        "the second lock holder recorded the last pick",
-    );
+    assert_turn(h.path(), None, "no launch writes a turn record");
+    assert!(!turn_lock(h.path()).exists(), "no turn lock is left behind");
     assert!(
-        !turn_lock(h.path()).exists(),
-        "the lock is gone after both launches"
+        !pick_lock(h.path()).exists(),
+        "the pick lock is gone after both launches"
     );
     sweep_home(h.path(), "bundle two concurrent launches");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-2 (REQ-7): a turn lock older than the stale window is
-/// removed once and the launch proceeds; after it the lock is gone and the turn advanced once.
+/// SPEC-20261226-glm-key-random-share REQ-10, REQ-11: a stale turn lock of the retired
+/// rotation no longer stops a launch — the launch proceeds and leaves it (the stale pick
+/// lock's recovery is the pick machinery's own, covered by the lib tests) — and `key-use glm
+/// --clear` removes it.
 #[test]
-fn lock_a_stale_lock_is_removed_once_and_the_launch_proceeds() {
+fn lock_a_stale_turn_lock_is_left_by_launches_and_cleared() {
     let h = home();
     store(h.path(), "a", &synthetic("a"));
     store(h.path(), "b", &synthetic("b"));
     bind(h.path(), "a,b");
-    // One launch first, so the planted lock is clearly a left-over: the turn holds a when it
-    // appears.
-    let (code, text, _) = run_host("glm", h.path(), &[]);
-    assert_eq!(code, Some(0), "{text}");
-    assert_turn(h.path(), Some("a"), "the first launch");
-    assert!(!turn_lock(h.path()).exists(), "no lock is left behind");
 
     fs::write(turn_lock(h.path()), b"").unwrap();
     backdate(&turn_lock(h.path()), 60);
     let (code, text, record) = run_host("glm", h.path(), &[]);
     assert_eq!(code, Some(0), "{text}");
-    let record = record.expect("the host ran past the stale lock");
-    assert_eq!(record.name, "b", "{text}");
-    assert_turn(h.path(), Some("b"), "the launch after the stale lock");
+    let record = record.expect("the host ran past the stale turn lock");
+    assert!(
+        record.name == "a" || record.name == "b",
+        "the pick answers a bound name: {}",
+        record.name
+    );
+    assert!(
+        turn_lock(h.path()).exists(),
+        "the launch leaves the turn lock alone (REQ-10)"
+    );
+
+    let (code, v, text) = op(h.path(), &["key-use", "glm", "--clear"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(v["ok"], true, "{text}");
     assert!(
         !turn_lock(h.path()).exists(),
-        "the launch removed the stale lock and left none"
+        "the clear removes the stale turn lock (REQ-11)"
     );
     sweep_home(h.path(), "stale lock");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-2 (REQ-6): a live lock held past the retry window stops
-/// the launch before the host starts with the `key_turn_busy` refusal; the lock, the turn
-/// record and the binding stay as they were.
+/// SPEC-20261226-glm-key-random-share REQ-10, REQ-11: a live turn lock of the retired
+/// rotation no longer stops a launch with `key_turn_busy` — that refusal is the pick lock's
+/// now (`share_the_pick_refuses…` pins it) — and `--clear` leaves a live turn lock alone.
 #[test]
-fn lock_a_live_lock_stops_the_launch_before_the_host_with_key_turn_busy() {
+fn lock_a_live_turn_lock_is_ignored_by_launches_and_left_by_clear() {
     let h = home();
     store(h.path(), "a", &synthetic("a"));
     store(h.path(), "b", &synthetic("b"));
@@ -786,53 +797,68 @@ fn lock_a_live_lock_stops_the_launch_before_the_host_with_key_turn_busy() {
     let before = fs::read_to_string(binding_record(h.path())).unwrap();
 
     let (code, text, record) = run_host("glm", h.path(), &[]);
-    assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("blocked: key_turn_busy"), "{text}");
-    assert!(text.contains("next:"), "{text}");
-    assert!(record.is_none(), "the host never ran: {text}");
-    assert_turn(h.path(), None, "the refused launch wrote no turn record");
+    assert_eq!(code, Some(0), "{text}");
+    let record = record.expect("the launch proceeds past the retired turn lock");
+    assert!(
+        record.name == "a" || record.name == "b",
+        "the pick answers a bound name: {}",
+        record.name
+    );
     assert!(
         turn_lock(h.path()).exists(),
-        "the live lock is not the refused launch's to remove"
+        "the launch leaves the live turn lock alone (REQ-10)"
     );
     assert_eq!(
         fs::read_to_string(binding_record(h.path())).unwrap(),
         before
     );
-    sweep_home(h.path(), "live lock");
+
+    let (code, v, text) = op(h.path(), &["key-use", "glm", "--clear"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(v["ok"], true, "{text}");
+    assert!(
+        turn_lock(h.path()).exists(),
+        "the clear leaves a live turn lock alone (REQ-11)"
+    );
+    sweep_home(h.path(), "live turn lock");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-3 (REQ-8): `--key b` uses exactly b, leaves the turn
-/// record unchanged, and the next ordinary launch picks b — a's next.
+/// SPEC-20261226-glm-key-random-share AC-6 (REQ-18, REQ-10): `--key b` uses exactly b and no
+/// launch touches the turn state; the next ordinary launch answers one of the bundle's names
+/// and the turn state is still untouched.
 #[test]
 fn override_key_b_uses_b_and_leaves_the_turn_unchanged() {
     let h = home();
     store(h.path(), "a", &synthetic("a"));
     store(h.path(), "b", &synthetic("b"));
     bind(h.path(), "a,b");
-    let (code, text, _) = run_host("glm", h.path(), &[]);
-    assert_eq!(code, Some(0), "{text}");
-    assert_turn(h.path(), Some("a"), "the ordinary launch");
+    fs::write(turn_record(h.path()), "b\n").unwrap();
+    let turn_before = fs::read(turn_record(h.path())).unwrap();
 
     let (code, text, record) = run_host("glm", h.path(), &["--key", "b"]);
     assert_eq!(code, Some(0), "{text}");
     let record = record.expect("the host ran");
     assert_eq!(record.name, "b", "{text}");
     assert_eq!(record.zai, synthetic("b"), "{text}");
-    assert_turn(
-        h.path(),
-        Some("a"),
-        "the override leaves the turn record unchanged",
+    assert_eq!(
+        fs::read(turn_record(h.path())).unwrap(),
+        turn_before,
+        "the override leaves the turn record unchanged"
     );
 
     let (code, text, record) = run_host("glm", h.path(), &[]);
     assert_eq!(code, Some(0), "{text}");
     let record = record.expect("the host ran");
-    assert_eq!(
-        record.name, "b",
-        "the next ordinary launch picks b, a's next: {text}"
+    assert!(
+        record.name == "a" || record.name == "b",
+        "the ordinary launch answers a bound name: {}",
+        record.name
     );
-    assert_turn(h.path(), Some("b"), "the ordinary launch advanced once");
+    assert_eq!(
+        fs::read(turn_record(h.path())).unwrap(),
+        turn_before,
+        "the ordinary launch leaves the turn record unchanged"
+    );
     sweep_home(h.path(), "override");
 }
 
@@ -889,8 +915,9 @@ fn override_a_bad_name_refuses_key_name_invalid_before_the_host() {
     sweep_home(h.path(), "bad name override");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-4 (REQ-10): the host's environment carries the picked
-/// key's NAME in `MOAI_GLM_KEY_NAME` and never a value; the vault key itself travels only in
+/// SPEC-20261226-glm-key-random-share AC-4 (REQ-18, REQ-10): under a fixed seed the pick
+/// answers that seed's name; the host's environment carries the picked key's NAME in
+/// `MOAI_GLM_KEY_NAME` and never a value, the vault key itself travels only in
 /// `Z_AI_API_KEY`, and the lane gets no auth token.
 #[test]
 fn pin_the_host_env_carries_the_name_and_never_a_value() {
@@ -899,10 +926,14 @@ fn pin_the_host_env_carries_the_name_and_never_a_value() {
     store(h.path(), "b", &synthetic("b"));
     bind(h.path(), "a,b");
 
-    let (code, text, record) = run_host("glm", h.path(), &[]);
+    let (code, _, text, record) =
+        launch_seen("glm", h.path(), &[], &[("MOAI_TEST_PICK_SEED", "0")]);
     assert_eq!(code, Some(0), "{text}");
     let record = record.expect("the host ran");
-    assert_eq!(record.name, "a", "{text}");
+    assert_eq!(
+        record.name, "a",
+        "seed 0 answers the first tied name: {text}"
+    );
     assert_eq!(
         record.auth, "",
         "a vault key gives the lane no auth token: {text}"
@@ -954,9 +985,10 @@ fn pin_the_helper_resolves_the_pinned_name_and_falls_through_without_it() {
     sweep_home(h.path(), "helper pin");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-5 (REQ-13, REQ-12): `--dry-run` and `key-which` report the
-/// next pick and advance nothing; the one real launch between them advances the turn exactly
-/// once — from no pick to a, not past it.
+/// SPEC-20261226-glm-key-random-share AC-5 (REQ-16, REQ-17): `--dry-run` and `key-which` name
+/// a resolution and record nothing — no live record, no pick lock, no turn state — and a real
+/// seeded launch between them changes nothing they answer: with no live sessions the displays
+/// name the first tied name every time (REQ-10: no launch reads or writes the turn state).
 #[test]
 fn peek_dry_run_and_key_which_never_advance_the_turn() {
     let h = home();
@@ -976,21 +1008,28 @@ fn peek_dry_run_and_key_which_never_advance_the_turn() {
     assert_eq!(v["result"]["name"], "a", "{v}");
     assert_turn(h.path(), None, "key-which wrote no turn record");
 
-    let (code, text, record) = run_host("glm", h.path(), &[]);
+    let (code, _, text, record) =
+        launch_seen("glm", h.path(), &[], &[("MOAI_TEST_PICK_SEED", "0")]);
     assert_eq!(code, Some(0), "{text}");
     let record = record.expect("the host ran");
-    assert_eq!(record.name, "a", "{text}");
-    assert_turn(h.path(), Some("a"), "the real launch advanced exactly once");
+    assert_eq!(
+        record.name, "a",
+        "seed 0 answers the first tied name: {text}"
+    );
+    assert_turn(h.path(), None, "the real launch wrote no turn record");
 
     let (code, v, text) = dry(h.path(), &[]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(v["key_source"], "vault:named:glm:b", "{text}");
-    assert_turn(h.path(), Some("a"), "the dry run after the launch");
+    assert_eq!(
+        v["key_source"], "vault:named:glm:a",
+        "the display names the first tied name whatever a launch recorded: {text}"
+    );
+    assert_turn(h.path(), None, "the dry run after the launch");
 
     let (code, v, text) = op(h.path(), &["key-which", "glm"]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(v["result"]["name"], "b", "{v}");
-    assert_turn(h.path(), Some("a"), "key-which after the launch");
+    assert_eq!(v["result"]["name"], "a", "{v}");
+    assert_turn(h.path(), None, "key-which after the launch");
     sweep_home(h.path(), "peek");
 }
 
@@ -1107,17 +1146,24 @@ fn bind_a_record_at_the_bound_passes_and_over_it_refuses() {
     sweep_home(h.path(), "binding bound");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-6 (REQ-14): `--clear` removes the binding and the turn
-/// record together; a bundle recorded again starts from its first name.
+/// SPEC-20261226-glm-key-random-share AC-6 (REQ-10, REQ-11): a launch touches no turn state,
+/// `--clear` removes the binding and a leftover turn record, and a bundle recorded again
+/// answers as before.
 #[test]
 fn bind_clear_removes_the_binding_and_the_turn_record() {
     let h = home();
     store(h.path(), "a", &synthetic("a"));
     store(h.path(), "b", &synthetic("b"));
     bind(h.path(), "a,b");
+    // A leftover of the retired rotation, as an earlier version of moai could have left it.
+    fs::write(turn_record(h.path()), "a\n").unwrap();
     let (code, text, _) = run_host("glm", h.path(), &[]);
     assert_eq!(code, Some(0), "{text}");
-    assert_turn(h.path(), Some("a"), "the launch before the clear");
+    assert_eq!(
+        fs::read(turn_record(h.path())).unwrap(),
+        b"a\n",
+        "the launch leaves the leftover turn record alone"
+    );
 
     let (code, v, text) = op(h.path(), &["key-use", "glm", "--clear"]);
     assert_eq!(code, Some(0), "{text}");
@@ -1135,29 +1181,29 @@ fn bind_clear_removes_the_binding_and_the_turn_record() {
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         v["result"]["name"], "a",
-        "a bundle recorded again starts from its first name: {v}"
+        "a bundle recorded again answers as before: {v}"
     );
     sweep_home(h.path(), "clear");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-6 (REQ-15): `key-status glm` on a bound bundle names the
-/// list and the next pick, read without advancing the turn record.
+/// SPEC-20261226-glm-key-random-share AC-5 (REQ-16): `key-status glm` on a bound bundle names
+/// the list and records nothing — no launch and no turn state touched (the candidates and the
+/// scheme are `status_bundle_shows_candidates…`'s pins).
 #[test]
-fn status_a_bundle_shows_names_and_next_without_advancing() {
+fn status_a_bundle_names_the_list_without_recording() {
     let h = home();
     store(h.path(), "a", &synthetic("a"));
     store(h.path(), "b", &synthetic("b"));
     bind(h.path(), "a,b");
-    let (code, text, _) = run_host("glm", h.path(), &[]);
-    assert_eq!(code, Some(0), "{text}");
-    assert_turn(h.path(), Some("a"), "the launch");
 
     let (code, v, text) = op(h.path(), &["key-status", "glm"]);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(v["result"]["names"], json!(["a", "b"]), "{v}");
-    assert_eq!(v["result"]["name"], "a", "{v}");
-    assert_eq!(v["result"]["next"], "b", "{v}");
-    assert_turn(h.path(), Some("a"), "key-status advanced nothing");
+    assert_turn(h.path(), None, "key-status touched no turn record");
+    assert!(
+        !turn_lock(h.path()).exists(),
+        "key-status took no turn lock"
+    );
     sweep_home(h.path(), "status bundle");
 }
 
@@ -1207,11 +1253,12 @@ fn claude_launch_with_key_refuses_the_named_provider_without_the_host() {
     sweep_home(h.path(), "cc refusal");
 }
 
-/// SPEC-20261209-glm-key-rotation AC-8 (REQ-17): the value sweep. After a full scenario, the
-/// launched value appears exactly where the design put it — the fake host's `Z_AI_API_KEY` —
-/// `MOAI_GLM_KEY_NAME` carries the picked name only, no launcher or operation output holds a
-/// value, no file under the temporary `HOME` holds one, and the never-launched b appears
-/// nowhere at all.
+/// SPEC-20261209-glm-key-rotation AC-8 (REQ-17), carried over (SPEC-20261226
+/// AC-7): after a full scenario, the launched value appears exactly where the design put it —
+/// the fake host's `Z_AI_API_KEY` — `MOAI_GLM_KEY_NAME` carries the picked name only, no
+/// launcher or operation output holds a value, no file under the temporary `HOME` holds one,
+/// and the never-launched b appears nowhere at all. The launch is seeded, so the picked name
+/// is pinned.
 #[test]
 fn sweep_no_synthetic_value_appears_outside_the_pinned_variable() {
     let h = home();
@@ -1221,7 +1268,8 @@ fn sweep_no_synthetic_value_appears_outside_the_pinned_variable() {
     store(h.path(), "b", &b);
     bind(h.path(), "a,b");
 
-    let (code, text, record) = run_host("glm", h.path(), &[]);
+    let (code, _, text, record) =
+        launch_seen("glm", h.path(), &[], &[("MOAI_TEST_PICK_SEED", "0")]);
     assert_eq!(code, Some(0), "{text}");
     let record = record.expect("the host ran");
     // The one allowed place: the fake host's Z_AI_API_KEY carries the launched value, and the
@@ -1233,16 +1281,17 @@ fn sweep_no_synthetic_value_appears_outside_the_pinned_variable() {
     );
     assert_eq!(
         record.name, "a",
-        "MOAI_GLM_KEY_NAME carries the name, never a value"
+        "seed 0 answers the first tied name; MOAI_GLM_KEY_NAME carries the name, never a value"
     );
 
     let mut text = text;
     // The launcher's dry-run answer is the composed JSON, not the operation envelope, so it is
     // read through `dry`: it holds no `ok`, and its `key_source` names the pick it recorded
-    // nothing about (the real launch above holds a, so the peek reads b).
+    // nothing about (the launch above has ended, its record unlocked, so every name reads
+    // zero live and the display names the first tied name).
     let (code, v, t) = dry(h.path(), &[]);
     assert_eq!(code, Some(0), "{t}");
-    assert_eq!(v["key_source"], "vault:named:glm:b", "{t}");
+    assert_eq!(v["key_source"], "vault:named:glm:a", "{t}");
     text.push_str(&t);
     for args in [
         vec!["key-status", "glm"],

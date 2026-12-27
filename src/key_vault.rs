@@ -15,9 +15,10 @@
 //! - `<vault>/_name-<name>/glm.key`: a named key, an entry of the same format sealed to the
 //!   folder `_name-<name>`; no project folder name starts with `_`;
 //! - `<vault>/<project folder>/glm.use`: the binding of a project, one line of comma-separated
-//!   key names (SPEC-20261209-glm-key-rotation); a launch of a bound bundle picks the next
-//!   name after the last one, which `glm.turn` records in the same folder under the lock file
-//!   `.glm.turn.lock`.
+//!   key names (SPEC-20261209-glm-key-rotation); a launch of a bound bundle picks at random
+//!   one of the names with the fewest live sessions on this machine
+//!   (SPEC-20261226-glm-key-random-share), and the turn record a rotation left behind is
+//!   removed only by `key-use glm --clear`.
 //!
 //! The vault read picks the binding of the project, then the project's entry, then the shared
 //! one. A binding that cannot be used stops the read. The named reads and writes also refuse a
@@ -62,11 +63,10 @@ const BINDING_FILE: &str = "glm.use";
 /// Largest binding record read: 15 names of at most 32 bytes each, 14 separators and the line
 /// end (495 bytes), with room to spare (SPEC-20261209-glm-key-rotation D-6).
 const BINDING_MAX: u64 = 512;
-/// The turn record in a project's vault folder: the last name the bound bundle picked, one
-/// line (D-1). Absent means no pick yet.
+/// The turn record in a project's vault folder: the last name a rotation picked, one line.
+/// No launch reads or writes it any more (REQ-10 of SPEC-20261226-glm-key-random-share); only
+/// `key-use glm --clear` removes a leftover one (REQ-11).
 const TURN_FILE: &str = "glm.turn";
-/// Largest turn record read: one name of at most 32 bytes and its line end, with room to spare.
-const TURN_MAX: u64 = 64;
 /// The lock file a pick of a bound bundle is taken under, in the project's vault folder: held
 /// by a `create_new` private file, never flock (decision 137B: flock is unix-only).
 const TURN_LOCK_FILE: &str = ".glm.turn.lock";
@@ -1499,7 +1499,8 @@ pub fn unbind(home: &Path, project: &Scope) -> Result<Value> {
     }))
 }
 
-// ---- the turn record and the lock of a bound bundle (SPEC-20261209-glm-key-rotation) ----
+// ---- the turn record a `--clear` removes, and the timed lock take the pick lock shares
+// (SPEC-20261209-glm-key-rotation, SPEC-20261226-glm-key-random-share) ----
 
 /// The turn record path of the project folder `folder`: the sibling of the binding record.
 fn turn_path(home: &Path, folder: &str) -> PathBuf {
@@ -1511,40 +1512,9 @@ fn turn_lock_path(home: &Path, folder: &str) -> PathBuf {
     vault_dir(home).join(folder).join(TURN_LOCK_FILE)
 }
 
-/// The last picked name in the project's turn record, or `None` when there is none ("no pick
-/// yet"). The same private-file rules as the binding record; a record that holds no key name
-/// is refused — a launch stops rather than picks from a record it cannot trust.
-fn read_turn(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
-    let record = turn_path(home, folder);
-    let hint = "remove it with `moai key-use glm --clear`";
-    let Some(bytes) = read_private(home, &record, TURN_MAX, hint)? else {
-        return Ok(None);
-    };
-    let text = String::from_utf8(bytes).unwrap_or_default();
-    let name = text.strip_suffix('\n').unwrap_or(&text);
-    if check_key_name(name).is_err() {
-        return Err(Blocked::new(
-            "key_turn_unusable",
-            format!("{} does not hold one key name", record.display()),
-            "remove it; the next launch picks the first name of the bundle",
-        ));
-    }
-    Ok(Some(name.to_string()))
-}
-
-/// The name after the last picked one, wrapping past the end to the first. No usable pick yet
-/// (`None`), or a pick that is no longer in `names` — the bundle was recorded again — starts
-/// from the first name (D-1).
-fn next_pick(names: &[&str], last: Option<&str>) -> String {
-    match last.and_then(|picked| names.iter().position(|n| *n == picked)) {
-        Some(i) => names[(i + 1) % names.len()].to_string(),
-        None => names.first().copied().unwrap_or_default().to_string(),
-    }
-}
-
-/// Creates `path` as a new private file and returns the handle: the turn lock is the
-/// existence of this file, and a live record writes its body through the same handle. A link
-/// is not followed and nothing that is there is replaced.
+/// Creates `path` as a new private file and returns the handle: a live record writes its body
+/// through this handle, and the pick lock is the existence of such a file. A link is not
+/// followed and nothing that is there is replaced.
 fn create_private_new(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -1569,39 +1539,6 @@ fn turn_lock_is_stale(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Takes the project's turn lock: the file is created only when absent (`create_new`, `0600`,
-/// `O_NOFOLLOW`), never flock (decision 137B: flock is unix-only; D-2). While the lock file
-/// exists, and on Windows while the create is denied, attempts wait [`TURN_LOCK_RETRY_MS`]
-/// apart within one [`TURN_LOCK_WINDOW_MS`] window, which starts again whenever a different
-/// lock file is found and ends at [`TURN_LOCK_STALE_MS`] at the latest; a lock file older than
-/// [`TURN_LOCK_STALE_MS`] is removed once and the take retried once (REQ-7). Any other create
-/// error, or a lock not taken when the window ends, refuses with `key_turn_busy` and the host
-/// is not started (REQ-6, D-3). The refusal names the project folder, never a key name or a
-/// value.
-fn take_turn_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked> {
-    take_turn_lock_with(home, folder, cfg!(windows), |path| {
-        create_private_new(path).map(|_| ())
-    })
-}
-
-/// [`take_turn_lock`] with the host and the create call given, so a test reaches the answers
-/// of either host.
-fn take_turn_lock_with(
-    home: &Path,
-    folder: &str,
-    windows: bool,
-    create: impl FnMut(&Path) -> std::io::Result<()>,
-) -> std::result::Result<(), Blocked> {
-    take_turn_lock_timed(
-        &turn_lock_path(home, folder),
-        &format!("the turn lock of the project folder {folder}"),
-        windows,
-        std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
-        std::time::Duration::from_millis(TURN_LOCK_STALE_MS),
-        create,
-    )
-}
-
 /// Which lock file is at `path`: when it was made and when it was last changed. `None` when it
 /// cannot be read, and then no two reads are told apart.
 ///
@@ -1620,9 +1557,15 @@ fn turn_lock_identity(path: &Path) -> Option<(std::time::SystemTime, std::time::
     }
 }
 
-/// [`take_turn_lock_with`] with the lock path, the refusal's subject, the wait window and the
-/// ceiling given, so a test reaches a window that restarts without waiting seconds and the
-/// pick lock takes the same rules at its own path.
+/// Takes the timed lock at `path` — the machine-wide pick lock's rules (REQ-7 of
+/// SPEC-20261226-glm-key-random-share): the file is created only when absent (`create_new`,
+/// `0600`, `O_NOFOLLOW`), never flock (decision 137B: flock is unix-only; D-2). While the lock
+/// file exists, and on Windows while the create is denied, attempts wait [`TURN_LOCK_RETRY_MS`]
+/// apart within one `window`, which starts again whenever a different lock file is found and
+/// ends at `ceiling` at the latest; a lock file older than [`TURN_LOCK_STALE_MS`] is removed
+/// once and the take retried once. Any other create error, or a lock not taken when the window
+/// ends, refuses with `key_turn_busy` and the host is not started (REQ-6, D-3). The refusal is
+/// named with `subject`, never a key name or a value.
 ///
 /// The window measures how long one lock file stays: when a create finds a different lock
 /// file than the attempt before, the launches ahead are moving and the window starts again
@@ -1708,54 +1651,12 @@ fn take_turn_lock_timed(
     }
 }
 
-/// The next pick of the bundle `names` for the project folder `folder`, without recording
-/// anything (REQ-13): the name after the last recorded pick, wrapping to the first, or the
-/// first name when there is no usable turn record. A dry run, the compose display and
-/// `key-which` read the pick through this.
-pub fn peek_turn(
-    home: &Path,
-    folder: &str,
-    names: &[&str],
-) -> std::result::Result<String, Blocked> {
-    // A one-name bundle has no turn state: the pick is the name itself, and neither the turn
-    // record nor the lock is read or written (REQ-12, REQ-3).
-    if let [only] = names {
-        return Ok((*only).to_string());
-    }
-    check_named_folders(home, &vault_dir(home).join(folder))?;
-    let last = read_turn(home, folder)?;
-    Ok(next_pick(names, last.as_deref()))
-}
-
-/// The next pick of the bundle `names`, recorded: under the turn lock the turn record is read
-/// again, the pick computed and the record written atomically ([`publish`]), so two concurrent
-/// launches never hand consecutive launches the same name (REQ-5). The lock is removed after
-/// the rename, whatever the rename did. A one-name list answers its name and touches no disk
-/// (REQ-12).
-// @cc:careful the turn record is read and the pick computed under the lock, never before it:
-// picks computed outside the lock would name the same name once both launches got in, and
-// REQ-5's "never the same name consecutively" would break.
-pub fn advance_turn(
-    home: &Path,
-    folder: &str,
-    names: &[&str],
-) -> std::result::Result<String, Blocked> {
-    advance_turn_with_remove(
-        home,
-        folder,
-        names,
-        cfg!(windows),
-        std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
-        |path| fs::remove_file(path),
-    )
-}
-
-/// Removes the launcher's own turn lock at `path`. On Windows a removal refused with
-/// permission denied is tried again [`TURN_LOCK_RETRY_MS`] apart until `window` has passed
-/// (REQ-6): the denial is a transient one there, and a lock left behind would hold every
-/// waiting launch back until [`TURN_LOCK_STALE_MS`]. Any other failure, and a denial off
-/// Windows, is tried once. A lock that cannot be removed is left and not reported: the pick
-/// is already recorded (REQ-7) and the lock ages out.
+/// Removes the launcher's own lock at `path` — the pick lock after its critical section. On
+/// Windows a removal refused with permission denied is tried again [`TURN_LOCK_RETRY_MS`]
+/// apart until `window` has passed (REQ-6): the denial is a transient one there, and a lock
+/// left behind would hold every waiting launch back until [`TURN_LOCK_STALE_MS`]. Any other
+/// failure, and a denial off Windows, is tried once. A lock that cannot be removed is left
+/// and not reported: the pick is already recorded (REQ-7) and the lock ages out.
 // @cc:careful only a Windows permission denial is waited for: elsewhere it is a real
 // permission fault that waiting does not clear.
 fn remove_turn_lock_with(
@@ -1777,48 +1678,6 @@ fn remove_turn_lock_with(
             _ => return,
         }
     }
-}
-
-/// [`advance_turn`] with the host, the removal window and the removal call given, so a test
-/// reaches a removal that is denied.
-fn advance_turn_with_remove(
-    home: &Path,
-    folder: &str,
-    names: &[&str],
-    windows: bool,
-    window: std::time::Duration,
-    remove: impl FnMut(&Path) -> std::io::Result<()>,
-) -> std::result::Result<String, Blocked> {
-    if let [only] = names {
-        return Ok((*only).to_string());
-    }
-    let dir = vault_dir(home).join(folder);
-    check_named_folders(home, &dir)?;
-    ensure_dir(home, &dir).map_err(|e| {
-        Blocked::new(
-            "key_turn_unwritable",
-            e,
-            "check the permissions of the project's vault folder",
-        )
-    })?;
-    take_turn_lock(home, folder)?;
-    let picked = (|| -> std::result::Result<String, Blocked> {
-        let last = read_turn(home, folder)?;
-        let pick = next_pick(names, last.as_deref());
-        let record = turn_path(home, folder);
-        publish(&dir, &record, format!("{pick}\n").as_bytes(), false).map_err(|_| {
-            Blocked::new(
-                "key_turn_unwritable",
-                format!("{} cannot be written", record.display()),
-                "check the permissions of the project's vault folder",
-            )
-        })?;
-        Ok(pick)
-    })();
-    // The lock is held only while the record is written: a failed write must not hold the
-    // next launch back for the stale window.
-    remove_turn_lock_with(&turn_lock_path(home, folder), windows, window, remove);
-    picked
 }
 
 // The machine-wide live records and the pick (SPEC-20261226-glm-key-random-share). Every real
@@ -3079,8 +2938,8 @@ mod tests {
         }
     }
 
-    /// Writes a turn record directly, private, so the read rules and the re-bundle case are
-    /// tested without a launch.
+    /// Writes a turn record directly, private, so the `--clear` case is tested without a
+    /// launch.
     fn write_turn(home: &Path, folder: &str, text: &str) {
         fs::write(turn_path(home, folder), text).unwrap();
         #[cfg(unix)]
@@ -3089,14 +2948,6 @@ mod tests {
             fs::set_permissions(turn_path(home, folder), fs::Permissions::from_mode(0o600))
                 .unwrap();
         }
-    }
-
-    /// Whether a temporary file of a failed write is left in the folder.
-    fn no_partial_file(dir: &Path) -> bool {
-        fs::read_dir(dir)
-            .unwrap()
-            .filter_map(|item| item.ok())
-            .all(|item| !item.file_name().to_string_lossy().contains(".tmp-"))
     }
 
     /// Sets the mtime of `path` back, so a lock counts as stale without a 10-second wait.
@@ -3116,10 +2967,29 @@ mod tests {
         assert_eq!(unsafe { libc::utimes(c.as_ptr(), times.as_ptr()) }, 0);
     }
 
-    /// The refusal subject [`take_turn_lock_with`] passes for `folder`, what the timed take
-    /// names the lock in the tests below.
-    fn turn_subject(folder: &str) -> String {
-        format!("the turn lock of the project folder {folder}")
+    /// The refusal subject [`take_pick_lock`] passes for `folder`, what the timed take names
+    /// the lock in the tests below.
+    fn pick_subject(folder: &str) -> String {
+        format!("the pick lock of the project folder {folder}")
+    }
+
+    /// [`take_turn_lock_timed`] at the pick lock with the production window and ceiling, so
+    /// the tests below reach the pick lock's answers. The tests' fresh homes carry no state
+    /// root yet; the pick lock's parent is made here, before the take.
+    fn take_pick_lock_with(
+        home: &Path,
+        windows: bool,
+        create: impl FnMut(&Path) -> std::io::Result<()>,
+    ) -> std::result::Result<(), Blocked> {
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
+        take_turn_lock_timed(
+            &pick_lock_path(home),
+            &pick_subject("fold"),
+            windows,
+            std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
+            std::time::Duration::from_millis(TURN_LOCK_STALE_MS),
+            create,
+        )
     }
 
     /// REQ-1, REQ-3: the record is a comma-separated name list on one line; a single-name
@@ -3275,167 +3145,6 @@ mod tests {
         assert!(!binding_path(home, &folder).exists());
     }
 
-    /// REQ-4, D-1: the pick walks the list, wraps past the end to the first, and starts from
-    /// the first name when there is no pick or the recorded one left the list.
-    #[test]
-    fn next_pick_walks_wraps_and_starts_from_the_first_name() {
-        let names = ["alpha", "beta", "gamma"];
-        assert_eq!(next_pick(&names, None), "alpha");
-        assert_eq!(next_pick(&names, Some("alpha")), "beta");
-        assert_eq!(next_pick(&names, Some("beta")), "gamma");
-        assert_eq!(next_pick(&names, Some("gamma")), "alpha");
-        assert_eq!(next_pick(&names, Some("zeta")), "alpha");
-        assert_eq!(next_pick(&["alpha"], Some("alpha")), "alpha");
-    }
-
-    /// REQ-4, REQ-13: three launches pick alpha, beta, gamma and wrap to alpha; peek answers
-    /// the next pick and records nothing; an unknown turn name starts from the first.
-    #[test]
-    fn advance_turn_walks_the_bundle_and_peek_does_not_advance() {
-        let (dir, folder) = bundle_home();
-        let home = dir.path();
-        let names = ["alpha", "beta", "gamma"];
-        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "alpha");
-        assert!(!turn_path(home, &folder).exists(), "peek writes nothing");
-        assert!(
-            !turn_lock_path(home, &folder).exists(),
-            "peek takes no lock"
-        );
-        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
-        assert_eq!(fs::read(turn_path(home, &folder)).unwrap(), b"alpha\n");
-        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "beta");
-        assert_eq!(fs::read(turn_path(home, &folder)).unwrap(), b"alpha\n");
-        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "beta");
-        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "gamma");
-        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
-        write_turn(home, &folder, "zeta\n");
-        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "alpha");
-        assert_eq!(fs::read(turn_path(home, &folder)).unwrap(), b"zeta\n");
-    }
-
-    /// A turn record that holds no key name refuses: a launch stops rather than picks from a
-    /// record it cannot trust.
-    #[test]
-    fn a_turn_record_without_a_key_name_refuses() {
-        let (dir, folder) = bundle_home();
-        let home = dir.path();
-        write_turn(home, &folder, "not a name\n");
-        let b = peek_turn(home, &folder, &["alpha", "beta"]).unwrap_err();
-        assert_eq!(b.code, "key_turn_unusable");
-        assert!(
-            b.reason.contains("does not hold one key name"),
-            "{}",
-            b.reason
-        );
-    }
-
-    /// REQ-12, REQ-3: a one-name bundle picks its name and writes no turn record and no lock.
-    #[test]
-    fn a_one_name_bundle_touches_no_turn_state() {
-        let (dir, folder) = bundle_home();
-        let home = dir.path();
-        let names = ["alpha"];
-        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "alpha");
-        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
-        assert!(!turn_path(home, &folder).exists());
-        assert!(!turn_lock_path(home, &folder).exists());
-    }
-
-    /// REQ-5: a failed turn write leaves no temporary file and no lock, so the next launch is
-    /// not held back; the same holds for the atomic write itself.
-    #[test]
-    fn a_failed_turn_write_leaves_no_partial_file_and_no_lock() {
-        let (dir, folder) = bundle_home();
-        let home = dir.path();
-        let project_dir = vault_dir(home).join(&folder);
-        // The record's place holds a folder: the write cannot go through it.
-        fs::create_dir(turn_path(home, &folder)).unwrap();
-        let b = advance_turn(home, &folder, &["alpha", "beta"]).unwrap_err();
-        assert_eq!(b.code, "key_file_unsafe", "{}", b.reason);
-        assert!(!turn_lock_path(home, &folder).exists(), "no lock is left");
-        assert!(no_partial_file(&project_dir), "no partial file is left");
-        // The atomic write: a rename that cannot go through leaves no temporary file.
-        assert!(publish(&project_dir, &turn_path(home, &folder), b"alpha\n", false).is_err());
-        assert!(no_partial_file(&project_dir));
-    }
-
-    /// REQ-5: launches contending for the lock serialize — four picks over two names are
-    /// exactly two of each, so no two picks in a row can be the same name. The picks are
-    /// compared as a multiset: the order the threads record them in is not the pick order.
-    #[test]
-    fn contending_launches_never_take_the_same_name_twice() {
-        let (dir, folder) = bundle_home();
-        let home = dir.path().to_path_buf();
-        let picks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut handles = Vec::new();
-        for _ in 0..4 {
-            let picks = picks.clone();
-            let home = home.clone();
-            let folder = folder.clone();
-            handles.push(std::thread::spawn(move || {
-                let pick = advance_turn(&home, &folder, &["alpha", "beta"])
-                    .expect("a contended pick succeeds");
-                picks.lock().unwrap().push(pick);
-            }));
-        }
-        for handle in handles {
-            handle.join().unwrap();
-        }
-        let mut picks = picks.lock().unwrap().clone();
-        assert_eq!(picks.len(), 4, "{picks:?}");
-        picks.sort();
-        assert_eq!(picks, vec!["alpha", "alpha", "beta", "beta"], "{picks:?}");
-        assert!(
-            !turn_lock_path(&home, &folder).exists(),
-            "the lock is removed"
-        );
-    }
-
-    /// SPEC-20261213-key-turn-delete-pending AC-6: launches that start together, round after
-    /// round, all get a pick — none is refused while another launch's lock is being removed.
-    #[test]
-    fn repeated_contention_never_refuses_a_launch() {
-        const LAUNCHES: usize = 8;
-        let (dir, folder) = bundle_home();
-        let home = dir.path();
-        for round in 0..25 {
-            let start = std::sync::Barrier::new(LAUNCHES);
-            let results: Vec<_> = std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..LAUNCHES)
-                    .map(|_| {
-                        scope.spawn(|| {
-                            start.wait();
-                            advance_turn(home, &folder, &["alpha", "beta"])
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| handle.join().unwrap())
-                    .collect()
-            });
-            let mut picks: Vec<String> = results
-                .into_iter()
-                .map(|result| {
-                    result.unwrap_or_else(|blocked| {
-                        panic!("round {round}: a contended pick was refused: {blocked:?}")
-                    })
-                })
-                .collect();
-            picks.sort();
-            let half = LAUNCHES / 2;
-            assert_eq!(
-                picks,
-                [vec!["alpha"; half], vec!["beta"; half]].concat(),
-                "round {round}"
-            );
-            assert!(
-                !turn_lock_path(home, &folder).exists(),
-                "round {round}: a lock is left"
-            );
-        }
-    }
-
     /// The create error a host gives for permission denied: `ERROR_ACCESS_DENIED` on Windows,
     /// `EACCES` elsewhere.
     fn denied() -> std::io::Error {
@@ -3452,14 +3161,14 @@ mod tests {
         )
     }
 
-    /// SPEC-20261213-key-turn-delete-pending AC-1: on Windows a create that is denied twice is
-    /// waited out, and the third one takes the lock.
+    /// SPEC-20261213-key-turn-delete-pending AC-1's rules, carried by the pick lock: on
+    /// Windows a create that is denied twice is waited out, and the third one takes the lock.
     #[test]
-    fn turn_lock_waits_out_a_denied_create_on_windows() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_waits_out_a_denied_create_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let mut calls = 0;
-        let taken = take_turn_lock_with(home, &folder, true, |path| {
+        let taken = take_pick_lock_with(home, true, |path| {
             calls += 1;
             if calls <= 2 {
                 Err(denied())
@@ -3469,16 +3178,18 @@ mod tests {
         });
         taken.expect("a denied create is waited out");
         assert_eq!(calls, 3);
-        assert!(turn_lock_path(home, &folder).exists(), "the lock is taken");
+        assert!(pick_lock_path(home).exists(), "the lock is taken");
     }
 
-    /// SPEC-20261213-key-turn-delete-pending AC-2: a create denied for the whole retry window
-    /// refuses with the OS error number, and even a stale file at the lock path stays.
+    /// SPEC-20261213-key-turn-delete-pending AC-2's rules, carried by the pick lock: a create
+    /// denied for the whole retry window refuses with the OS error number, and even a stale
+    /// file at the lock path stays.
     #[test]
-    fn turn_lock_denied_to_the_window_end_refuses_and_removes_nothing() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_denied_to_the_window_end_refuses_and_removes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        let lock = turn_lock_path(home, &folder);
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
+        let lock = pick_lock_path(home);
         create_private_new(&lock).unwrap();
         let aged = std::time::Duration::from_millis(TURN_LOCK_STALE_MS * 2);
         fs::OpenOptions::new()
@@ -3490,7 +3201,7 @@ mod tests {
         assert!(turn_lock_is_stale(&lock), "the planted file is stale");
         let mut calls = 0;
         let start = std::time::Instant::now();
-        let refused = take_turn_lock_with(home, &folder, true, |_| {
+        let refused = take_pick_lock_with(home, true, |_| {
             calls += 1;
             Err(denied())
         })
@@ -3510,14 +3221,14 @@ mod tests {
         );
     }
 
-    /// SPEC-20261213-key-turn-delete-pending AC-3: off Windows a denied create refuses after
-    /// one call.
+    /// SPEC-20261213-key-turn-delete-pending AC-3's rules, carried by the pick lock: off
+    /// Windows a denied create refuses after one call.
     #[test]
-    fn turn_lock_refuses_a_denied_create_at_once_off_windows() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_refuses_a_denied_create_at_once_off_windows() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let mut calls = 0;
-        let refused = take_turn_lock_with(home, &folder, false, |_| {
+        let refused = take_pick_lock_with(home, false, |_| {
             calls += 1;
             Err(denied())
         })
@@ -3531,17 +3242,18 @@ mod tests {
         );
     }
 
-    /// SPEC-20261213-key-turn-delete-pending AC-4: an error that is neither "exists" nor
-    /// "permission denied" refuses after one call, on the Windows branch too.
+    /// SPEC-20261213-key-turn-delete-pending AC-4's rules, carried by the pick lock: an error
+    /// that is neither "exists" nor "permission denied" refuses after one call, on the Windows
+    /// branch too.
     #[test]
-    fn turn_lock_refuses_any_other_error_at_once() {
+    fn pick_lock_refuses_any_other_error_at_once() {
         // "Path not found": `ERROR_PATH_NOT_FOUND` on Windows, `ENOENT` elsewhere.
         let other = || std::io::Error::from_raw_os_error(if cfg!(windows) { 3 } else { 2 });
         assert_eq!(other().kind(), std::io::ErrorKind::NotFound);
-        let (dir, folder) = bundle_home();
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let mut calls = 0;
-        let refused = take_turn_lock_with(home, &folder, true, |_| {
+        let refused = take_pick_lock_with(home, true, |_| {
             calls += 1;
             Err(other())
         })
@@ -3573,12 +3285,14 @@ mod tests {
     /// The pause `replace_lock` ends with: the least time one replacement takes.
     const REPLACE_PAUSE_MS: u64 = 20;
 
-    /// AC-1 (REQ-1): a lock file that is replaced for longer than the wait window and then
-    /// released is waited out, because every new file restarts the window.
+    /// AC-1 (REQ-1)'s rules, carried by the pick lock: a lock file that is replaced for longer
+    /// than the wait window and then released is waited out, because every new file restarts
+    /// the window.
     #[test]
-    fn turn_lock_wait_restarts_when_the_lock_file_changes() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_wait_restarts_when_the_lock_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
         // The test must not depend on how fast the runner replaces a file. A replacement takes
         // at least `REPLACE_PAUSE_MS`, so the replacements alone outlast the window on any
         // runner (without the restart the window would end first). Two slow-runner limits:
@@ -3596,8 +3310,8 @@ mod tests {
         let mut calls = 0;
         let start = std::time::Instant::now();
         let taken = take_turn_lock_timed(
-            &turn_lock_path(home, &folder),
-            &turn_subject(&folder),
+            &pick_lock_path(home),
+            &pick_subject("fold"),
             false,
             window,
             ceiling,
@@ -3621,20 +3335,21 @@ mod tests {
         );
     }
 
-    /// AC-2 (REQ-3): the same lock file for the whole window refuses only when the window
-    /// ends, and the file stays.
+    /// AC-2 (REQ-3)'s rules, carried by the pick lock: the same lock file for the whole window
+    /// refuses only when the window ends, and the file stays.
     #[test]
-    fn turn_lock_same_file_to_the_window_end_refuses() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_same_file_to_the_window_end_refuses() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        let lock = turn_lock_path(home, &folder);
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
+        let lock = pick_lock_path(home);
         create_private_new(&lock).unwrap();
         let window = std::time::Duration::from_millis(150);
         let ceiling = std::time::Duration::from_secs(5);
         let start = std::time::Instant::now();
         let refused = take_turn_lock_timed(
-            &turn_lock_path(home, &folder),
-            &turn_subject(&folder),
+            &pick_lock_path(home),
+            &pick_subject("fold"),
             false,
             window,
             ceiling,
@@ -3659,19 +3374,21 @@ mod tests {
         assert!(lock.exists(), "the lock file is left in place");
     }
 
-    /// AC-3 (REQ-4): a lock file that keeps changing is refused at the ceiling.
+    /// AC-3 (REQ-4)'s rules, carried by the pick lock: a lock file that keeps changing is
+    /// refused at the ceiling.
     #[test]
-    fn turn_lock_wait_ends_at_the_ceiling_whatever_changes() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_wait_ends_at_the_ceiling_whatever_changes() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
         // The window is wider than one replacement on a slow runner (about 165 ms), because the
         // first replacement runs before the first file is seen and has no restart behind it.
         let window = std::time::Duration::from_millis(500);
         let ceiling = std::time::Duration::from_millis(1_000);
         let start = std::time::Instant::now();
         let refused = take_turn_lock_timed(
-            &turn_lock_path(home, &folder),
-            &turn_subject(&folder),
+            &pick_lock_path(home),
+            &pick_subject("fold"),
             false,
             window,
             ceiling,
@@ -3695,19 +3412,20 @@ mod tests {
         );
     }
 
-    /// AC-4 (REQ-2): when the lock file cannot be read the window is the fixed one: it is not
-    /// restarted, so the refusal comes at the window and not at the ceiling.
+    /// AC-4 (REQ-2)'s rules, carried by the pick lock: when the lock file cannot be read the
+    /// window is the fixed one: it is not restarted, so the refusal comes at the window and
+    /// not at the ceiling.
     #[test]
-    fn turn_lock_unreadable_identity_keeps_the_fixed_window() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_unreadable_identity_keeps_the_fixed_window() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        assert!(!turn_lock_path(home, &folder).exists());
+        assert!(!pick_lock_path(home).exists());
         let window = std::time::Duration::from_millis(150);
         let ceiling = std::time::Duration::from_secs(5);
         let start = std::time::Instant::now();
         let refused = take_turn_lock_timed(
-            &turn_lock_path(home, &folder),
-            &turn_subject(&folder),
+            &pick_lock_path(home),
+            &pick_subject("fold"),
             false,
             window,
             ceiling,
@@ -3724,18 +3442,19 @@ mod tests {
         assert!(waited < ceiling, "not restarted, {waited:?}");
     }
 
-    /// AC-5 (REQ-5): the refusal says how long it waited and how many lock files it saw, and
-    /// names no key.
+    /// AC-5 (REQ-5)'s rules, carried by the pick lock: the refusal says how long it waited and
+    /// how many lock files it saw, and names no key.
     #[test]
-    fn turn_lock_refusal_reports_the_wait_and_the_files_seen() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_refusal_reports_the_wait_and_the_files_seen() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        create_private_new(&turn_lock_path(home, &folder)).unwrap();
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
+        create_private_new(&pick_lock_path(home)).unwrap();
         let window = std::time::Duration::from_millis(150);
         let ceiling = std::time::Duration::from_secs(5);
         let refused = take_turn_lock_timed(
-            &turn_lock_path(home, &folder),
-            &turn_subject(&folder),
+            &pick_lock_path(home),
+            &pick_subject("fold"),
             false,
             window,
             ceiling,
@@ -3754,13 +3473,14 @@ mod tests {
         assert!(!reason.contains("moai-test-value"), "{reason}");
     }
 
-    /// AC-10 (REQ-6): on Windows a removal that is denied twice is retried and the third one
-    /// removes the lock.
+    /// AC-10 (REQ-6)'s rules, carried by the pick lock: on Windows a removal that is denied
+    /// twice is retried and the third one removes the lock.
     #[test]
-    fn turn_lock_removal_waits_out_a_denied_remove_on_windows() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_removal_waits_out_a_denied_remove_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        let lock = turn_lock_path(home, &folder);
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
+        let lock = pick_lock_path(home);
         create_private_new(&lock).unwrap();
         let mut calls = 0;
         remove_turn_lock_with(&lock, true, std::time::Duration::from_secs(5), |path| {
@@ -3775,17 +3495,17 @@ mod tests {
         assert!(!lock.exists(), "the lock is gone");
     }
 
-    /// AC-11 (REQ-7): a removal denied to the window end leaves the lock and the recorded
-    /// pick is returned.
+    /// AC-11 (REQ-7)'s rules, carried by the pick lock: a removal denied to the window end
+    /// leaves the lock, whose holder releases it or whose file ages out.
     #[test]
-    fn turn_lock_removal_denied_to_the_window_end_keeps_the_pick() {
-        let (dir, folder) = bundle_home();
+    fn pick_lock_removal_denied_to_the_window_end_keeps_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
+        take_pick_lock_with(home, false, |path| create_private_new(path).map(|_| ()))
+            .expect("the pick lock is taken");
         let mut calls = 0;
-        let picked = advance_turn_with_remove(
-            home,
-            &folder,
-            &["alpha", "beta"],
+        remove_turn_lock_with(
+            &pick_lock_path(home),
             true,
             // Wide enough that a stalled runner still reaches the second call before the
             // window ends: the first denial is answered at once and the retry follows it.
@@ -3794,22 +3514,17 @@ mod tests {
                 calls += 1;
                 Err(denied())
             },
-        )
-        .expect("a lock that cannot be removed does not fail the pick");
-        assert!(calls > 1, "the removal is retried, calls = {calls}");
-        assert!(turn_lock_path(home, &folder).exists(), "the lock stays");
-        assert_eq!(
-            read_turn(home, &folder).unwrap().as_deref(),
-            Some(picked.as_str())
         );
+        assert!(calls > 1, "the removal is retried, calls = {calls}");
+        assert!(pick_lock_path(home).exists(), "the lock stays");
     }
 
-    /// AC-11 (REQ-7): off Windows, and for an error that is not "permission denied", the
-    /// removal is tried once.
+    /// AC-11 (REQ-7)'s rules, carried by the pick lock: off Windows, and for an error that is
+    /// not "permission denied", the removal is tried once.
     #[test]
-    fn turn_lock_removal_tries_once_off_windows_and_on_other_errors() {
-        let (dir, folder) = bundle_home();
-        let lock = turn_lock_path(dir.path(), &folder);
+    fn pick_lock_removal_tries_once_off_windows_and_on_other_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = pick_lock_path(dir.path());
         let window = std::time::Duration::from_secs(5);
         let mut calls = 0;
         remove_turn_lock_with(&lock, false, window, |_| {
@@ -3825,54 +3540,30 @@ mod tests {
         assert_eq!(calls, 1, "another error is not retried");
     }
 
-    /// REQ-6, REQ-7: a lock older than the stale window is removed once and the pick succeeds;
-    /// a fresh lock held by another launch refuses with `key_turn_busy`, naming the folder and
-    /// the next action, and no record is written.
+    /// A link at the pick lock's path is never followed or replaced: the create answers
+    /// "already exists" and the take refuses busy.
     #[cfg(unix)]
     #[test]
-    fn a_stale_lock_is_recovered_and_a_fresh_one_refuses_with_key_turn_busy() {
-        let (dir, folder) = bundle_home();
+    fn a_link_at_the_pick_lock_is_refused_busy_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        let names = ["alpha", "beta"];
-        create_private_new(&turn_lock_path(home, &folder)).unwrap();
-        backdate(&turn_lock_path(home, &folder), 30);
-        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
-        assert!(
-            !turn_lock_path(home, &folder).exists(),
-            "the stale lock is gone"
-        );
-        create_private_new(&turn_lock_path(home, &folder)).unwrap();
-        let b = advance_turn(home, &folder, &names).unwrap_err();
-        assert_eq!(b.code, "key_turn_busy", "{}", b.reason);
-        assert!(b.reason.contains("turn lock"), "{}", b.reason);
-        assert!(b.reason.contains(folder.as_str()), "{}", b.reason);
-        assert!(!b.reason.contains("alpha"), "no key name: {}", b.reason);
-        assert_eq!(b.next, "wait a moment and launch again");
-        assert_eq!(
-            fs::read(turn_path(home, &folder)).unwrap(),
-            b"alpha\n",
-            "the refused launch wrote nothing"
-        );
-    }
-
-    /// A link in the turn record's or the lock's place is refused, never followed or removed.
-    #[cfg(unix)]
-    #[test]
-    fn a_link_in_the_turn_places_is_refused_not_followed() {
-        let (dir, folder) = bundle_home();
-        let home = dir.path();
-        let names = ["alpha", "beta"];
+        std::fs::create_dir_all(crate::home_root::path(home)).unwrap();
         fs::write(home.join("elsewhere"), "x").unwrap();
-        std::os::unix::fs::symlink(home.join("elsewhere"), turn_path(home, &folder)).unwrap();
-        let b = peek_turn(home, &folder, &names).unwrap_err();
-        assert_eq!(b.code, "key_file_unsafe", "{}", b.reason);
-        std::os::unix::fs::symlink(home.join("elsewhere"), turn_lock_path(home, &folder)).unwrap();
-        let b = advance_turn(home, &folder, &names).unwrap_err();
+        std::os::unix::fs::symlink(home.join("elsewhere"), pick_lock_path(home)).unwrap();
+        let b = take_pick_lock_with(home, false, |path| create_private_new(path).map(|_| ()))
+            .unwrap_err();
         assert_eq!(b.code, "key_turn_busy", "{}", b.reason);
+        assert!(
+            std::fs::symlink_metadata(pick_lock_path(home))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link is left in place"
+        );
     }
 
-    /// REQ-14: `--clear` removes the turn record with the binding and a stale lock, and leaves
-    /// a fresh lock alone — a launch may hold it.
+    /// REQ-11 (SPEC-20261226-glm-key-random-share): `--clear` removes the turn record with
+    /// the binding and a stale lock, and leaves a fresh lock alone — a launch may hold it.
     #[test]
     fn unbind_removes_the_turn_record_and_the_stale_lock() {
         let (dir, folder) = bundle_home();
@@ -3881,19 +3572,14 @@ mod tests {
         stored(home, "beta");
         let project = Scope::Project(folder.clone());
         bind_names(home, &project, &["alpha", "beta"]).unwrap();
-        advance_turn(home, &folder, &["alpha", "beta"]).unwrap();
+        // A leftover of the retired rotation: a turn record no launch reads any more.
+        write_turn(home, &folder, "alpha\n");
         assert!(turn_path(home, &folder).exists());
         let answer = unbind(home, &project).unwrap();
         assert_eq!(answer["removed"].as_bool(), Some(true));
         assert_eq!(answer["turn_removed"].as_bool(), Some(true));
         assert!(!binding_path(home, &folder).exists());
         assert!(!turn_path(home, &folder).exists());
-        // A bundle recorded again starts from its first name (D-1).
-        bind_names(home, &project, &["alpha", "beta"]).unwrap();
-        assert_eq!(
-            peek_turn(home, &folder, &["alpha", "beta"]).unwrap(),
-            "alpha"
-        );
         #[cfg(unix)]
         {
             // A stale lock goes with the clear, best-effort; a fresh one stays.
