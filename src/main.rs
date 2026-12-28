@@ -157,11 +157,11 @@ struct LaunchOpts {
     #[arg(long)]
     effort: Option<String>,
     /// Use a named glm key for this launch: with a project binding of several names
-    /// (`moai key-use glm glm-1,glm-2`) each launch picks the next name in the bound list,
-    /// and a running session keeps its key for its whole life. `--key NAME` uses exactly
-    /// that named key for this one launch, ignores the bound list and leaves the rotation
-    /// untouched; the value is read from the vault, never printed. `cc` (claude host)
-    /// refuses this flag: named keys are a glm feature.
+    /// (`moai key-use glm glm-1,glm-2`) each new launch picks uniformly at random among the
+    /// keys with the fewest live sessions on this machine, and a running session keeps its key
+    /// for its whole life. `--key NAME` runs this one launch on exactly that named key and
+    /// ignores the bound list; the value is read from the vault, never printed. `cc` (claude
+    /// host) refuses this flag: named keys are a glm feature.
     #[arg(long, value_name = "NAME")]
     key: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
@@ -4641,9 +4641,10 @@ mod help_rules {
         );
     }
 
-    /// C-1112 (SPEC-20261216-cli-help-complete): the named-key rotation shows where people
-    /// read it — the examples of `key-set`, `key-use` and the launchers, and the `--key` help
-    /// both launchers render. The examples carry key names only, never a value (REQ-5).
+    /// C-1112 (SPEC-20261216-cli-help-complete), the wording of SPEC-20261226-glm-key-random-share:
+    /// the named-key share shows where people read it — the examples of `key-set`, `key-use` and
+    /// the launchers, and the `--key` help both launchers render. The examples carry key names
+    /// only, never a value (REQ-5).
     #[test]
     fn key_examples_show_the_named_rotation() {
         let examples = |word: &str| {
@@ -4683,7 +4684,7 @@ mod help_rules {
                 .unwrap()
                 .to_string();
             assert!(help.contains("bound list"), "{host}: {help}");
-            assert!(help.contains("next name"), "{host}: {help}");
+            assert!(help.contains("uniformly at random"), "{host}: {help}");
             assert!(help.contains("running session"), "{host}: {help}");
             assert!(help.contains("refuses"), "{host}: {help}");
         }
