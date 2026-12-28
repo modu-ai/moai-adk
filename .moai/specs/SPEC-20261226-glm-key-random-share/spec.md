@@ -80,6 +80,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/main.rs` (`--key` 도움말 문장과 그 확인 테스트만 — 개정 2, 새 명령·옵션·동작 변경 없음)
 - write: `src/ops/key_set.rs` (문서 문장만 — 개정 2)
 - write: `tests/key_rotation_cli.rs`
+- write: `tests/launcher_roleless.rs` (env_keys 정확 목록 기대 갱신 — REQ-12가 glm 실행 env_keys에 네 변수 이름을 더함)
+- write: `tests/product_cli.rs` (같은 기대 갱신 — REQ-12)
 - write: `.moai/specs/SPEC-20261226-glm-key-random-share/**`
 - write: `tests/fixtures/help/` (도움말 줄, `card line-lease`로 잠그고 커밋 뒤 반납)
 - write: `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md` (SYNC)

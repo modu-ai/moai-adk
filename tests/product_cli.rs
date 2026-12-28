@@ -1382,7 +1382,11 @@ fn launcher_glm_requires_token_name_only() {
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
             "ANTHROPIC_AUTH_TOKEN",
-            "Z_AI_API_KEY"
+            "Z_AI_API_KEY",
+            "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS",
+            "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS",
+            "CLAUDE_CODE_RETRY_WATCHDOG",
+            "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS"
         ])
     );
     // The glm host starts in the bypass at effort medium; the alias `opus` maps to glm-5.4[1m]
