@@ -143,4 +143,55 @@ Notes on the scope, outside the path lines: live 기록과 픽 잠금은 이름�
 
 ## Result
 
-초안 2판이에요. 승인과 구현 결과는 이후 개정·SYNC에서 채워요.
+2026-12-28 SYNC, 구현 head는 `f3c0760878253a621246a3f59caaaa9527847051`이에요. 이 head에서 모든 테스트 실행은 heavy slot에서 `--offline --locked --test-threads=4`로 돌렸어요.
+
+이번 변경이 바꾼 것:
+
+- 묶음 픽이 순서 회전에서 무작위 나눔으로 바뀌었어요: 새 실행마다 이 머신에서 켜진 세션이 가장 적은 이름들 가운데 무작위로 하나를 골라요. 세션마다 live 기록 하나(`<HOME>/.moai/glm-key-live/<키 이름>/<세션별 고유 이름>.live`의 독점 flock)로 세고, 세기는 머신 전체라 mo.ai.kr과 moai-adk의 세션이 함께 세어져요(SPEC-20261209-glm-key-rotation REQ-4의 순서 픽은 여기서 은퇴했어요).
+- 순서 기록(turn record)은 시작이 읽지도 쓰지도 않아요. `key-use glm --clear`는 남은 순서 기록과 오래된 순서 잠금을 여전히 지워요(REQ-10·REQ-11).
+- `moai glm --key <name>`은 동작이 그대로예요(이번 실행만 정확히 그 키) 이번에도 live 기록을 남겨 세기에 들어가요(REQ-18).
+- `moai glm`으로 켜는 모든 GLM 세션(레인 포함)에 런처가 네 환경 변수를 넣어요: `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS=4`, `CLAUDE_CODE_RETRY_WATCHDOG=1`, `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS=1800000`. 셸에 이미 비어 있지 않은 값이 있으면 그대로 두고 노트를 남기고, 빈 값은 없는 것과 같고, 설정 파일 `env` 블록이 주입값을 이겨요(REQ-12~REQ-15).
+- `key-status glm`과 `key-which`는 묶음에서 `next` 대신 후보와 켜진 수, 고르는 방식을 보여 줘요(REQ-16).
+- 도움말 문장을 나눔과 재시도 감시 기준으로 다시 썼고 골든(`tests/fixtures/help/*`)을 재생성했어요.
+
+확인:
+
+- AC-1: met — `cargo nextest run --locked --offline --test key_rotation_cli share_`: share_ 4/4.
+- AC-2: met — live_ 7/7.
+- AC-3: met — share_ sweep_ 6/6.
+- AC-4: met — inject_ 4/4와 `launcher_key_vault` 9/9.
+- AC-5: met — peek_ status_ 7/7.
+- AC-6: met — override_ bind_ 10/10.
+- AC-7: met — 합성 값 `moai-test-ac7-value-alpha`는 host가 받는 env 한곳(`target/leader/ac7/out/host.log`)에만 나오고, 임시 HOME 트리(`target/leader/ac7/home/`)의 grep 일치는 0이에요(2026-12-28 이 세션에서 재확인).
+- AC-8: met — 전체 세트 101 run: 101 passed, 3 skipped.
+- AC-9: not_run — READY의 카드 셋 영수증(`moai check affected --card`)은 리더의 다음 단계예요. 위험 경로 하네스 자체는 `target/leader/ac7/`에서 돌았어요(가짜 host `bin/claude`, 임시 HOME, `out/host.log`).
+- AC-10: met — README(4개 언어)·docs-site 키 페이지(4개 로케일)·도움말이 같은 뜻을 실어요. 나눔 문장은 언어별로: en "every new launch picks uniformly at random among the names whose live count on this machine is the fewest" / ko "새 실행마다 이 머신에서 켜진 세션이 가장 적은 이름들 가운데 무작위로 하나를 고릅니다" / ja "新しい起動のたびに、このマシンで起動中のセッション数が最も少ない名前の中から無作為に 1 つを選びます" / zh "每次新启动都会在本机运行中的会话数最少的那些名称里随机挑选一个".
+
+가드 뮤턴트: 새 가드 테스트의 guard-mutant 13줄이 전부 exit 100으로 뮤턴트를 잡고, 대조 실행은 모두 초록이에요. 예: `the_pick_lock_refuses_a_fresh_holder_and_recovers_a_stale_one`.
+
+AC-8에서 고친 기존 기대(SPEC-20261209-glm-key-rotation의 기대) 10개:
+
+| 이전 기대 | 새 기대 | REQ 근거 |
+| --- | --- | --- |
+| `bundle_three_sequential_launches_pick_a_then_b_then_a`: a→b→a 순서 | `bundle_three_sequential_seeded_launches_repeat_their_seed`: 같은 시드는 같은 이름 | REQ-1·REQ-2 |
+| `bundle_two_concurrent_launches_take_different_names_and_end_on_b`: 끝은 b | `..._and_touch_no_turn`: 다른 이름, 순서 상태 안 만짐 | REQ-10 |
+| `lock_a_stale_lock_is_removed_once_and_the_launch_proceeds`: 시작이 오래된 잠금을 지움 | `lock_a_stale_turn_lock_is_left_by_launches_and_cleared`: 실행은 두고 `--clear`가 지움 | REQ-10·REQ-11 |
+| `lock_a_live_lock_stops_the_launch..._with_key_turn_busy`: 살아 있는 잠금이 거절 | `lock_a_live_turn_lock_is_ignored_by_launches_and_left_by_clear`: 실행이 무시 | REQ-10·REQ-11 |
+| `--key b`가 순번 기록을 그대로 둠 | `override_key_b_holds_b_s_live_record_like_any_launch`: b의 live 기록을 잡음 | REQ-18·REQ-10 |
+| host 환경이 다음 이름을 갖음 | 고정 시드가 고른 이름이 환경에 들어감 | REQ-18·REQ-10 |
+| `--dry-run`·`key-which`가 다음 이름을 보고 | 후보·켜진 수·방식을 보여 줌 | REQ-16·REQ-17 |
+| `--clear`가 연결과 순번 기록을 지움 | `bind_no_launch_reads_or_writes_the_turn_record`: 실행은 순서 상태 안 만짐, 잔여 정리 유지 | REQ-10·REQ-11 |
+| `status_a_bundle_shows_names_and_next_without_advancing`: 이름과 다음 차례 | `status_a_bundle_names_the_list_without_recording`: 목록만, 기록 없이 | REQ-16 |
+| 값 탐색(sweep)이 순서 상태만 봄 | live 기록까지 포함, 값은 설계가 둔 곳에만 | REQ-19·REQ-3 |
+
+구현에서 Plan과 달라진 것:
+
+- `remove_turn_lock_with`는 남겼어요: 픽의 종료 경로가 픽 잠금 파일을 지울 때 그대로 써요(src/key_vault.rs:1981). 이 도우미의 단위 테스트 3개는 픽 잠금 규칙(`pick_lock_removal_waits_out_a_denied_remove_on_windows`, `pick_lock_removal_denied_to_the_window_end_keeps_the_lock`, `pick_lock_removal_tries_once_off_windows_and_on_other_errors`)으로 자리를 옮겼어요.
+- `repeated_contention_never_refuses_a_launch`(라이브러리 테스트)는 순번 장치와 함께 지웠어요. 몰려도 거절하지 않는다는 이제 CLI 테스트 `share_concurrent_launches_never_all_record_one_key`와 `bundle_two_concurrent_launches_take_different_names_and_touch_no_turn`이 실어요.
+
+문서 경로 하나: docs-site 키 페이지는 예약이 가정한 `docs-site/content/`가 아니라 `docs-site/src/content/docs/<로케일>/setup/keys-and-models.md`에 있어서, card scope로 네 파일 경로를 더했어요(사유는 ledger event에 있어요).
+
+남은 것:
+
+- 감사와 랜딩은 리더 몫이에요. AC-9의 카드 셋 영수증도 그 단계에서 나와요.
+- `--avoid` 플래그와 켜진 세션 수에 따른 적응형 상한은 후속 카드 후보예요(Non-goals).
