@@ -3618,6 +3618,9 @@ mod tests {
 
     /// Holds the exclusive lock of a planted record until the file drops: a planted session a
     /// probe counts and a sweep must leave alone (the committed CLI tests' helper, in process).
+    /// Its callers are the unix flock tests, so the helper is unix-only too (the Windows
+    /// target compiles the module without it).
+    #[cfg(unix)]
     fn hold_record(home: &Path, key: &str, name: &str) -> fs::File {
         let path = live_record_path(home, key, name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
