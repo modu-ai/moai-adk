@@ -86,7 +86,9 @@ const PICK_LOCK_FILE: &str = "glm-key-pick.lock";
 /// The test seam of the pick's seed (REQ-2): `MOAI_TEST_PICK_SEED=<u64>` fixes the seeded
 /// draw so a test can drive it. Release builds ignore the variable and draw from the
 /// standard library's per-process hash keys (the `MOAI_TEST_FAULT` seam of
-/// `src/project_update/claude_md.rs`; D-3).
+/// `src/project_update/claude_md.rs`; D-3). The constant is debug-only, so a release build
+/// neither reads a test-only switch nor carries an unused item.
+#[cfg(debug_assertions)]
 const PICK_SEED_VAR: &str = "MOAI_TEST_PICK_SEED";
 /// The sentence every surface shows for how the pick works (REQ-16 of the same SPEC).
 const PICK_SCHEME: &str =
@@ -1741,8 +1743,6 @@ fn pick_seed() -> u64 {
             return seed;
         }
     }
-    #[cfg(not(debug_assertions))]
-    let _ = PICK_SEED_VAR;
     std::collections::hash_map::RandomState::new()
         .build_hasher()
         .finish()
