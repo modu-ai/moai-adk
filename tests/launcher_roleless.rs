@@ -144,7 +144,11 @@ fn roleless_glm_keeps_the_token_check() {
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
             "ANTHROPIC_AUTH_TOKEN",
-            "Z_AI_API_KEY"
+            "Z_AI_API_KEY",
+            "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS",
+            "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS",
+            "CLAUDE_CODE_RETRY_WATCHDOG",
+            "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS"
         ])
     );
     assert_eq!(

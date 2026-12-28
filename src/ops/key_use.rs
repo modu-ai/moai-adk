@@ -1,16 +1,18 @@
 //! `key-use` (SPEC-20261201-glm-key-modes): binds the current project to a named glm key, or
 //! removes that binding. No key entry is changed and no key is read out. A binding may be a
-//! bundle of names; each new launch takes the next name of the bundle and a running session
-//! never switches its key (SPEC-20261209-glm-key-rotation).
+//! bundle of names; each new launch picks at random one of the names with the fewest live
+//! sessions on this machine, and a running session never switches its key
+//! (SPEC-20261226-glm-key-random-share).
 
-/// Bind this project's GLM key, or a rotation of names
+/// Bind this project's GLM key, or a shared bundle of names
 ///
 /// Record in the vault that this project uses the glm key stored under a name with
 /// `moai key-set glm --name <name>`, or remove that record with `--clear`. The record stays on
 /// this computer and removes or changes no key. The worktrees of a project share it. The name
-/// may be a comma-separated list of names (`a,b`) that the launcher rotates: each new launch
-/// takes the next name of the list, and a running session never switches its key. `--clear`
-/// also clears the rotation record.
+/// may be a comma-separated list of names (`a,b`) that the launches share: each new launch
+/// picks at random one of the names with the fewest live sessions on this machine, and a
+/// running session never switches its key. `--clear` also removes a leftover turn record and
+/// a stale turn lock of the earlier rotation.
 ///
 /// Pick order: the ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project, then
 /// the project's entry, then the shared one. A bound name whose key is absent or unreadable
@@ -20,10 +22,11 @@ pub struct Args {
     /// The provider of the key; named keys are for `glm` only.
     provider: String,
     /// The name of the stored key this project is to use, or a comma-separated list of names
-    /// the launcher rotates (`a,b`); left out only with `--clear`.
+    /// the launches share by picking at random one of the fewest-live names (`a,b`); left out
+    /// only with `--clear`.
     name: Option<String>,
-    /// Remove the binding of this project and, with it, the rotation record; no key entry is
-    /// removed.
+    /// Remove the binding of this project and, with it, a leftover turn record and a stale
+    /// turn lock of the earlier rotation; no key entry is removed.
     #[arg(long, conflicts_with = "name")]
     clear: bool,
 }

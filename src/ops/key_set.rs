@@ -9,9 +9,10 @@ use std::io::IsTerminal;
 /// Store a provider's key, encrypted, in the vault (#2393): for the current project, for
 /// every project with `--shared`, or as a named glm key with `--name`. Several named keys
 /// can live side by side (`--name glm-1`, `--name glm-2`); a project binds them with
-/// `moai key-use glm glm-1,glm-2` and every launch then picks the next name in turn. The
-/// value is read from stdin (never argv); an interactive terminal is refused unless
-/// `--prompt` asks for the value there with echo off. The answer never contains the value.
+/// `moai key-use glm glm-1,glm-2` and every new launch then picks uniformly at random among
+/// the names with the fewest live sessions on this machine. The value is read from stdin
+/// (never argv); an interactive terminal is refused unless `--prompt` asks for the value
+/// there with echo off. The answer never contains the value.
 ///
 /// Pick order: the ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project, then
 /// the project's entry, then the shared one.
@@ -22,7 +23,8 @@ pub struct Args {
     #[arg(long)]
     shared: bool,
     /// Store it as a named glm key, which a project picks with `moai key-use glm <name>`
-    /// (a comma list of names rotates the key per launch). Pick order: the
+    /// (a comma list of names shares the launches: each launch picks at random one of the
+    /// names with the fewest live sessions). Pick order: the
     /// ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project, then the
     /// project's entry, then the shared one.
     #[arg(long, value_name = "NAME", conflicts_with = "shared")]

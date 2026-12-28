@@ -44,7 +44,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 > 💡 **推荐 z.ai GLM**：通过[这个推荐链接](https://z.ai/subscribe?ic=1NDV03BGWU)注册 z.ai 可获得赠送的额度（token）。这个推荐链接以及由它获得的推荐奖励额度，都用于 moai-adk 的开源开发。也有免费模型（GLM-4.7-Flash、GLM-4.5-Flash），请参阅 [z.ai 定价](https://docs.z.ai/guides/overview/pricing)。
 
-MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 Claude 账号或 GLM 这样的其他提供方；登录由 Claude Code 负责。你选择使用的提供方密钥（例如 GLM 密钥）保存在 moai 自己的密钥库里（`moai key-set glm`）。`key-use` 把项目绑定到一个密钥或一个轮换列表（`moai key-use glm a,b` — 每次新启动都会挑选列表里的下一个名称），`moai glm --key <name>` 让单次启动恰好使用那个密钥，`key-which` 显示某次启动会取用哪个密钥，`key-list` 列出已保存的密钥及其绑定的项目。GLM 以 429 应答时，由内部代码决定对策：`[1302]` 是并发数上限 — 稍等片刻后重新启动，并把并行运行的会话分散到多个密钥上；`[1308]` 是该密钥的 5 小时用量上限 — 在另一个密钥上恢复会话，或等待重置（z.ai 的高峰时段按 UTC+8 计算；参见[文档](https://adk.mo.ai.kr/zh/setup/keys-and-models/)）。
+MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 Claude 账号或 GLM 这样的其他提供方；登录由 Claude Code 负责。你选择使用的提供方密钥（例如 GLM 密钥）保存在 moai 自己的密钥库里（`moai key-set glm`）。`key-use` 把项目绑定到一个密钥或一组密钥（`moai key-use glm a,b` — 每次新启动都会在本机运行中的会话数最少的那些名称里随机挑选一个），`moai glm --key <name>` 让单次启动恰好使用那个密钥，`key-which` 显示某次启动会取用哪个密钥（一组密钥时显示候选和运行中的数量），`key-list` 列出已保存的密钥及其绑定的项目。GLM 以 429 应答时，由内部代码决定对策：`[1302]` 是一时的请求拥挤，`moai glm` 会话带有启动器设置的重试看门狗，等拥挤退去再重试（等待上限为 30 分钟）；`[1308]` 和 `[1310]` 表示该密钥的 5 小时或每周、每月用量已用尽，重试无法解除，把用尽的密钥从绑定中去掉后重新绑定（`moai key-use glm a,c,d`）并重新启动；重置按 z.ai 高峰时段的时钟（UTC+8）计算（参见[文档](https://adk.mo.ai.kr/zh/setup/keys-and-models/)）。在本次更新之前启动的会话在被重新启动之前按 0 计数 — 安装后请把保持打开的 GLM 会话重新启动一次。
 
 ## 快速开始
 

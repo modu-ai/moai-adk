@@ -1,12 +1,17 @@
 //! `key-which` (SPEC-20261201-glm-key-modes): the source `moai glm` would take its key from in
-//! the current folder, by name only. It reads and writes nothing else.
+//! the current folder, by name only. For a project bound to a bundle of names it also shows
+//! the candidates with their live counts and the picking scheme
+//! (SPEC-20261226-glm-key-random-share). It records nothing.
 
 use serde_json::json;
 
-/// Say which key a launch takes and the rotation's next pick
+/// Say which key a launch takes and what a bound bundle shares
 ///
 /// Report the source `moai glm` would take the key from here, with the name for a named key,
-/// or the reason it would stop. The key itself is never shown.
+/// or the reason it would stop. For a bound bundle the answer carries the candidates with
+/// their live counts and the scheme: a launch picks at random one of the names with the
+/// fewest live sessions on this machine. The key itself is never shown and nothing is
+/// recorded.
 ///
 /// Pick order: the ANTHROPIC_AUTH_TOKEN variable, then the name bound to this project, then
 /// the project's entry, then the shared one.
@@ -67,6 +72,40 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     } else {
         None
     };
+    // REQ-16, REQ-17 (SPEC-20261226-glm-key-random-share): a bound bundle shows the
+    // candidates with their live counts and the scheme beside the named source, read without
+    // recording anything. A single-name binding keeps today's shape.
+    let bundle_display = if blocked.is_none() {
+        moai_cli::key_vault::home().ok().and_then(|home| {
+            let process_home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            let project = std::env::current_dir()
+                .ok()
+                .and_then(|dir| {
+                    moai_cli::key_vault::project_scope_in_from(
+                        &dir,
+                        Some(&home),
+                        process_home.as_deref(),
+                    )
+                    .ok()
+                })
+                .flatten();
+            match project {
+                Some(moai_cli::key_vault::Scope::Project(folder)) => {
+                    moai_cli::key_vault::binding_names(&home, &folder)
+                        .ok()
+                        .flatten()
+                        .filter(|names| names.len() > 1)
+                        .and_then(|names| {
+                            let items: Vec<&str> = names.iter().map(String::as_str).collect();
+                            moai_cli::key_vault::peek_live(&home, &folder, &items).ok()
+                        })
+                }
+                _ => None,
+            }
+        })
+    } else {
+        None
+    };
     let mut answer = json!({
         "provider": args.provider,
         "source": source.as_ref().map(|s| s.name()),
@@ -74,6 +113,10 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         "blocked": blocked.map(|b| b.to_json()),
         "value_shown": false,
     });
+    if let Some(peek) = bundle_display {
+        answer["candidates"] = peek["candidates"].clone();
+        answer["scheme"] = peek["scheme"].clone();
+    }
     // Only a bypassed pick or a warning adds its field, so a healthy answer keeps today's
     // shape byte for byte.
     if let Some(pick) = without_variable {
