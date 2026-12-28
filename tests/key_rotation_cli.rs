@@ -700,9 +700,10 @@ fn bundle_three_sequential_seeded_launches_repeat_their_seed() {
 }
 
 /// SPEC-20261226-glm-key-random-share AC-3 (REQ-7, REQ-8): two launches started together pick
-/// under one pick lock one after the other — the second launch reads the first one's held
-/// record, so the two picks never land on one key — each host gets its own key value, no turn
-/// state is touched and no lock is left behind.
+/// under one pick lock one after the other — each host holds at its barrier until both live
+/// records exist, so the second launch reads the first one's held record and the two picks
+/// never land on one key — each host gets its own key value, no turn state is touched and no
+/// lock is left behind.
 #[test]
 fn bundle_two_concurrent_launches_take_different_names_and_touch_no_turn() {
     let h = home();
@@ -711,8 +712,33 @@ fn bundle_two_concurrent_launches_take_different_names_and_touch_no_turn() {
     bind(h.path(), "a,b");
     assert_turn(h.path(), None, "before the launches");
 
-    let (d1, mut c1) = host_launch("glm", h.path(), &[]);
-    let (d2, mut c2) = host_launch("glm", h.path(), &[]);
+    let shared = tempfile::tempdir().unwrap();
+    let barrier = shared.path().join("barrier");
+    let watch = live_dir(h.path());
+    let (d1, mut c1) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &[],
+        &BarrierWait {
+            watch: &watch,
+            need: 2,
+            barrier: &barrier,
+            release: &[],
+        },
+    );
+    let (d2, mut c2) = barrier_host_launch_in(
+        project(),
+        "glm",
+        h.path(),
+        &[],
+        &BarrierWait {
+            watch: &watch,
+            need: 2,
+            barrier: &barrier,
+            release: &[],
+        },
+    );
     let p1 = c1.spawn().unwrap();
     let p2 = c2.spawn().unwrap();
     let o1 = p1.wait_with_output().unwrap();
