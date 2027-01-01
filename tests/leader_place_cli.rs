@@ -416,6 +416,17 @@ fn recovery_the_leader_takes_and_accepts_no_card_and_a_lane_does() {
 
 #[test]
 fn recovery_release_and_new_registration_keep_the_work() {
+    recover("release");
+}
+
+#[test]
+fn recovery_hand_over_and_new_registration_keep_the_work() {
+    recover("handoff");
+}
+
+/// The recovery of a leader that holds a card, in its order: the card leaves the session by
+/// `card release` or `card handoff`, then a new registration stands in the primary checkout.
+fn recover(way: &str) {
     let f = Fx::new();
     let card = f.card();
     let tree = f.worktree("card-one");
@@ -429,18 +440,12 @@ fn recovery_release_and_new_registration_keep_the_work() {
         "holds a card reservation",
     );
 
-    f.ok(
-        Some(LEAD),
-        &[
-            "card",
-            "release",
-            &card,
-            "--generation",
-            "1",
-            "--project",
-            f.project_str(),
-        ],
-    );
+    let mut leave = vec!["card", way, &card, "--generation", "1"];
+    leave.extend(["--project", f.project_str()]);
+    if way == "handoff" {
+        leave.extend(["--to", LANE]);
+    }
+    f.ok(Some(LEAD), &leave);
     let instance = f.lead("leader");
     git(&f.project, &["switch", "-q", "-c", "other"]);
     let out = f.register(&f.project, LEAD, "leader", Some(&instance));

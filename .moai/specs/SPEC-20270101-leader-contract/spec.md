@@ -89,6 +89,7 @@ NeXT `e08854c491`에서 읽었어요. 재현은 하지 않았어요.
 - write: `src/leader.rs`, `src/profile.rs` (공유 파일), `tests/token_rules_text.rs`, `tests/leader_route.rs`
 - write: `tests/worktree_landing_remove.rs`, `tests/card_cleanup_outbox_cli.rs`, `tests/gate_finish_verdict_cli.rs`, `tests/leader_lease_renew_cli.rs`, `tests/card/card_hold_gate_cli.rs`, `tests/card/card_next_self_pull_cli.rs`, `tests/card/card_land_sync_cli.rs`, `tests/card/card_land_batch_cli.rs`, `tests/card/card_wip_limit.rs` (리더가 서는 브랜치만 프로필에 맞춰요)
 - write: `tests/card/card_finish_cli.rs`, `tests/card/card_small_cli_gaps_cli.rs`, `tests/card/card_land_docs_cli.rs`, `tests/card/card_review_brief_cli.rs`, `tests/card/land_overlap_notice_cli.rs` (리더가 서는 브랜치를 프로필에 맞추고, `card take`는 리더가 아닌 세션이 해요. 단언은 그대로예요)
+- write: `tests/launcher_autocompact.rs`, `tests/session_adopt_windows_cli.rs`, `tests/session_id_source.rs`, `tests/session_registry_cli.rs` (리더를 세우는 준비만 새 규칙에 맞춰요. 단언은 그대로예요)
 - write: `.moai/specs/SPEC-20270101-leader-contract/spec.md`
 - read-only: `src/hook_bash_boundary.rs`, `src/hook_guards.rs`, `CLAUDE.md`, `CLAUDE.local.md`
 - forbidden: changing a protection hook; weakening a gate; a project name, a version or a machine path in the shipped texts
