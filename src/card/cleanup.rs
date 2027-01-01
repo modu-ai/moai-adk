@@ -66,7 +66,17 @@ impl Default for Options<'_> {
 /// Runs every pending cleanup request of the project and answers what each one did. Never fails:
 /// a problem is the `error` of the answer.
 pub fn run_pending(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Value {
-    match run(project, home, session, opts) {
+    match run_with(project, home, session, opts, true) {
+        Ok(answer) => answer,
+        Err(error) => json!({"requests": [], "error": error}),
+    }
+}
+
+/// [`run_pending`] without the sweep over the preserved place
+/// (SPEC-20261231-landing-cleanup-same-rules REQ-9): every pending request runs once and the
+/// place is not measured. [`Options`] stays the executor's.
+pub fn retry_pending(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Value {
+    match run_with(project, home, session, opts, false) {
         Ok(answer) => answer,
         Err(error) => json!({"requests": [], "error": error}),
     }
@@ -119,6 +129,90 @@ pub fn wrote(answer: &Value) -> bool {
     })
 }
 
+/// The worktrees whose newest cleanup step is kept, deferred or failed
+/// (SPEC-20261231-landing-cleanup-same-rules REQ-10), for the `cleanup` block of
+/// `card land-queue`: their number for each reason and one row per worktree with the card, the
+/// path, the reasons and up to five blocking paths (the kept files the step names). A worktree
+/// git no longer lists has no row. Read-only; a read that fails is `Err`.
+pub fn standing(project: &Path, home: &Path) -> Result<Value> {
+    let id = crate::project_id::read(project)
+        .map_err(|e| e.to_string())?
+        .ok_or("the project has no profile")?;
+    let ledger = crate::ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+    let conn = ledger.conn();
+    let mut stmt = conn
+        .prepare(
+            "SELECT card_id, payload FROM event WHERE kind = 'cleanup.step' \
+             AND json_extract(payload, '$.kind') = 'worktree' \
+             AND json_extract(payload, '$.status') IN ('kept','deferred','failed') \
+             ORDER BY event_id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(i64, Value)> = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .filter_map(|(card, payload)| {
+            serde_json::from_str(&payload).ok().map(|v| (card, v))
+        })
+        .collect();
+    // The newest step per worktree wins: a later attempt's row replaces the earlier one.
+    let mut newest: std::collections::BTreeMap<String, (i64, Value)> =
+        std::collections::BTreeMap::new();
+    for (card, payload) in rows {
+        let Some(target) = payload["target"].as_str().map(str::to_string) else {
+            continue;
+        };
+        newest.insert(target, (card, payload));
+    }
+    let primary = crate::worktree_slot::common_dir(project)
+        .and_then(|common| crate::worktree_slot::primary_of(&common))
+        .map_err(|e| e.to_string())?;
+    let listed = crate::worktree_slot::linked(&primary).map_err(|e| e.to_string())?;
+    let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    let mut out = Vec::new();
+    for (target, (card, payload)) in newest {
+        let path = worktree_cleanup::reserved_path(&primary, &target);
+        if !listed.iter().any(|e| crate::worktree_slot::same(&e.path, &path)) {
+            continue;
+        }
+        let reasons: Vec<String> = payload["reasons"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for reason in &reasons {
+            *counts.entry(reason.clone()).or_insert(0) += 1;
+        }
+        // The blocking paths the step wrote (Plan 6): the tail after its `kept files: ` words.
+        let blocked: Vec<String> = payload["detail"]
+            .as_str()
+            .filter(|d| d.contains("kept files: "))
+            .map(|d| {
+                d.rsplit("kept files: ")
+                    .next()
+                    .unwrap_or_default()
+                    .split(", ")
+                    .filter(|p| !p.is_empty())
+                    .take(5)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        out.push(json!({
+            "card": format!("C-{card}"),
+            "path": target,
+            "reasons": reasons,
+            "blocked": blocked,
+        }));
+    }
+    let total = out.len();
+    Ok(json!({"counts": counts, "rows": out, "total": total}))
+}
+
 /// The worktree cleanup a recorded verdict starts (SPEC-20261205-verdict-worktree-cleanup REQ-1):
 /// the card's registered audit worktrees, under the same safe criteria the landing cleanup uses,
 /// measured "merged" against the integration branch the landing reads. Never fails: a problem is
@@ -145,7 +239,13 @@ pub fn run_verdict(project: &Path, home: &Path, card_id: i64) -> Value {
     )
 }
 
-fn run(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Result<Value> {
+fn run_with(
+    project: &Path,
+    home: &Path,
+    session: &str,
+    opts: &Options<'_>,
+    sweep: bool,
+) -> Result<Value> {
     let started = Instant::now();
     let (_id, mut ledger) = open_for_write(project, home)?;
     let pending = cleanup_outbox::pending(ledger.conn()).map_err(|e| e.to_string())?;
@@ -188,15 +288,18 @@ fn run(project: &Path, home: &Path, session: &str, opts: &Options<'_>) -> Result
     // The sweep over the preserved place measures every worktree of the place, so it runs once for
     // the whole run, after the last own-card pass, and each request that ran such a pass carries
     // its one answer (SPEC-20261218-cleanup-sizing REQ-1, REQ-3, REQ-5). A run in which no request
-    // reached the own-card pass runs no sweep, as before.
+    // reached the own-card pass runs no sweep, as before; a retry run ([`retry_pending`], REQ-9)
+    // runs none at all.
     let mut sweep_runs = 0;
-    if let (false, Ok(integration)) = (ran.is_empty(), integration.as_deref()) {
-        let sweep = worktree_cleanup::sweep_run(project, home, ledger.conn(), integration, &ran);
-        sweep_runs = 1;
-        for entry in requests.iter_mut() {
-            let ran_here = entry["card_id"].as_i64().is_some_and(|c| ran.contains(&c));
-            if ran_here && entry["cleanup"].is_object() {
-                entry["cleanup"]["sweep"] = sweep.clone();
+    if sweep && !ran.is_empty() {
+        if let Ok(integration) = integration.as_deref() {
+            let sweep = worktree_cleanup::sweep_run(project, home, ledger.conn(), integration, &ran);
+            sweep_runs = 1;
+            for entry in requests.iter_mut() {
+                let ran_here = entry["card_id"].as_i64().is_some_and(|c| ran.contains(&c));
+                if ran_here && entry["cleanup"].is_object() {
+                    entry["cleanup"]["sweep"] = sweep.clone();
+                }
             }
         }
     }
@@ -593,6 +696,38 @@ fn worktree_targets(project: &Path, cleaned: &Value, request: &Pending) -> Vec<T
                     target.detail = detail;
                 }
             }
+            // SPEC-20261231-landing-cleanup-same-rules Plan 6, REQ-11: the text is set after
+            // the status, because `is_temporary` searches the detail for reason words and a
+            // blocking path may hold such a word by accident. A removed worktree names the
+            // records folder and their number; a kept one names up to five blocking paths.
+            let kept_files: Vec<&str> = row["kept_files"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if target.status == "removed" {
+                let moves: Vec<Value> = row["evidence_moves"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(first) = moves.first() {
+                    let source = first["source"].as_str().unwrap_or_default();
+                    let destination = first["destination"].as_str().unwrap_or_default();
+                    if !source.is_empty() {
+                        if let Some(folder) = destination.strip_suffix(source) {
+                            target.detail =
+                                Some(format!("records moved to {folder}: {}", moves.len()));
+                        }
+                    }
+                }
+            } else if !kept_files.is_empty() {
+                let shown: Vec<&str> = kept_files.iter().take(5).copied().collect();
+                let mut text = target.detail.take().unwrap_or_default();
+                if !text.is_empty() {
+                    text.push_str("; ");
+                }
+                text.push_str(&format!("kept files: {}", shown.join(", ")));
+                target.detail = Some(text);
+            }
             target
         })
         .collect()
@@ -673,7 +808,12 @@ fn branch_targets(
             if row["action"] == json!("delete") {
                 let tip = row["tip"].as_str().unwrap_or_default();
                 match branch_gc::delete_planned(project, b, tip) {
-                    Ok(()) => target.status = "deleted",
+                    Ok(()) => {
+                        target.status = "deleted";
+                        // REQ-11: the commit brings the branch back with
+                        // `git branch <name> <commit>`.
+                        target.detail = (!tip.is_empty()).then(|| format!("tip {tip}"));
+                    }
                     Err((_, detail)) => {
                         target.status = "failed";
                         target.detail = Some(detail);

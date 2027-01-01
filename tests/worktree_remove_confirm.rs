@@ -2352,3 +2352,112 @@ fn project_dot_or_a_linked_path_apply_line_outlives_the_worktree_it_was_previewe
         fx.project.to_str()
     );
 }
+
+// ---- SPEC-20261231-landing-cleanup-same-rules: the shared credential-name guard (REQ-8) --------
+
+/// Adds `names` to the common exclude file, so the credential-named files are ignored entries.
+fn exclude_names(fx: &Fx, names: &[&str]) {
+    let at = fx.project.join(".git/info/exclude");
+    let mut text = fs::read_to_string(&at).unwrap_or_default();
+    for name in names {
+        if !text.contains(name) {
+            text.push_str(name);
+            text.push('\n');
+        }
+    }
+    fs::write(at, text).unwrap();
+}
+
+/// AC-6 (D-6, B): in the preview a `.env` whose bytes are the primary checkout's own goes with
+/// the removal, and the primary's file stays.
+#[test]
+fn secret_name_an_env_equal_to_the_primary_goes_in_the_preview() {
+    let fx = fixture();
+    exclude_names(&fx, &[".env"]);
+    fs::write(fx.project.join(".env"), "A=1\n").unwrap();
+    let wt = fx.landed("secret-equal");
+    write(&wt.join(".env"), "A=1\n");
+    age(&wt, 30);
+    age_file(&wt.join(".env"), 30);
+    let plan = fx.plan();
+    assert_eq!(entry(&plan, &wt)["action"], json!("remove"), "{plan}");
+    let applied = fx.apply(&plan, "empty");
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert!(!wt.exists() && !fx.registered(&wt), "{applied}");
+    assert_eq!(
+        fs::read_to_string(fx.project.join(".env")).unwrap(),
+        "A=1\n",
+        "the primary's file is gone: {applied}"
+    );
+}
+
+/// AC-6: a `.env` with other bytes, one the primary lacks and a linked one each keep the
+/// worktree with the reason `secret_name` and the path alone; nothing moves.
+#[test]
+fn secret_name_a_env_that_is_not_the_primary_same_bytes_copy_keeps() {
+    let fx = fixture();
+    exclude_names(&fx, &[".env"]);
+    fs::write(fx.project.join(".env"), "A=1\n").unwrap();
+    let differs = fx.landed("secret-differs");
+    write(&differs.join(".env"), "A=9\n");
+    let absent = fx.landed("secret-absent");
+    write(&absent.join(".env"), "B=2\n");
+    let outside = fx.home.path().join("secret-outside");
+    write(&outside.join(".env"), "C=3\n");
+    let linked = fx.landed("secret-linked");
+    std::os::unix::fs::symlink(&outside, linked.join(".env")).unwrap();
+    for wt in [&differs, &absent, &linked] {
+        age(wt, 30);
+    }
+    let plan = fx.plan();
+    for (wt, shown) in [(&differs, ".env"), (&absent, ".env"), (&linked, ".env")] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{e}");
+        assert!(reasons(e).contains(&"secret_name".to_string()), "{e}");
+        let kept = e["ignored_kept"].as_array().expect("ignored_kept");
+        assert_eq!(kept, &vec![json!(shown)], "the path alone: {e}");
+    }
+    let applied = fx.apply(&plan, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    for wt in [&differs, &absent, &linked] {
+        assert!(fx.registered(wt), "{applied}");
+        assert!(wt.join(".env").symlink_metadata().is_ok(), "{applied}");
+    }
+    assert!(
+        !moai_cli::home_workdir::reports_dir(fx.home.path(), &fx.project)
+            .unwrap()
+            .join("worktree-evidence")
+            .exists(),
+        "something reached the reports folder: {applied}"
+    );
+}
+
+/// AC-6: a `.env` in a notes folder and a `.pem` in a folder the disposable table names keep
+/// the worktree with `secret_name` and the path alone.
+#[test]
+fn secret_name_a_env_in_a_notes_folder_or_a_pem_in_a_disposable_folder_keeps() {
+    let fx = fixture();
+    exclude_names(&fx, &[".env", "docs/decisions-2026-11-08.md"]);
+    let notes = fx.landed("secret-notes");
+    write(&notes.join("target/notes-lane/note.md"), "lane note\n");
+    write(&notes.join("target/notes-lane/.env"), "D=4\n");
+    let pem = fx.landed("secret-pem");
+    write(&pem.join("target/check-affected-x/server.pem"), "key\n");
+    for wt in [&notes, &pem] {
+        age(wt, 30);
+    }
+    let plan = fx.plan();
+    let e = entry(&plan, &notes);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(reasons(e).contains(&"secret_name".to_string()), "{e}");
+    let kept = e["ignored_kept"].as_array().expect("ignored_kept");
+    assert_eq!(kept, &vec![json!("target/notes-lane/.env")], "{e}");
+    let e = entry(&plan, &pem);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(reasons(e).contains(&"secret_name".to_string()), "{e}");
+    let kept = e["ignored_kept"].as_array().expect("ignored_kept");
+    assert_eq!(kept, &vec![json!("target/check-affected-x/server.pem")], "{e}");
+    let applied = fx.apply(&plan, "empty");
+    assert!(notes.join("target/notes-lane/note.md").is_file(), "{applied}");
+    assert!(pem.join("target/check-affected-x/server.pem").is_file(), "{applied}");
+}

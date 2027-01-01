@@ -581,6 +581,11 @@ fn clean(
                     "reasons": c["reasons"],
                     "status": done.map_or(json!("not_acted"), |r| r["status"].clone()),
                     "detail": done.map_or(Value::Null, |r| r["detail"].clone()),
+                    // SPEC-20261231-landing-cleanup-same-rules Plan 6: what the census kept
+                    // (up to five paths) and what the apply moves, for the step rows and the
+                    // answer's reader.
+                    "kept_files": c["ignored_kept"].clone(),
+                    "evidence_moves": c["evidence_moves"].clone(),
                 })
             })
             .collect(),
