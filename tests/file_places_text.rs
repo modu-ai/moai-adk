@@ -84,8 +84,13 @@ fn pointers_name_rule_twenty_three_and_keep_their_action_rules() {
         ],
         rel,
     );
-    let tools = format!("{}/tools/", state_folder());
-    assert!(!line.contains(&tools), "{rel} repeats the place: {line}");
+    // One place for its own kind of file, never the list of places.
+    for other in ["target/", "reports/"] {
+        assert!(
+            !line.contains(other),
+            "{rel} repeats the list of places: {line}"
+        );
+    }
 
     let rel = "skills/moai/references/internal/self-check.md";
     let text = repo(rel);

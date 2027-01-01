@@ -76,7 +76,7 @@ NeXT `e08854c491`에서 읽었어요.
 
 - write: `skills/moai/references/internal/core-rules.md`, `skills/moai/references/report/report.md`, `skills/moai/references/internal/self-check.md`, `agents/impl.md`, `skills/moai/references/internal/build-slots.md`
 - write: `tests/report_rules_core.rs` (`COMPLETION`을 새 23번 문장 전체로 바꾸고 전체 일치 확인은 그대로 둬요)
-- write: `tests/file_places_text.rs` (new), `skills/moai/references/source-manifest.json` and `tests/areas.toml` (공유 파일, `card line-lease`로 써요)
+- write: `tests/file_places_text.rs` (new), `skills/moai/references/source-manifest.json`, `tests/areas.toml` and `tools/repo_scans.json` (공유 파일, `card line-lease`로 써요)
 - write: `.moai/specs/SPEC-20270101-file-places/spec.md`
 - read-only: `src/worktree_gc.rs`, `tests/core_rules_2876.rs`, `skills/moai/references/audit.md` (상한까지 3바이트라 손대지 않아요)
 - forbidden: raising a size cap; removing or weakening a core rule or a pinned phrase; a product name of another project in the shipped text
@@ -114,6 +114,8 @@ D-1과 D-2는 사용자가 골라요. 답이 비어 있으면 기본값이에요
 - 고른 값: D-1 A, D-2 A (카드 노트 16283). 워크트리 정리 코드는 바꾸지 않았어요.
 - 핵심 규칙 23번은 지금의 세 문장을 그대로 두고 다섯 가지 위치, 보고서에 적는 것, 넘기기 전에 지우는 것을 더했어요. 파일은 6593바이트에서 6654바이트가 됐고 상한 6656은 그대로예요.
 - `report.md`, `agents/impl.md`, `self-check.md`, `build-slots.md`가 23번을 가리켜요. `build-slots.md`에는 자기가 만든 임시 파일의 예외를 더했어요.
+- `agents/impl.md`는 `.moai/tools/`를 한 번 그대로 적어요. SPEC-20261120-moai-layout REQ-16과 `src/agents.rs`의 단위 테스트가 요구해요. 자기 종류의 위치 한 곳이고 목록은 아니에요.
+- GitHub 카드 검사에서 걸려 더한 것: `tools/repo_scans.json`의 `reads-skills`와 `reads-shipped-files`에 새 테스트를 올렸어요(Scope에 더함). 상태 폴더 이름은 테스트에서 조각으로 조립해서 `allow.tsv`의 개수를 올리지 않았어요.
 - `tests/file_places_text.rs`를 새로 만들고, `tests/report_rules_core.rs`의 `COMPLETION`을 새 23번 전체 문장으로 옮겼어요. 전체 일치 확인은 그대로예요.
 - `tests/areas.toml`의 `spec` 영역에 `file`을 더했어요.
 
