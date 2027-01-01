@@ -17,6 +17,7 @@ use std::path::PathBuf;
 /// outside a project folder) are counted with up to five example paths. A key, a credential, a
 /// secret folder (the key vault among them), a link or a special file is listed by its own
 /// directory data only and never entered, opened or followed.
+///
 /// Writes nothing.
 #[derive(clap::Args)]
 pub struct Args {
