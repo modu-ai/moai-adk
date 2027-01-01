@@ -3,7 +3,7 @@ title: カード
 description: カード 1 枚、セッション 1 つ — ローカル台帳から受け取り、スコープの中で書き、レビューへ返します。
 sidebar:
   order: 3
-source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
+source_blob: "68ec05cb32bb450cb8cd70c12f83f17164ed8660"
 ---
 
 作業は、プロジェクトの**台帳**（`moai card` コマンドが読み書きするローカル記録）の**カード**として追跡されます。カードの本文・受け入れ基準・ノート・予約がその状態であり、カードが指す SPEC が設計です。GitHub はリリース・CI・リリースゲートを担うだけで、台帳ではありません。カード 1 枚は、一度に 1 セッションが作業します。
@@ -18,7 +18,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## ノート、プロトコル行、基準
 
-`moai card note <card> --kind <kind>` がノートを付け加えます（テキストは標準入力）; kind は `decision`・`report`・`observation`・`comment` です。ノートは追加だけで、変わらず消えず、誰でも追加できます — だから決定は、カードを握っていないセッションが答えます。`moai card inbox` がリーダーを待っているレーンのノートを一覧します。プロトコル行の 3 つは形が決まっています:
+`moai card note <card> --kind <kind>` がノートを付け加えます（テキストは標準入力）; kind は `decision`・`report`・`observation`・`comment` です。ノートは追記のみで、変更も削除もできません。どのセッションでも追加できますが、次の 2 種類は登録されたリーダーのセッションだけが書きます: `REJOIN ` で始まるノートと、`withdraw-criteria:` の行を含むノートです。決定への回答は、カードを握っていないセッションが書きます。`moai card inbox` がリーダーを待っているレーンのノートを一覧します。プロトコル行の 3 つは形が決まっています:
 
 - `LANE-BLOCKED kind=decision` — レーンが必要な決定と選択肢、既定値を記録して待ちます。
 - `LANE-READY-INTEGRATION <card> head=<40hex>` — 提出です。レビューが必要な場合はここから始まります。ノートは通知であり、台帳が決めます。
@@ -31,6 +31,8 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 `moai card submit <card> --generation <g>` が返却です。予約されたワークツリーがきれいでブランチの先端にあり、開いた基準がないことを検査し、高速ゲート（`diff_check`・`fmt`・`ops_rustfmt`・`tables`・`trailers`）を回してから、同じ head・base の通ったチェック結果を引用するか、`moai check affected --card` を一度回します。READY ノートを書き、カードをレビューへ送り、パスを返します; 1 ステップでも失敗すれば台帳は元のままです。`moai card review <card> --generation <g>` はその仕組みなしに持っているカードをレビューへ送り、`--keep` で名指したパスはレビューのために残します。終わったセッションの予約の片付けはリーダーの役目です — `moai card release <card> --generation <g> --by leader --reason <r>` — ただし通った判定の付いたレビュー中カードはこれを拒みます。ランディングされるべきだからです。判定そのものは、変更を書いていないセッションが `moai card verdict` で記録します; [Review and merge](/ja/workflow/review-and-merge/) がその両方を扱います。
 
 リーダーは、待っているカードをまとめてランディングできます。`moai card land-queue --by leader` がレビュー中のカードを読み、条件を満たすヘッドを選んで 2〜8 個ずつまとめ、グループごとにランディングします。条件に届かないヘッドは理由とともに一覧に出て、カードはレビュー中のままです。
+
+ランディング済みで未達の基準が残るカードは、`moai card split <card> --head <40hex> --by leader` で分割します。未達の基準は新しい draft カードに移り、元のカードはランディングを根拠に閉じます。met の基準が 1 つもないカードは、閉じる代わりに withdraw します。ただし、リースが有効な間は行いません。予約がすでに `released` になっているレビュー中のカードも分割できます。その場合はリーダーだけが実行でき、移した基準にかかっていたレビュアーの保留は新しいカードに引き継がれません。保留中の基準を移さずに取り下げるには、リーダーが `moai card finish <card> --head <40hex> --by leader --withdraw <N>=<reason>` を実行します。理由にはそのカードの `USER-DECISION` ノートの番号を書きます。保留が解除されるのは、そのノートに `withdraw-criteria: <N>` の行がある場合だけです。
 
 プルリクエストでマージするチームは、そのマージをカードに記録します。`moai card pr` がプルリクエストを紐づけ、`moai card done` がカードを閉じます。Azure DevOps を含むどのホストのマージ済みプルリクエストも、`moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>` で記録できます。ホストは呼び出しません。マージコミットは、統合ブランチに含まれるこのリポジトリのコミットである必要があります。
 

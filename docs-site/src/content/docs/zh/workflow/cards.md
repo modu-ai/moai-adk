@@ -3,7 +3,7 @@ title: 卡片
 description: 一张卡片，一个会话 — 从本地台账领卡，在范围之内写，交回评审。
 sidebar:
   order: 3
-source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
+source_blob: "68ec05cb32bb450cb8cd70c12f83f17164ed8660"
 ---
 
 工作以项目**台账**（`moai card` 命令读写的本地记录）里的**卡片**来跟踪。卡片的正文、验收标准、笔记和预留就是它的状态；卡片指向的 SPEC 是设计。GitHub 承载发布、CI 和发布门禁，但不是台账。一张卡片，一次只由一个会话来做。
@@ -18,7 +18,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 笔记、协议行、标准
 
-`moai card note <card> --kind <kind>` 追加笔记（文本走标准输入）；kind 是 `decision`、`report`、`observation`、`comment`。笔记只增不改不删，谁都能加 — 所以决定由不持有卡片的会话来回答。`moai card inbox` 列出还在等 leader 的通道笔记。三行协议有固定的形状：
+`moai card note <card> --kind <kind>` 追加笔记（文本走标准输入）；kind 是 `decision`、`report`、`observation`、`comment`。笔记只增不改不删。任何会话都可以追加，但有两种只能由已登记的 leader 会话来写：以 `REJOIN ` 开头的笔记，以及带有 `withdraw-criteria:` 行的笔记。决定由不持有卡片的会话来回答。`moai card inbox` 列出还在等 leader 的通道笔记。三行协议有固定的形状：
 
 - `LANE-BLOCKED kind=decision` — 通道把需要的决定、选项和默认值记下来，等着。
 - `LANE-READY-INTEGRATION <card> head=<40hex>` — 提交；需要评审时由它启动。笔记是通知，台账说了算。
@@ -31,6 +31,8 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 `moai card submit <card> --generation <g>` 就是交回。它检查预留的工作树是否干净、在分支顶端、没有开着的标准，跑快速门禁（`diff_check`、`fmt`、`ops_rustfmt`、`tables`、`trailers`），然后引用同一 head 和 base 的通过检查结果，或者跑一次 `moai check affected --card`。它写 READY 笔记，把卡片送进评审，把路径交回；任何一步失败，台账保持原样。`moai card review <card> --generation <g>` 不带那套机制地把持有的卡片送去评审，`--keep` 点名的路径为评审保留。收尾失效预留是 leader 的事 — `moai card release <card> --generation <g> --by leader --reason <r>` — 带着通过判定的评审中卡片会拒绝它：它应当被落地。判定本身由没写过这个变更的会话用 `moai card verdict` 记录；[Review and merge](/zh/workflow/review-and-merge/) 两者都讲。
 
 leader 可以把等待中的卡片一次落地：`moai card land-queue --by leader` 读取评审中的卡片，挑出符合条件的头，按 2 到 8 个一组，逐组落地。不符合条件的头会连同原因列出来，卡片仍停在评审中。
+
+已经落地但还有未完成标准的卡片，用 `moai card split <card> --head <40hex> --by leader` 拆分：未完成的标准移到一张新的 draft 卡片，旧卡片凭这次落地关闭。没有任何 met 标准的卡片不关闭，而是 withdraw；租约还在时不会执行。预留已经是 `released` 的评审中卡片也可以拆分；这时只有 leader 能做，移走的标准上的评审人暂缓不会带到新卡片。如果要撤销被暂缓的标准而不是移走它，由 leader 运行 `moai card finish <card> --head <40hex> --by leader --withdraw <N>=<reason>`：理由里写该卡片某条 `USER-DECISION` 笔记的编号，只有当那条笔记含有 `withdraw-criteria: <N>` 行时，暂缓才会解除。
 
 用 pull request 合并的团队，在卡片上记录这次合并：`moai card pr` 关联 pull request，`moai card done` 关闭卡片。任何代码托管平台（包括 Azure DevOps）上已合并的 pull request，都用 `moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>` 记录。它不调用托管平台：合并提交必须是本仓库中、且集成分支已包含的提交。
 

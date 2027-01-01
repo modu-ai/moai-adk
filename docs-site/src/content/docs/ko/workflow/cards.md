@@ -3,7 +3,7 @@ title: 카드
 description: 카드 한 장, 세션 하나 — 로컬 장부에서 받아 스코프 안에서 쓰고, 리뷰로 반납합니다.
 sidebar:
   order: 3
-source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
+source_blob: "68ec05cb32bb450cb8cd70c12f83f17164ed8660"
 ---
 
 작업은 프로젝트 **장부**(ledger, `moai card` 명령이 읽고 쓰는 로컬 기록)의 **카드**로 추적됩니다. 카드의 본문·인수 기준·노트·예약이 곧 상태이고, 카드가 가리키는 SPEC이 설계입니다. GitHub은 릴리스·CI·릴리스 게이트를 담당할 뿐 장부가 아닙니다. 카드 한 장은 한 번에 한 세션이 일합니다.
@@ -18,7 +18,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 노트, 프로토콜 줄, 기준
 
-`moai card note <card> --kind <kind>`가 노트를 붙입니다(텍스트는 표준 입력); kind는 `decision`, `report`, `observation`, `comment`입니다. 노트는 추가만 되고 바뀌거나 지워지지 않으며, 누구나 추가할 수 있습니다 — 그래서 결정은 카드를 쥐지 않은 세션이 답합니다. `moai card inbox`가 리더를 기다리는 레인 노트를 나열합니다. 프로토콜 줄 셋은 형태가 정해져 있습니다:
+`moai card note <card> --kind <kind>`가 노트를 붙입니다(텍스트는 표준 입력); kind는 `decision`, `report`, `observation`, `comment`입니다. 노트는 추가만 되고 바뀌거나 지워지지 않습니다. 어느 세션이든 추가할 수 있지만, 두 가지는 등록된 리더 세션만 씁니다: `REJOIN `으로 시작하는 노트와 `withdraw-criteria:` 줄이 든 노트입니다. 결정에 대한 답은 카드를 쥐지 않은 세션이 남깁니다. `moai card inbox`가 리더를 기다리는 레인 노트를 나열합니다. 프로토콜 줄 셋은 형태가 정해져 있습니다:
 
 - `LANE-BLOCKED kind=decision` — 레인이 필요한 결정과 선택지, 기본값을 기록하고 기다립니다.
 - `LANE-READY-INTEGRATION <card> head=<40hex>` — 제출이며, 리뷰가 필요하면 이 제출로 시작합니다. 노트는 통지이고 장부가 판단합니다.
@@ -31,6 +31,8 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 `moai card submit <card> --generation <g>`가 반납입니다. 예약된 워크트리가 깨끗하고 브랜치 꼭대기에 있으며 열린 기준이 없는지 검사하고, 빠른 게이트(`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`)를 돌린 뒤, 같은 head·base의 통과 체크 결과를 인용하거나 `moai check affected --card`를 한 번 돌립니다. READY 노트를 쓰고 카드를 리뷰로 보내며 경로를 돌려줍니다; 한 단계가 실패하면 장부는 그대로입니다. `moai card review <card> --generation <g>`는 그 장치 없이 쥔 카드를 리뷰로 보내고, `--keep`으로 이름 지은 경로는 리뷰를 위해 남겨 둡니다. 끝난 세션의 예약 정리는 리더의 몫입니다 — `moai card release <card> --generation <g> --by leader --reason <r>` — 통과 판정이 붙은 리뷰 카드는 이를 거부합니다. 랜딩돼야 하기 때문입니다. 판정 자체는 변경을 쓰지 않은 세션이 `moai card verdict`로 기록합니다; [Review and merge](/ko/workflow/review-and-merge/)가 둘 다 다룹니다.
 
 리더는 대기 중인 카드를 한 번에 랜딩할 수 있습니다. `moai card land-queue --by leader`가 리뷰 중인 카드를 읽고, 조건을 갖춘 헤드를 골라 2~8개씩 묶어 그룹마다 랜딩합니다. 조건에 못 미치는 헤드는 이유와 함께 목록에 남고 카드는 리뷰 상태 그대로입니다.
+
+랜딩됐지만 열린 기준이 남은 카드는 `moai card split <card> --head <40hex> --by leader`로 나눕니다. 열린 기준은 새 draft 카드로 옮겨 가고, 이전 카드는 랜딩을 근거로 닫힙니다. met 기준이 하나도 없는 카드는 닫는 대신 withdraw하며, 리스가 살아 있는 동안에는 하지 않습니다. 예약이 이미 `released`인 리뷰 카드도 나눌 수 있습니다. 이때는 리더만 할 수 있고, 옮긴 기준에 걸린 리뷰어 보류는 새 카드로 따라가지 않습니다. 보류된 기준을 옮기지 않고 버리려면 리더가 `moai card finish <card> --head <40hex> --by leader --withdraw <N>=<reason>`을 실행합니다. 이유에는 그 카드의 `USER-DECISION` 노트 번호를 적고, 그 노트에 `withdraw-criteria: <N>` 줄이 있을 때만 보류가 풀립니다.
 
 pull request로 머지하는 팀은 그 머지를 카드에 기록합니다. `moai card pr`가 pull request를 연결하고 `moai card done`이 카드를 닫습니다. Azure DevOps를 비롯해 어느 호스트든 머지된 pull request는 `moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>`로 기록합니다. 호스트를 호출하지 않으며, 머지 커밋은 통합 브랜치에 들어 있는 이 저장소의 커밋이어야 합니다.
 
