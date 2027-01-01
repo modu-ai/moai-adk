@@ -144,7 +144,6 @@ pub fn standing(project: &Path, home: &Path) -> Result<Value> {
         .prepare(
             "SELECT card_id, payload FROM event WHERE kind = 'cleanup.step' \
              AND json_extract(payload, '$.kind') = 'worktree' \
-             AND json_extract(payload, '$.status') IN ('kept','deferred','failed') \
              ORDER BY event_id",
         )
         .map_err(|e| e.to_string())?;
@@ -170,6 +169,13 @@ pub fn standing(project: &Path, home: &Path) -> Result<Value> {
     let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     let mut out = Vec::new();
     for (target, (card, payload)) in newest {
+        // A later result of the same worktree that is no longer kept replaces the earlier one.
+        if !matches!(
+            payload["status"].as_str(),
+            Some("kept" | "deferred" | "failed")
+        ) {
+            continue;
+        }
         let path = worktree_cleanup::reserved_path(&primary, &target);
         if !listed
             .iter()
@@ -188,19 +194,19 @@ pub fn standing(project: &Path, home: &Path) -> Result<Value> {
         for reason in &reasons {
             *counts.entry(reason.clone()).or_insert(0) += 1;
         }
-        // The blocking paths the step wrote (Plan 6): the tail after its `kept files: ` words.
+        // The blocking paths the step wrote (Plan 6): the list after its `kept files: ` words. A
+        // JSON list, so a path with a comma stays one path; an older row holds them joined.
         let blocked: Vec<String> = payload["detail"]
             .as_str()
             .filter(|d| d.contains("kept files: "))
             .map(|d| {
-                d.rsplit("kept files: ")
-                    .next()
-                    .unwrap_or_default()
-                    .split(", ")
-                    .filter(|p| !p.is_empty())
-                    .take(5)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
+                let tail = d.split_once("kept files: ").map_or("", |(_, tail)| tail);
+                serde_json::from_str::<Vec<String>>(tail).unwrap_or_else(|_| {
+                    tail.split(", ")
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
             })
             .unwrap_or_default();
         out.push(json!({
@@ -600,6 +606,23 @@ fn queue_targets(cleaned: &Value) -> Vec<Target> {
         .collect()
 }
 
+/// The reason word of an apply that did not remove, from its detail: the word of `refused:
+/// <word>`, `remove_refused` when git itself refused, and one word for every longer refusal.
+fn refusal_word(detail: &str) -> Option<String> {
+    if detail.starts_with("git worktree remove") {
+        return Some("remove_refused".into());
+    }
+    let why = detail.strip_prefix("refused: ")?;
+    let word = if why.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+        why
+    } else if why.starts_with("evidence move") {
+        "evidence_move_refused"
+    } else {
+        "apply_refused"
+    };
+    Some(word.to_string())
+}
+
 /// What the worktree cleanup did to each worktree the request names.
 fn worktree_targets(project: &Path, cleaned: &Value, request: &Pending) -> Vec<Target> {
     let primary = crate::worktree_slot::common_dir(project)
@@ -695,6 +718,13 @@ fn worktree_targets(project: &Path, cleaned: &Value, request: &Pending) -> Vec<T
                             .is_some_and(worktree_cleanup::is_temporary);
                     target.status = if passes { "deferred" } else { "kept" };
                     target.reasons = reasons;
+                    // SPEC-20261231-landing-cleanup-same-rules REQ-10: what the apply itself
+                    // refused is a reason too, or the queue would count the worktree under none.
+                    if let Some(word) = detail.as_deref().and_then(refusal_word) {
+                        if !target.reasons.contains(&word) {
+                            target.reasons.push(word);
+                        }
+                    }
                     target.detail = detail;
                 }
             }
@@ -727,7 +757,7 @@ fn worktree_targets(project: &Path, cleaned: &Value, request: &Pending) -> Vec<T
                 if !text.is_empty() {
                     text.push_str("; ");
                 }
-                text.push_str(&format!("kept files: {}", shown.join(", ")));
+                text.push_str(&format!("kept files: {}", json!(shown)));
                 target.detail = Some(text);
             }
             target
@@ -810,11 +840,11 @@ fn branch_targets(
             if row["action"] == json!("delete") {
                 let tip = row["tip"].as_str().unwrap_or_default();
                 match branch_gc::delete_planned(project, b, tip) {
-                    Ok(()) => {
+                    Ok(deleted) => {
                         target.status = "deleted";
                         // REQ-11: the commit brings the branch back with
                         // `git branch <name> <commit>`.
-                        target.detail = (!tip.is_empty()).then(|| format!("tip {tip}"));
+                        target.detail = (!deleted.is_empty()).then(|| format!("tip {deleted}"));
                     }
                     Err((_, detail)) => {
                         target.status = "failed";

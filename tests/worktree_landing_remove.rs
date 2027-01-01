@@ -121,26 +121,45 @@ fn put(path: &Path, text: &str) {
 }
 
 /// Every file under `dir` (relative path and bytes) and every folder, sorted: two listings are equal
-/// only when nothing under `dir` was added, removed or changed.
+/// only when nothing under `dir` was added, removed or changed. A link is its target path and,
+/// one step behind it, the bytes of what it points at.
 fn listing(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Option<Vec<u8>>)>) {
+    fn walk(root: &Path, dir: &Path, follow: bool, out: &mut Vec<(String, Option<Vec<u8>>)>) {
         for e in fs::read_dir(dir).unwrap() {
             let p = e.unwrap().path();
             let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
             let meta = fs::symlink_metadata(&p).unwrap();
             if meta.is_dir() {
                 out.push((rel, None));
-                walk(root, &p, out);
-            } else {
-                // Only a regular file's bytes: a FIFO's `fs::read` blocks forever (the
-                // kind is checked before the open — the same order the product keeps).
-                let bytes = meta.is_file().then(|| fs::read(&p).unwrap_or_default());
-                out.push((rel, bytes));
+                walk(root, &p, follow, out);
+                continue;
             }
+            // Only a regular file's bytes: a FIFO's `fs::read` blocks forever (the
+            // kind is checked before the open — the same order the product keeps).
+            let bytes = if meta.is_file() {
+                fs::read(&p).unwrap_or_default()
+            } else if meta.file_type().is_symlink() {
+                let target = fs::read_link(&p).unwrap_or_default();
+                let mut seen = format!("-> {}\n", target.to_string_lossy()).into_bytes();
+                match fs::metadata(&p) {
+                    Ok(m) if follow && m.is_file() => seen.extend(fs::read(&p).unwrap_or_default()),
+                    Ok(m) if follow && m.is_dir() => {
+                        let mut behind = Vec::new();
+                        walk(&p, &p, false, &mut behind);
+                        behind.sort();
+                        seen.extend(format!("{behind:?}").into_bytes());
+                    }
+                    _ => {}
+                }
+                seen
+            } else {
+                b"special file".to_vec()
+            };
+            out.push((rel, Some(bytes)));
         }
     }
     let mut out = Vec::new();
-    walk(dir, dir, &mut out);
+    walk(dir, dir, true, &mut out);
     out.sort();
     out
 }
@@ -2937,7 +2956,10 @@ fn rules_kept_a_link_in_a_notes_folder() {
     let got = w.land(&k.card);
     w.assert_kept(&got, &k, "ignored_files_outside_build_output");
     assert_eq!(listing(&k.wt), before, "the worktree changed: {got}");
-    assert!(outside.join("precious.txt").is_file());
+    assert_eq!(
+        fs::read_to_string(outside.join("precious.txt")).unwrap(),
+        "mine\n"
+    );
 }
 
 /// AC-2: a FIFO in a notes folder keeps the worktree whole.
@@ -2976,7 +2998,10 @@ fn rules_kept_a_link_in_a_run_folder() {
     let got = w.land(&k.card);
     w.assert_kept(&got, &k, "ignored_files_outside_build_output");
     assert_eq!(listing(&k.wt), before, "the worktree changed: {got}");
-    assert!(outside.join("precious.txt").is_file());
+    assert_eq!(
+        fs::read_to_string(outside.join("precious.txt")).unwrap(),
+        "mine\n"
+    );
 }
 
 /// AC-2: a nested clone (a `.git` entry) in a notes folder keeps the worktree whole.
@@ -3004,7 +3029,10 @@ fn rules_kept_a_linked_target() {
     let got = w.land(&k.card);
     w.assert_kept(&got, &k, "untracked_files");
     assert_eq!(listing(&k.wt), before, "the worktree changed: {got}");
-    assert!(outside.join("debug/artifact.o").is_file());
+    assert_eq!(
+        fs::read_to_string(outside.join("debug/artifact.o")).unwrap(),
+        "built\n"
+    );
 }
 
 /// AC-2: a linked folder below a real `docs/` is no record and keeps the worktree — the
@@ -3023,7 +3051,10 @@ fn rules_kept_a_linked_docs() {
     let got = w.land(&k.card);
     w.assert_kept(&got, &k, "ignored_files_outside_build_output");
     assert_eq!(listing(&k.wt), before, "the worktree changed: {got}");
-    assert!(outside.join("keep.md").is_file());
+    assert_eq!(
+        fs::read_to_string(outside.join("keep.md")).unwrap(),
+        "mine\n"
+    );
 }
 
 /// AC-2: a stray ignored file no rule names keeps the worktree, beside every record.
@@ -3493,15 +3524,16 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
     // Every setup sits before the first landing (a hand move between landings is a drift).
     let got = w.land(&star.card);
     w.assert_removed(&got, &star);
+    let arrived = star_records.iter().all(|(rel, body)| {
+        fs::read_to_string(moved_to(&w, "danger-star", rel)).unwrap_or_default() == *body
+    });
+    assert!(arrived, "a record did not reach the reports folder whole");
     println!(
-        "READBACK star: removed; records at destination: {}; branch gone: {}",
-        star_records.iter().all(|(rel, body)| {
-            fs::read_to_string(moved_to(&w, "danger-star", rel)).unwrap_or_default() == *body
-        }),
+        "READBACK star: removed; records at destination: {arrived}; branch gone: {}",
         !w.has_branch(&star.branch),
     );
     assert!(
-        star_outside.join("keep/mine.txt").is_file(),
+        fs::read_to_string(star_outside.join("keep/mine.txt")).unwrap_or_default() == "mine\n",
         "the link target changed"
     );
     assert_eq!(
@@ -3587,7 +3619,7 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
         fs::symlink_metadata(linked_nm.wt.join("node_modules"))
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false),
-        nm_outside.join("pkg/package.json").is_file(),
+        fs::read_to_string(nm_outside.join("pkg/package.json")).unwrap_or_default() == "{}\n",
     );
     assert!(
         linked_nm.wt.is_dir() && w.registered(&linked_nm.wt),
@@ -3597,7 +3629,11 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
         .unwrap()
         .file_type()
         .is_symlink());
-    assert!(nm_outside.join("pkg/package.json").is_file(), "{got_nm}");
+    assert_eq!(
+        fs::read_to_string(nm_outside.join("pkg/package.json")).unwrap(),
+        "{}\n",
+        "{got_nm}"
+    );
 
     let got_next = w.land(&linked_next.card);
     let _next_text = why(&got_next, &linked_next.card);
@@ -3607,7 +3643,7 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
         fs::symlink_metadata(linked_next.wt.join(".next"))
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false),
-        next_outside.join("bundle.js").is_file(),
+        fs::read_to_string(next_outside.join("bundle.js")).unwrap_or_default() == "out\n",
     );
     assert!(
         linked_next.wt.is_dir() && w.registered(&linked_next.wt),
@@ -3617,7 +3653,11 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
         .unwrap()
         .file_type()
         .is_symlink());
-    assert!(next_outside.join("bundle.js").is_file(), "{got_next}");
+    assert_eq!(
+        fs::read_to_string(next_outside.join("bundle.js")).unwrap(),
+        "out\n",
+        "{got_next}"
+    );
 }
 
 // ---- AC-14: the accepted folders of a landing --------------------------------------------------
@@ -3863,4 +3903,234 @@ fn install_rule_a_lock_hidden_by_assume_unchanged_keeps_the_worktree() {
         "{\"changed\": true}\n",
         "the folder was taken: {got}"
     );
+}
+
+// ---- Doubt keeps the worktree -------------------------------------------------------------------
+
+/// REQ-7: a lock file of a sibling subpackage is neither beside nor above the folder.
+#[test]
+fn install_rule_a_sibling_lock_accepts_no_install() {
+    let w = World::new();
+    exclude(&w, "node_modules");
+    let k = w.kit_card("doubt-sibling-lock");
+    track(
+        &k.wt,
+        &[
+            ("apps/web/package.json", "{}\n"),
+            ("apps/other/package-lock.json", "{}\n"),
+        ],
+    );
+    install_at(&k.wt.join("apps/web"));
+    merge_wt(&w, &k.wt);
+    let got = w.land(&k.card);
+    w.assert_kept(&got, &k, "ignored_files_outside_build_output");
+    assert!(
+        k.wt.join("apps/web/node_modules/pkg/index.js").is_file(),
+        "{got}"
+    );
+}
+
+/// REQ-7: a `package.json` of a parent folder is not beside the build output.
+#[test]
+fn install_rule_a_package_json_above_accepts_no_build_output() {
+    let w = World::new();
+    exclude(&w, ".next");
+    let k = w.kit_card("doubt-package-above");
+    track(
+        &k.wt,
+        &[("package.json", "{}\n"), ("apps/web/src.js", "x\n")],
+    );
+    build_output(&k.wt.join("apps/web/.next"));
+    merge_wt(&w, &k.wt);
+    let got = w.land(&k.card);
+    w.assert_kept(&got, &k, "ignored_files_outside_build_output");
+    assert!(k.wt.join("apps/web/.next/bundle.js").is_file(), "{got}");
+}
+
+/// REQ-2: a refused build output keeps the worktree even when every file in it is one the
+/// per-file rules call safe.
+#[test]
+fn install_rule_a_refused_build_output_with_only_logs_keeps_the_worktree() {
+    let w = World::new();
+    exclude(&w, ".next");
+    let k = w.kit_card("doubt-refused-logs");
+    put(&k.wt.join(".next/run.log"), "mine\n");
+    let got = w.land(&k.card);
+    w.assert_kept(&got, &k, "ignored_files_outside_build_output");
+    assert!(k.wt.join(".next/run.log").is_file(), "{got}");
+}
+
+/// REQ-3: a tracked change that `git status` does not show keeps the worktree.
+#[test]
+fn rules_guard_a_hidden_tracked_change_keeps_a_leftover_worktree() {
+    for (flag, name) in [
+        ("--assume-unchanged", "guard-assume"),
+        ("--skip-worktree", "guard-skip"),
+    ] {
+        let w = World::new();
+        let k = w.kit_card(name);
+        fill_leftovers(&w, &k);
+        git(&k.wt, &["update-index", flag, "a.txt"]);
+        put(&k.wt.join("a.txt"), "changed\n");
+        let got = w.land(&k.card);
+        w.assert_kept(&got, &k, "tracked_changes");
+        assert_eq!(
+            fs::read_to_string(k.wt.join("a.txt")).unwrap(),
+            "changed\n",
+            "{got}"
+        );
+    }
+}
+
+/// REQ-12: the verdict cleanup takes no `docs/` file as a record.
+#[test]
+fn rules_guard_a_verdict_keeps_a_docs_file() {
+    let w = World::new();
+    exclude(&w, "docs/excerpt.md");
+    let k = w.kit_card("verdict-docs");
+    let audit = w.detached_outside("audit-docs");
+    put(&audit.join("docs/excerpt.md"), "mine\n");
+    let got = w.verdict(&k.card, &audit);
+    println!("verdict cleanup: {}", got["cleanup"]);
+    assert!(audit.join("docs/excerpt.md").is_file(), "{got}");
+    assert!(w.registered(&audit), "{got}");
+}
+
+/// REQ-4, REQ-6: an earlier run's folder is a record even when it holds a `CACHEDIR.TAG`.
+#[test]
+fn rules_removed_a_run_folder_with_a_cachedir_tag_is_moved() {
+    let w = World::new();
+    let k = w.kit_card("leftovers-run-tag");
+    let (head12, records) = fill_leftovers(&w, &k);
+    put(
+        &k.wt
+            .join(format!("target/check-affected-{head12}.run-1/CACHEDIR.TAG")),
+        "Signature\n",
+    );
+    let got = w.land(&k.card);
+    assert_leftovers_removed(&w, &k, &got, &head12, &records);
+}
+
+/// REQ-2: a link in a lane's own `target/` folder keeps the worktree.
+#[test]
+fn rules_kept_a_link_in_a_lane_folder() {
+    let w = World::new();
+    let k = w.kit_card("keep-link-lane");
+    fill_leftovers(&w, &k);
+    let outside = w.outside("keep-link-lane-target");
+    put(&outside.join("precious.txt"), "mine\n");
+    put(&k.wt.join("target/agent-7/note.txt"), "note\n");
+    std::os::unix::fs::symlink(&outside, k.wt.join("target/agent-7/out")).unwrap();
+    let before = listing(&k.wt);
+    let got = w.land(&k.card);
+    w.assert_kept(&got, &k, "ignored_files_outside_build_output");
+    assert_eq!(listing(&k.wt), before, "the worktree changed: {got}");
+    assert_eq!(
+        fs::read_to_string(outside.join("precious.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+/// REQ-8: a primary folder that is a link back into the worktree makes no copy: the file is
+/// the only one and stays.
+#[test]
+fn rules_kept_an_env_whose_primary_folder_is_a_link() {
+    let w = World::new();
+    exclude(&w, "conf");
+    let k = w.kit_card("keep-env-link");
+    put(&k.wt.join("conf/.env"), "A=1\n");
+    std::os::unix::fs::symlink(k.wt.join("conf"), w.project.join("conf")).unwrap();
+    let got = w.land(&k.card);
+    w.assert_kept(&got, &k, "secret_name");
+    assert!(k.wt.join("conf/.env").is_file(), "{got}");
+}
+
+/// The preservation check itself: a retargeted link and a link swapped for a folder differ.
+#[test]
+fn listing_tells_a_retargeted_link_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    fs::create_dir_all(&root).unwrap();
+    let at = root.join("link");
+    std::os::unix::fs::symlink("one", &at).unwrap();
+    let first = listing(&root);
+    fs::remove_file(&at).unwrap();
+    std::os::unix::fs::symlink("two", &at).unwrap();
+    assert_ne!(listing(&root), first, "a retargeted link looks the same");
+    fs::remove_file(&at).unwrap();
+    fs::create_dir(&at).unwrap();
+    assert_ne!(listing(&root), first, "a folder looks like the link");
+    // The same link, other bytes behind it: a file, then a folder.
+    fs::remove_dir(&at).unwrap();
+    let behind = dir.path().join("behind");
+    fs::create_dir_all(&behind).unwrap();
+    fs::write(behind.join("file"), "one\n").unwrap();
+    for target in [behind.join("file"), behind.clone()] {
+        let _ = fs::remove_file(&at);
+        std::os::unix::fs::symlink(&target, &at).unwrap();
+        fs::write(behind.join("file"), "one\n").unwrap();
+        let first = listing(&root);
+        fs::write(behind.join("file"), "").unwrap();
+        assert_ne!(listing(&root), first, "emptied behind {}", target.display());
+    }
+}
+
+/// REQ-2, REQ-12: a file cargo did not write in a tagged build folder keeps the worktree at a
+/// landing. The default plan, the sweep's and the removal preview's read the folder as before.
+#[test]
+fn rules_kept_a_stray_file_in_a_tagged_build_folder() {
+    let w = World::new();
+    exclude(&w, "target/");
+    let k = w.kit_card("doubt-tagged");
+    put(&k.wt.join("target/audit-x/CACHEDIR.TAG"), "tag\n");
+    put(&k.wt.join("target/audit-x/.rustc_info.json"), "{}\n");
+    put(&k.wt.join("target/audit-x/debug/.cargo-lock"), "");
+    put(&k.wt.join("target/audit-x/debug/app"), "bin\n");
+    put(&k.wt.join("target/audit-x/findings.json"), "{}\n");
+    let before = listing(&k.wt);
+    let got = w.land(&k.card);
+    w.assert_kept(&got, &k, "ignored_files_outside_build_output");
+    assert_eq!(listing(&k.wt), before, "the worktree changed: {got}");
+
+    // Added after the landing, so the stray file alone kept the worktree there. A receipt
+    // folder under a cargo tag is a record for a whole removal, cargo's otherwise.
+    let receipt = "target/check-affected-0123456789ab";
+    put(&k.wt.join(receipt).join("CACHEDIR.TAG"), "tag\n");
+
+    for pace in [
+        Pace {
+            only: vec![k.wt.clone()],
+            ..Pace::default()
+        },
+        Pace {
+            trim_place: true,
+            claude_place_only: true,
+            ..Pace::default()
+        },
+        Pace {
+            only: vec![k.wt.clone()],
+            remove_place: true,
+            ..Pace::default()
+        },
+    ] {
+        let plan = plan_of(
+            &w,
+            &pace,
+            &[],
+            Duration::from_millis(worktree_gc::DEFAULT_BUDGET_MS),
+        );
+        let c = candidate(&plan, "doubt-tagged");
+        if pace.remove_place {
+            assert!(c["ignored_kept"].to_string().contains(receipt), "{c}");
+            assert!(
+                !c["ignored_kept"].to_string().contains("findings.json"),
+                "{c}"
+            );
+        } else {
+            assert_eq!(c["ignored_kept"], json!([]), "{c}");
+        }
+        if !pace.remove_place && !pace.trim_place {
+            assert!(c["trim_paths"].to_string().contains(receipt), "{c}");
+        }
+    }
 }

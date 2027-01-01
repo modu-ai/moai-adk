@@ -310,8 +310,11 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
 /// Splits the children of a `target/` folder into cargo-owned entries and others. A `target`
 /// that is not a real folder — a symlink (possibly to a shared build folder outside the
 /// worktree) or a file — has no cargo-owned entries and counts as one file outside the build
-/// output, so the plan never trims through it (audit B1 on PR #2557).
+/// output, so the plan never trims through it (audit B1 on PR #2557). A folder or an entry that
+/// cannot be read is an entry of its own in the second list, so it is never read as empty.
 pub fn split_target(target: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    /// No file can be called this and be mistaken for a record.
+    const UNREADABLE: &str = "?unreadable";
     let (mut cargo, mut other) = (Vec::new(), Vec::new());
     match fs::symlink_metadata(target) {
         Ok(m) if m.is_dir() => {}
@@ -322,12 +325,18 @@ pub fn split_target(target: &Path) -> (Vec<PathBuf>, Vec<String>) {
         Err(_) => return (cargo, other),
     }
     let Ok(rd) = fs::read_dir(target) else {
+        other.push(UNREADABLE.to_string());
         return (cargo, other);
     };
-    for e in rd.flatten() {
+    for e in rd {
+        let Ok(e) = e else {
+            other.push(UNREADABLE.to_string());
+            continue;
+        };
         let name = e.file_name().to_string_lossy().into_owned();
         let path = e.path();
         let Ok(meta) = fs::symlink_metadata(&path) else {
+            other.push(name);
             continue;
         };
         let owned = if meta.is_dir() {
@@ -346,6 +355,78 @@ pub fn split_target(target: &Path) -> (Vec<PathBuf>, Vec<String>) {
     cargo.sort();
     other.sort();
     (cargo, other)
+}
+
+/// [`split_target`] as a whole removal reads it (SPEC-20261231-landing-cleanup-same-rules
+/// REQ-5, REQ-12): a `check-affected-` receipt folder and its earlier-run copies are records even
+/// under a cargo tag, so they move instead of going as build output. The default plan and the
+/// sweep read them as [`split_target`] does.
+fn records_apart(
+    (mut cargo, mut other): (Vec<PathBuf>, Vec<String>),
+) -> (Vec<PathBuf>, Vec<String>) {
+    cargo.retain(|path| {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let record = path.is_dir()
+            && name
+                .strip_prefix("check-affected-")
+                .is_some_and(|s| short_hash(s) || run_folder_suffix(s));
+        if record {
+            other.push(name.to_string());
+        }
+        !record
+    });
+    other.sort();
+    (cargo, other)
+}
+
+/// What cargo did not write directly inside a `target/` folder it tagged (`CACHEDIR.TAG`, as a
+/// `--target-dir` root is), worktree-relative: a note or a report put there would go with the
+/// folder unread. A profile folder (`.cargo-lock` alone) holds binaries of any name and is not
+/// judged.
+fn cargo_strangers(wt: &Path) -> Vec<String> {
+    const FILES: &[&str] = &[
+        "CACHEDIR.TAG",
+        ".rustc_info.json",
+        ".cargo-lock",
+        ".future-incompat-report.json",
+        ".rustdoc_fingerprint.json",
+    ];
+    const FOLDERS: &[&str] = &["doc", "package", "tmp", "cargo-timings", "nextest"];
+    let profile = |dir: &Path| dir.join(".cargo-lock").is_file();
+    // A `--target` triple folder: its profile folders are one step down.
+    let triple =
+        |dir: &Path| fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| profile(&e.path())));
+    let shown = |path: &Path| rel_text(path.strip_prefix(wt).unwrap_or(path));
+    let mut out = Vec::new();
+    // A receipt folder and its earlier-run copies are records, judged as records.
+    for root in records_apart(split_target(&wt.join("target"))).0 {
+        if !root.join("CACHEDIR.TAG").is_file() {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&root) else {
+            out.push(shown(&root));
+            continue;
+        };
+        for e in rd {
+            let Ok(e) = e else {
+                out.push(shown(&root));
+                continue;
+            };
+            let (name, path) = (e.file_name(), e.path());
+            let made = match fs::symlink_metadata(&path) {
+                Ok(m) if m.is_file() => FILES.iter().any(|f| name == *f),
+                Ok(m) if m.is_dir() => {
+                    FOLDERS.iter().any(|f| name == *f) || profile(&path) || triple(&path)
+                }
+                _ => false,
+            };
+            if !made {
+                out.push(shown(&path));
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// The freed file count of a trim (SPEC-20261204-worktree-gc-moai-evidence REQ-8): the regular
@@ -1021,14 +1102,50 @@ pub(crate) fn lane_temp_dir(name: &str) -> bool {
     })
 }
 
-fn same_bytes(a: &Path, b: &Path) -> bool {
-    let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+/// Whether every component of `rel` below `base` exists and is no link (a Windows junction
+/// included). Asked right before a path is compared, moved or deleted: a check of the last name
+/// alone follows a parent that is a link.
+fn no_link_on_the_way(base: &Path, rel: &Path) -> bool {
+    let mut at = base.to_path_buf();
+    rel.components().all(|c| {
+        at.push(c);
+        fs::symlink_metadata(&at).is_ok_and(|m| !m.file_type().is_symlink())
+    })
+}
+
+/// `file` has a copy of its bytes in the `primary` checkout at `rel`. A link on the way to the
+/// copy makes it no copy: it can lead back to `file` itself.
+fn same_bytes(file: &Path, primary: &Path, rel: &Path) -> bool {
+    let copy = primary.join(rel);
+    let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(file), fs::symlink_metadata(&copy)) else {
         return false;
     };
-    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() || !no_link_on_the_way(primary, rel) {
         return false;
     }
-    matches!((fs::read(a), fs::read(b)), (Ok(x), Ok(y)) if x == y)
+    matches!((fs::read(file), fs::read(&copy)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// A worktree-relative path as `/`-separated text. Only Windows separates with a backslash; on
+/// Unix it is part of a name, and replacing it would let a file match a rule of another path.
+fn rel_text(rel: &Path) -> String {
+    let text = rel.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into_owned()
+    }
+}
+
+/// Inside a `node_modules`, `.next`, `.turbo` or `.astro` that no walk accepted (an accepted one
+/// is skipped before its files are read). The top-level `node_modules` has its own arm
+/// (`install_folder`) and a path the disposable table names stays the table's.
+fn in_refused_install(shown: &str) -> bool {
+    !shown.starts_with("node_modules/")
+        && disposable_rule(shown).is_none()
+        && shown
+            .split('/')
+            .any(|c| matches!(c, "node_modules" | ".next" | ".turbo" | ".astro"))
 }
 
 /// One ignored file (path relative to the worktree): safe to lose, or kept.
@@ -1043,12 +1160,12 @@ fn ignored_file_is_safe(wt: &Path, primary: &Path, rel: &Path) -> bool {
             .any(|d| c.as_os_str() == std::ffi::OsStr::new(d))
     });
     let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let shown = rel.to_string_lossy().replace('\\', "/");
+    let shown = rel_text(rel);
     regenerable
         || REGENERABLE_PREFIXES.iter().any(|p| shown.starts_with(p))
         || REGENERABLE_EXTS.contains(&ext)
         || LANE_TEMP_EXTS.contains(&ext)
-        || same_bytes(&path, &primary.join(rel))
+        || same_bytes(&path, primary, rel)
 }
 
 /// The files under `top` (not following links), walked within the shared `seen` limit. A
@@ -1066,9 +1183,11 @@ fn walk_files(
     }
     let mut stack = vec![top];
     while let Some(d) = stack.pop() {
-        for e in fs::read_dir(&d).ok()?.flatten() {
+        for e in fs::read_dir(&d).ok()? {
+            let e = e.ok()?;
             let p = e.path();
-            if e.file_name() == ".git" {
+            // Any case: a case-insensitive file system gives `.GIT` to git as `.git`.
+            if e.file_name().eq_ignore_ascii_case(".git") {
                 git_marks.push(p);
             } else if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
                 stack.push(p);
@@ -1187,20 +1306,29 @@ pub(crate) fn ignored_split(
         let top = wt.join(entry.trim_end_matches('/'));
         for f in walk_files(top, &mut seen, &mut git_marks)? {
             let rel = f.strip_prefix(wt).ok()?.to_path_buf();
-            let shown = rel.to_string_lossy().replace('\\', "/");
+            let shown = rel_text(&rel);
+            // REQ-2: the removal judgement keeps what it cannot vouch for, whatever its bytes
+            // are: an entry that is no regular file (the link of `nextest_git_bin` excepted) and
+            // anything inside an install or build folder no walk accepted.
+            let doubt = disposable
+                && (in_refused_install(&shown)
+                    || !(fs::symlink_metadata(&f).is_ok_and(|m| m.is_file())
+                        || (disposable_rule(&shown) == Some("nextest_git_bin")
+                            && disposable_entry_ok(&f, "nextest_git_bin"))));
             // The same bytes as the primary's copy first: a same-bytes `.env` is safe (D-6, B).
-            let same_as_primary = fs::symlink_metadata(&f).is_ok_and(|m| m.is_file())
-                && same_bytes(&f, &primary.join(&rel));
-            if same_as_primary {
+            let same_as_primary = same_bytes(&f, primary, &rel);
+            if same_as_primary && !doubt {
                 safe += 1;
                 safe_files.push(f);
-            } else if disposable && credential_named(&shown) {
+            } else if disposable && !same_as_primary && credential_named(&shown) {
                 // A credential name keeps the worktree with `secret_name` and the path alone,
                 // before any other safe or disposable rule (REQ-8).
                 kept.push(shown.clone());
                 if secret.is_none() {
                     secret = Some(shown);
                 }
+            } else if doubt {
+                kept.push(shown);
             } else if ignored_file_is_safe(wt, primary, &rel) {
                 safe += 1;
                 safe_files.push(f);
@@ -1227,10 +1355,8 @@ pub(crate) fn ignored_split(
             let files = walk_files(dir, &mut seen, &mut git_marks)?;
             for f in files {
                 let rel = f.strip_prefix(wt).ok()?.to_path_buf();
-                let shown = rel.to_string_lossy().replace('\\', "/");
-                let same_as_primary = fs::symlink_metadata(&f).is_ok_and(|m| m.is_file())
-                    && same_bytes(&f, &primary.join(&rel));
-                if same_as_primary {
+                let shown = rel_text(&rel);
+                if same_bytes(&f, primary, &rel) {
                     safe += 1;
                     safe_files.push(f);
                 } else if disposable && credential_named(&shown) {
@@ -1238,6 +1364,9 @@ pub(crate) fn ignored_split(
                     if secret.is_none() {
                         secret = Some(shown);
                     }
+                } else if disposable && !fs::symlink_metadata(&f).is_ok_and(|m| m.is_file()) {
+                    // REQ-2: a link or a special file is no file of the lane's notes.
+                    kept.push(shown);
                 } else {
                     safe += 1;
                     safe_files.push(f);
@@ -1255,7 +1384,7 @@ pub(crate) fn ignored_split(
             let whole = inner_marks.is_empty()
                 && files.iter().all(|f| {
                     f.strip_prefix(wt).ok().is_some_and(|rel| {
-                        let shown = rel.to_string_lossy().replace('\\', "/");
+                        let shown = rel_text(rel);
                         !credential_named(&shown)
                             && disposable_rule(&shown)
                                 .is_some_and(|rule| disposable_entry_ok(f, rule))
@@ -1271,9 +1400,9 @@ pub(crate) fn ignored_split(
                 if disposable && secret.is_none() {
                     for f in &files {
                         let rel = f.strip_prefix(wt).ok()?.to_path_buf();
-                        let shown = rel.to_string_lossy().replace('\\', "/");
+                        let shown = rel_text(&rel);
                         // D-6 (B): the primary's same-bytes copy is no secret to name.
-                        if credential_named(&shown) && !same_bytes(f, &primary.join(&rel)) {
+                        if credential_named(&shown) && !same_bytes(f, primary, &rel) {
                             kept.push(shown.clone());
                             secret = Some(shown);
                             break;
@@ -1290,8 +1419,8 @@ pub(crate) fn ignored_split(
                 if let Some(inner) = walk_files(dir, &mut seen, &mut marks) {
                     for f in inner {
                         let rel = f.strip_prefix(wt).ok()?.to_path_buf();
-                        let shown = rel.to_string_lossy().replace('\\', "/");
-                        if credential_named(&shown) && !same_bytes(&f, &primary.join(&rel)) {
+                        let shown = rel_text(&rel);
+                        if credential_named(&shown) && !same_bytes(&f, primary, &rel) {
                             kept.push(shown.clone());
                             secret = Some(shown);
                             break;
@@ -1557,7 +1686,7 @@ fn receipt_folder(dir: &Path, head12: &str, primary: &Path, tip: &str, later: bo
         // (SPEC-20261221-gc-plan-merged-clean REQ-4).
         return false;
     }
-    fs::read_dir(dir).is_ok_and(|rd| rd.flatten().all(|e| is_receipt_child(e, later)))
+    fs::read_dir(dir).is_ok_and(|mut rd| rd.all(|e| e.is_ok_and(|e| is_receipt_child(e, later))))
 }
 
 /// An ignored regular file below a real `docs/` folder (REQ-6): every path component from
@@ -1598,9 +1727,10 @@ fn evidence_kind(
     tip: &str,
     notes: bool,
 ) -> Option<&'static str> {
-    // REQ-6: a `docs/` excerpt is a record, whatever it is named.
+    // REQ-6: a `docs/` excerpt is a record, whatever it is named — for the removal judgement
+    // only (REQ-12), and never a file of a folder no walk accepted (REQ-2).
     if rel.starts_with("docs/") {
-        return docs_record(wt, rel).then_some("docs_copy");
+        return (notes && !in_refused_install(rel) && docs_record(wt, rel)).then_some("docs_copy");
     }
     let name = rel.strip_prefix("target/")?;
     if name.contains('/') {
@@ -1665,7 +1795,8 @@ fn evidence_kind(
         // `NN-<label>.log` with a label the table lists, every entry a real file, at least one
         // (SPEC-20261221-gc-plan-merged-clean REQ-4, REQ-5).
         let mut have = 0usize;
-        for e in fs::read_dir(&dir).ok()?.flatten() {
+        for e in fs::read_dir(&dir).ok()? {
+            let e = e.ok()?;
             let real_file = fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_file());
             if !real_file || !is_submit_gate_log(&e.file_name().to_string_lossy()) {
                 return None;
@@ -2024,28 +2155,25 @@ fn accepted_install(wt: &Path, folder: &str, deadline: Instant) -> InstallWalk {
 /// paths go to git literally, so a name with glob letters is still one path.
 fn neighbour_ok(wt: &Path, folder: &str, build_output: bool) -> bool {
     let mut ancestor = PathBuf::from(folder);
+    if build_output {
+        ancestor.set_file_name("package.json");
+        let rel = ancestor.to_string_lossy();
+        return git_out(wt, &["ls-files", "-z", "--", &format!(":(literal){rel}")])
+            .is_some_and(|s| !s.is_empty())
+            && fs::symlink_metadata(wt.join(&ancestor)).is_ok_and(|m| m.is_file());
+    }
     while ancestor.pop() {
-        if build_output {
-            let beside = ancestor.join("package.json");
-            let rel = beside.to_string_lossy();
-            if git_out(wt, &["ls-files", "-z", "--", &format!(":(literal){rel}")])
-                .is_some_and(|s| !s.is_empty())
-                && fs::symlink_metadata(wt.join(&beside)).is_ok_and(|m| m.is_file())
-            {
-                return true;
-            }
-        } else if tracked_lock_file(wt, &ancestor) {
+        if tracked_lock_file(wt, &ancestor) {
             return true;
         }
     }
     false
 }
 
-/// A tracked and unchanged lock file (the tag `H` of `git ls-files -v`) in `dir`, a regular
-/// file on disk: one whose file name is one of [`INSTALL_LOCKFILES`]. A lock hidden by
+/// A tracked and unchanged lock file (the tag `H` of `git ls-files -v`) directly in `dir`, a
+/// regular file on disk: one whose file name is one of [`INSTALL_LOCKFILES`]. A lock hidden by
 /// `assume-unchanged` carries `h` and is no lock file of this rule (REQ-7, m10). The empty
-/// `dir` is the worktree root: `git ls-files` then runs without a pathspec, and only a lock
-/// directly at the root counts.
+/// `dir` is the worktree root: `git ls-files` then runs without a pathspec.
 fn tracked_lock_file(wt: &Path, dir: &Path) -> bool {
     let listing = if dir.as_os_str().is_empty() {
         git_out(wt, &["ls-files", "-v", "-z"])
@@ -2069,13 +2197,9 @@ fn tracked_lock_file(wt: &Path, dir: &Path) -> bool {
             return false;
         };
         let path = Path::new(rest);
-        let in_dir = if dir.as_os_str().is_empty() {
-            path.parent().is_none_or(|p| p.as_os_str().is_empty())
-        } else {
-            path.starts_with(dir)
-        };
+        // Directly in `dir`: a lock of a folder below it belongs to another package.
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        in_dir
+        path.parent() == Some(dir)
             && INSTALL_LOCKFILES.contains(&name)
             && fs::symlink_metadata(wt.join(rest)).is_ok_and(|m| m.is_file())
     })
@@ -2655,6 +2779,11 @@ pub fn plan_settled(
             && location == "claude"
             && !fixed_slot;
         let whole_removal = place && (pace.remove_place || kit_proven);
+        let (cargo, preserved) = if whole_removal {
+            records_apart((cargo, preserved))
+        } else {
+            (cargo, preserved)
+        };
         let build = if place {
             build_folders(&path)
         } else {
@@ -2824,6 +2953,11 @@ pub fn plan_settled(
                     disposable_rules = rules;
                     // D-5: a disposable file's time counts toward the recent-change window.
                     let newest = newest.max(disposed_newest);
+                    // REQ-2: a landing keeps what cargo did not write in a tagged build folder.
+                    let mut kept = kept;
+                    if kit_proven && !pace.remove_place && f.removable {
+                        kept.extend(cargo_strangers(&path));
+                    }
                     f.untracked = Some(u);
                     f.ignored_outside_build = Some(kept.len());
                     ignored_safe = Some(safe);
@@ -2913,11 +3047,19 @@ pub fn plan_settled(
                 newest_change(&path, &target, &change_inputs, safe_newest, !f.removable)
                     .map(|t| now.saturating_sub(t));
         }
-        let (action, reasons) = if nothing_to_trim {
+        let (mut action, mut reasons) = if nothing_to_trim {
             ("skip", without_build_reasons(&f))
         } else {
             decide(&f, window)
         };
+        // SPEC-20261231-landing-cleanup-same-rules REQ-2: a whole removal also takes what `git
+        // status` does not look at. Asked only of an entry that would go, so every other entry
+        // keeps the reasons it had.
+        if f.removable && action == "remove" {
+            if let Some(why) = hidden_change(&path) {
+                (action, reasons) = ("skip", vec![why]);
+            }
+        }
         let listed_install = f.install.filter(|_| action != "skip");
         let mut trim_paths = if place { build } else { cargo };
         if f.build_only && listed_install.is_some() {
@@ -2979,9 +3121,6 @@ pub fn plan_settled(
             // ignored files of a merged worktree matched (removal judgement only; empty
             // otherwise). The trim plan keeps none, so its digest does not move.
             "disposable_rules": disposable_rules,
-            // SPEC-20261231-landing-cleanup-same-rules REQ-7: the accepted folders beyond the
-            // top-level `node_modules`, empty for every worktree that holds none.
-            "workspace_installs": workspace_installs,
             // SPEC-20261204-worktree-gc-moai-evidence REQ-2: the moves an apply performs for an
             // evidence-only candidate (every pair, uncapped) and their kinds; `null` otherwise.
             "evidence_moves": evidence_moves_json(&f),
@@ -3002,6 +3141,12 @@ pub fn plan_settled(
         // Only a candidate that holds one carries the key.
         if let (Some(entry), Some(candidate)) = (install_entry, candidates.last_mut()) {
             candidate["rebuildable_install"] = entry;
+        }
+        // SPEC-20261231-landing-cleanup-same-rules REQ-7: the accepted folders beyond the
+        // top-level `node_modules`, each with the two values the digest binds and the apply
+        // reads again. Only a removal judgement carries the key (REQ-12).
+        if let (true, Some(candidate)) = (f.removable, candidates.last_mut()) {
+            candidate["workspace_installs"] = Value::Array(workspace_installs);
         }
         // SPEC-20261219-merged-branch-gc REQ-6: in the removal preview a candidate with a branch
         // says whether that branch is merged — its tip, which is the worktree's head, is an
@@ -3154,6 +3299,30 @@ fn move_evidence(wt: &Path, moves: &[&Value]) -> std::result::Result<(), String>
     Ok(())
 }
 
+/// A record must not arrive inside the worktree that is about to go: `destination` is read
+/// with every link on it resolved, from its nearest existing part. What cannot be resolved
+/// refuses too.
+fn outside_of(wt: &Path, destination: &Path) -> std::result::Result<(), String> {
+    let inside = || -> std::io::Result<bool> {
+        let wt = fs::canonicalize(wt)?;
+        for at in destination.ancestors() {
+            match fs::symlink_metadata(at) {
+                Ok(_) => return Ok(fs::canonicalize(at)?.starts_with(&wt)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(true)
+    };
+    match inside() {
+        Ok(false) => Ok(()),
+        _ => Err(format!(
+            "destination is not clearly outside the worktree: {}",
+            destination.display()
+        )),
+    }
+}
+
 /// Moves one evidence entry (a `target/` folder or loose file of `wt`) to `destination`: every
 /// regular file hard-linked when possible, else copied `create_new` 0600, under destination
 /// folders made private (0700); an existing destination name refuses the whole entry before anything is
@@ -3185,8 +3354,13 @@ fn move_evidence_entry(
     }
     let entry = wt.join(rel);
     let gone = || format!("{} is gone or no file or folder", entry.display());
+    // A linked folder on the way would move a file of another place.
+    if !no_link_on_the_way(wt, rel) {
+        return Err(gone());
+    }
     let meta = fs::symlink_metadata(&entry).map_err(|_| gone())?;
     if meta.is_file() {
+        outside_of(wt, destination)?;
         if let Some(parent) = destination.parent() {
             create_private_dirs(parent)?;
         }
@@ -3199,12 +3373,19 @@ fn move_evidence_entry(
     }
     let (mut files, mut dirs) = (Vec::new(), Vec::new());
     entry_files(&entry, &mut files, &mut dirs)?;
+    outside_of(wt, destination)?;
+    for dir in &dirs {
+        if let Ok(below) = dir.strip_prefix(&entry) {
+            outside_of(wt, &destination.join(below))?;
+        }
+    }
     let mut planned = Vec::with_capacity(files.len());
     for (from, name) in &files {
         let to = destination.join(name);
         if fs::symlink_metadata(&to).is_ok() {
             return Err(format!("destination name exists: {}", to.display()));
         }
+        outside_of(wt, &to)?;
         planned.push((from, to));
     }
     for (from, to) in &planned {
@@ -3213,6 +3394,13 @@ fn move_evidence_entry(
         }
         if !move_one_report(from, to)? {
             return Err(format!("destination name exists: {}", to.display()));
+        }
+    }
+    // An empty folder of the record arrives too, before its source goes.
+    create_private_dirs(destination)?;
+    for dir in &dirs {
+        if let Ok(below) = dir.strip_prefix(&entry) {
+            create_private_dirs(&destination.join(below))?;
         }
     }
     // The entry moved whole: its husk goes, deepest first with the entry's own folder last, so
@@ -3238,10 +3426,9 @@ fn entry_files(
 ) -> std::result::Result<(), String> {
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let mut names: Vec<_> = fs::read_dir(&dir)
-            .map_err(|e| format!("{} could not be read: {e}", dir.display()))?
-            .filter_map(|e| e.ok())
-            .collect();
+        let mut names = fs::read_dir(&dir)
+            .and_then(|rd| rd.collect::<std::io::Result<Vec<_>>>())
+            .map_err(|e| format!("{} could not be read: {e}", dir.display()))?;
         names.sort_by_key(|e| e.file_name());
         for e in names {
             let path = e.path();
@@ -3283,7 +3470,20 @@ fn entry_files(
 /// before the source goes; an existing destination name is never replaced (`Ok(false)`);
 /// the moved file keeps no group or other bits.
 fn move_one_report(from: &Path, to: &Path) -> std::result::Result<bool, String> {
-    match fs::hard_link(from, to) {
+    // A source with another name elsewhere keeps that name's mode: it is copied, not linked.
+    #[cfg(unix)]
+    let shared = {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(from).is_ok_and(|m| m.nlink() > 1)
+    };
+    #[cfg(not(unix))]
+    let shared = false;
+    let linked = if shared {
+        Err(std::io::Error::from(std::io::ErrorKind::Other))
+    } else {
+        fs::hard_link(from, to)
+    };
+    match linked {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
         Err(_) => {
@@ -3323,6 +3523,14 @@ fn move_one_report(from: &Path, to: &Path) -> std::result::Result<bool, String> 
             .mode();
         fs::set_permissions(to, fs::Permissions::from_mode(mode & 0o700))
             .map_err(|e| format!("cannot set the permissions of {}: {e}", to.display()))?;
+    }
+    // A source written or replaced since it was taken stays where it is.
+    let arrived = fs::read(to).map_err(|e| format!("cannot read {}: {e}", to.display()))?;
+    if fs::read(from).map_err(|e| format!("cannot read {}: {e}", from.display()))? != arrived {
+        return Err(format!(
+            "{} changed while it moved; the source stays",
+            from.display()
+        ));
     }
     fs::remove_file(from).map_err(|e| format!("cannot remove {}: {e}", from.display()))?;
     Ok(true)
@@ -3402,7 +3610,12 @@ fn removal_file_refusal(
     removal_preview: bool,
     skip: &[String],
 ) -> Option<&'static str> {
-    let (_, preserved) = split_target(&wt.join("target"));
+    let split = split_target(&wt.join("target"));
+    let (_, preserved) = if removal_preview {
+        records_apart(split)
+    } else {
+        split
+    };
     // SPEC-20261211-worktree-remove-disposable-ignored REQ-5, one rule set with the landing
     // since SPEC-20261231-landing-cleanup-same-rules REQ-1, REQ-8: the disposable table applies
     // again, with the plan's own conditions — the apply is the removal judgement's (the
@@ -3480,6 +3693,7 @@ fn evidence_only_now(
 /// recomputed plan was built against; `reports`, the resolved reports folder; and `planned`,
 /// the entries its `evidence_moves` name. A `None` context keeps today's refusal (fail
 /// closed, SPEC-20261204-worktree-gc-moai-evidence REQ-3).
+#[allow(clippy::too_many_arguments)]
 fn recheck_entry(
     wt: &Path,
     action: &str,
@@ -3533,41 +3747,77 @@ fn recheck_install(
             let preview = action == "remove" && removal_preview;
             removal_file_refusal(wt, Some(primary), tip, reports, planned, preview, skip)
         })
-        .or_else(|| install_changed(wt, expected, expected_installs, removal_preview))
+        .or_else(|| {
+            let deadline = Instant::now() + Duration::from_millis(DEFAULT_BUDGET_MS);
+            install_changed(wt, expected, expected_installs, removal_preview, deadline)
+        })
 }
 
 /// The install half of [`recheck_install`] (REQ-1 to REQ-3 and the two planned values): the
-/// top-level `node_modules` as the plan judged it, and every accepted folder of REQ-7. A spent
-/// budget in the re-walk refuses like any doubt.
+/// top-level `node_modules` as the plan judged it, and every accepted folder of REQ-7. A re-walk
+/// that runs out of `deadline` answers `budget_spent`: nothing was found to have changed.
 fn install_changed(
     wt: &Path,
     expected: Option<Install>,
     expected_installs: &[(String, Install)],
     removal: bool,
+    deadline: Instant,
 ) -> Option<&'static str> {
-    let deadline = Instant::now() + Duration::from_millis(DEFAULT_BUDGET_MS);
-    let top_ok = match expected {
-        None => true,
-        Some(expected) if removal => {
-            matches!(
-                accepted_install(wt, "node_modules", deadline),
-                InstallWalk::Accepted(found) if found == expected
-            )
-        }
-        Some(expected) => rebuildable_install(wt, deadline) == Some(expected),
+    let judge = |found: InstallWalk, expected: Install| match found {
+        InstallWalk::Accepted(found) if found == expected => None,
+        InstallWalk::Spent => Some("budget_spent"),
+        _ => Some("node_modules_changed"),
     };
-    if !top_ok {
-        return Some("node_modules_changed");
-    }
-    for (folder, expected) in expected_installs {
-        if !matches!(
-            accepted_install(wt, folder, deadline),
-            InstallWalk::Accepted(found) if found == *expected
-        ) {
-            return Some("node_modules_changed");
+    if let Some(expected) = expected {
+        let why = if removal {
+            judge(accepted_install(wt, "node_modules", deadline), expected)
+        } else {
+            (rebuildable_install(wt, deadline) != Some(expected)).then_some("node_modules_changed")
+        };
+        if why.is_some() {
+            return why;
         }
     }
-    None
+    expected_installs
+        .iter()
+        .find_map(|(folder, expected)| judge(accepted_install(wt, folder, deadline), *expected))
+}
+
+/// The commit and the branch the plan read, read again: a worktree that was switched or
+/// committed to since is not the one the plan judged. A caller's entry without them asks nothing.
+fn moved_since_plan(wt: &Path, c: &Value) -> Option<&'static str> {
+    let head = c["head"].as_str()?;
+    let at = git_out(wt, &["rev-parse", "HEAD"]);
+    let on = git_out(wt, &["symbolic-ref", "-q", "HEAD"]);
+    let branch = on
+        .as_deref()
+        .map(str::trim)
+        .and_then(|r| r.strip_prefix("refs/heads/"));
+    (at.as_deref().map(str::trim) != Some(head) || branch != c["branch"].as_str())
+        .then_some("head_moved")
+}
+
+/// A tracked file on disk that `git status` does not look at (`assume-unchanged`, a lower-case
+/// tag of `git ls-files -v`; `skip-worktree`, the tag `S`): its changes would go with the
+/// worktree unseen. A file that is not on disk, as in a sparse checkout, holds nothing — and only
+/// "not found" says so: an unreadable path keeps, and so does a name that is no UTF-8 (it reads
+/// back as another name).
+fn hidden_change(wt: &Path) -> Option<&'static str> {
+    let Some(listing) = git_out(wt, &["ls-files", "-v", "-z"]) else {
+        return Some("status_unknown");
+    };
+    listing
+        .split('\0')
+        .filter_map(|entry| entry.split_once(' '))
+        .any(|(tag, path)| {
+            (tag == "S" || tag.starts_with(|t: char| t.is_ascii_lowercase()))
+                && (path.contains('\u{fffd}')
+                    || !matches!(
+                        fs::symlink_metadata(wt.join(path)),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                    ))
+        })
+        .then_some("tracked_changes")
 }
 
 /// The ledger and nesting facts the plan read, read again right before `apply` acts on `wt`
@@ -3608,6 +3858,17 @@ fn recheck_branch_claim(
     claims.names_branch(head.trim()).then_some("live_claim")
 }
 
+#[cfg(test)]
+thread_local!(static BETWEEN_STEPS: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+    const { std::cell::RefCell::new(None) });
+
+/// Test seam: what happens in the worktree after the record moves and after the install delete,
+/// on this thread only.
+#[cfg(test)]
+fn between_steps(hook: Option<Box<dyn Fn()>>) {
+    BETWEEN_STEPS.with(|h| *h.borrow_mut() = hook);
+}
+
 /// SPEC-20261214-worktree-node-cleanup REQ-11, with the accepted folders of
 /// SPEC-20261231-landing-cleanup-same-rules REQ-7: `remove_dir_all` follows no symlink and no
 /// Windows junction, so nothing a link in an install points at is touched. Every accepted
@@ -3617,13 +3878,16 @@ fn delete_install(
     delete_top: bool,
     installs: &[(String, Install)],
 ) -> std::result::Result<(), String> {
-    if delete_top {
-        fs::remove_dir_all(wt.join("node_modules"))
-            .map_err(|e| format!("node_modules could not be removed: {e}"))?;
-    }
-    for (folder, _) in installs {
+    let top = delete_top.then_some("node_modules");
+    for folder in top
+        .into_iter()
+        .chain(installs.iter().map(|(f, _)| f.as_str()))
+    {
         let path = wt.join(folder);
-        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        // A link at the folder or above it would send the delete somewhere else.
+        if !no_link_on_the_way(wt, Path::new(folder))
+            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
+        {
             return Err(format!("{folder} is no longer a real folder"));
         }
         fs::remove_dir_all(&path).map_err(|e| format!("{folder} could not be removed: {e}"))?;
@@ -3722,44 +3986,64 @@ fn act_on(
         skip.push(format!("{folder}/"));
     }
     if wt == primary || !worktrees.contains(&wt) {
-        Err("not a linked worktree of this repository".to_string())
-    } else if let Some(why) = recheck_claims_and_nesting(&wt, top, worktrees, home)
-        .or_else(|| {
-            place
-                .then(|| recheck_branch_claim(&wt, top, primary, home))
-                .flatten()
-        })
-        .or_else(|| {
-            // A candidate whose plan listed any install — the top-level `node_modules` or an
-            // accepted folder of REQ-7 — is re-checked with the install walks; the rest with the
-            // plain entry check.
-            if install.is_some() || !installs.is_empty() {
-                recheck_install(
-                    &wt,
-                    action,
-                    primary,
-                    tip,
-                    reports,
-                    &planned,
-                    removal_preview,
-                    &skip,
-                    install,
-                    &installs,
-                )
-            } else {
-                recheck_entry(
-                    &wt,
-                    action,
-                    primary,
-                    tip,
-                    reports,
-                    &planned,
-                    removal_preview,
-                    &skip,
-                )
-            }
-        })
-    {
+        return Err("not a linked worktree of this repository".to_string());
+    }
+    // SPEC-20261231-landing-cleanup-same-rules REQ-3: everything the plan required, read again.
+    // Asked before the first write, after the record moves (with no record left to expect) and
+    // after the install folders go (with none left to skip or to walk: one that is there again
+    // is a file like any other).
+    let landing = place && pace.place_removal.is_some() && !pace.remove_place;
+    let recheck = |planned: &[String], installs_gone: bool| -> Option<&'static str> {
+        recheck_claims_and_nesting(&wt, top, worktrees, home)
+            .or_else(|| {
+                place
+                    .then(|| recheck_branch_claim(&wt, top, primary, home))
+                    .flatten()
+            })
+            .or_else(|| {
+                // A candidate whose plan listed any install — the top-level `node_modules` or an
+                // accepted folder of REQ-7 — is re-checked with the install walks; the rest with
+                // the plain entry check.
+                if !installs_gone && (install.is_some() || !installs.is_empty()) {
+                    recheck_install(
+                        &wt,
+                        action,
+                        primary,
+                        tip,
+                        reports,
+                        planned,
+                        removal_preview,
+                        &skip,
+                        install,
+                        &installs,
+                    )
+                } else {
+                    recheck_entry(
+                        &wt,
+                        action,
+                        primary,
+                        tip,
+                        reports,
+                        planned,
+                        removal_preview,
+                        if installs_gone { &[] } else { &skip },
+                    )
+                }
+            })
+            .or_else(|| {
+                (action == "remove")
+                    .then(|| {
+                        moved_since_plan(&wt, c)
+                            .or_else(|| removal_preview.then(|| hidden_change(&wt)).flatten())
+                            .or_else(|| {
+                                (landing && !cargo_strangers(&wt).is_empty())
+                                    .then_some("files_outside_build_output")
+                            })
+                    })
+                    .flatten()
+            })
+    };
+    if let Some(why) = recheck(&planned, false) {
         Err(format!("refused: {why}"))
     } else if action == "trim" {
         let mut paths: Vec<String> = c["trim_paths"]
@@ -3792,16 +4076,29 @@ fn act_on(
             if let Err(why) = move_evidence(&wt, &moves) {
                 return Err(format!("refused: {why}"));
             }
-        }
-        if install.is_some() || !installs.is_empty() {
-            // The moves took time: every install is read once more before the first one goes.
-            if let Some(why) = (!moves.is_empty())
-                .then(|| install_changed(&wt, install, &installs, removal_preview))
-                .flatten()
-            {
+            #[cfg(test)]
+            BETWEEN_STEPS.with(|h| {
+                if let Some(hook) = h.borrow().as_ref() {
+                    hook();
+                }
+            });
+            // The moves took time.
+            if let Some(why) = recheck(&[], false) {
                 return Err(format!("refused: {why}"));
             }
+        }
+        if install.is_some() || !installs.is_empty() {
             delete_install(&wt, install.is_some(), &installs)?;
+            // And so did the install folders.
+            #[cfg(test)]
+            BETWEEN_STEPS.with(|h| {
+                if let Some(hook) = h.borrow().as_ref() {
+                    hook();
+                }
+            });
+            if let Some(why) = recheck(&[], true) {
+                return Err(format!("refused: {why}"));
+            }
         }
         let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
@@ -4205,7 +4502,7 @@ fn branch_outcome(
         return outcome(tip, "kept", planned["reasons"].clone(), Value::Null);
     }
     match crate::branch_gc::delete_planned(project, name, tip.as_str().unwrap_or_default()) {
-        Ok(()) => outcome(tip, "deleted", json!([]), Value::Null),
+        Ok(deleted) => outcome(json!(deleted), "deleted", json!([]), Value::Null),
         // The branch changed after the plan, or git refused `-d`: it stays.
         Err(("refused", detail)) => outcome(tip, "kept", json!([]), json!(detail)),
         Err((_, detail)) => outcome(tip, "failed", json!([]), json!(detail)),
@@ -6227,6 +6524,24 @@ mod tests {
         assert!(outside.join("pkg/index.js").is_file());
     }
 
+    /// REQ-7: a re-walk that runs out of time says so, and does not call the folder changed.
+    #[cfg(unix)]
+    #[test]
+    fn a_spent_re_walk_answers_budget_spent() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (_, wt) = install_fixture(&base);
+        let found = rebuildable_install(&wt, soon()).unwrap();
+        let folders = [("node_modules".to_string(), found)];
+        assert_eq!(install_changed(&wt, None, &folders, true, soon()), None);
+        for (expected, folders) in [(None, &folders[..]), (Some(found), &[][..])] {
+            assert_eq!(
+                install_changed(&wt, expected, folders, true, Instant::now()),
+                Some("budget_spent")
+            );
+        }
+    }
+
     /// REQ-2, REQ-7: the removal's re-check right before the delete walks a workspace install
     /// again even when the plan listed no top-level `node_modules`.
     #[cfg(unix)]
@@ -6382,5 +6697,419 @@ mod tests {
             assert_eq!(issue_of(None, Some(branch)), None, "{branch}");
         }
         assert_eq!(issue_of(None, None), None);
+    }
+
+    /// A primary checkout and a clean, merged worktree on branch `b`, with its head.
+    #[cfg(unix)]
+    fn doubt_fixture(base: &Path, ignore: &str) -> (PathBuf, PathBuf, String) {
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(primary.join(".gitignore"), ignore).unwrap();
+        fs::write(primary.join("a.txt"), "a\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore", "a.txt"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let wt = base.join("wt");
+        gc_git(
+            &primary,
+            &["worktree", "add", "-q", "-b", "b", wt.to_str().unwrap()],
+        );
+        let head = git_out(&wt, &["rev-parse", "HEAD"]).unwrap();
+        (primary, wt, head.trim().to_string())
+    }
+
+    /// `apply`'s action on a `remove` entry of `wt`, with the head and branch its plan read.
+    #[cfg(unix)]
+    fn remove_entry(
+        primary: &Path,
+        wt: &Path,
+        head: &str,
+    ) -> std::result::Result<&'static str, String> {
+        remove_with(primary, wt, head, Value::Null, None)
+    }
+
+    /// [`remove_entry`] for a plan that also names record moves.
+    #[cfg(unix)]
+    fn remove_with(
+        primary: &Path,
+        wt: &Path,
+        head: &str,
+        moves: Value,
+        reports: Option<&Path>,
+    ) -> std::result::Result<&'static str, String> {
+        let path = wt.to_string_lossy().to_string();
+        let entry = json!({
+            "path": path,
+            "location": "claude",
+            "action": "remove",
+            "head": head,
+            "branch": "b",
+            "evidence_moves": moves,
+        });
+        let pace = Pace {
+            remove_place: true,
+            ..Pace::default()
+        };
+        let worktrees = vec![primary.to_path_buf(), wt.to_path_buf()];
+        act_on(
+            &entry,
+            "remove",
+            &path,
+            primary,
+            primary,
+            &worktrees,
+            None,
+            Some("main"),
+            reports,
+            &pace,
+        )
+    }
+
+    /// REQ-3: a head that moved after the plan, and a branch switched after it, each refuse.
+    #[cfg(unix)]
+    #[test]
+    fn a_head_or_branch_that_moved_after_the_plan_refuses() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt, head) = doubt_fixture(&base, "target/\n");
+        gc_git(&wt, &["switch", "-q", "-c", "other"]);
+        assert_eq!(
+            remove_entry(&primary, &wt, &head),
+            Err("refused: head_moved".to_string()),
+            "a switched branch"
+        );
+        gc_git(&wt, &["switch", "-q", "b"]);
+        gc_git(&wt, &["commit", "-q", "--allow-empty", "-m", "more"]);
+        assert_eq!(
+            remove_entry(&primary, &wt, &head),
+            Err("refused: head_moved".to_string()),
+            "a moved head"
+        );
+        assert!(wt.is_dir());
+    }
+
+    /// REQ-2, REQ-3: what appears while the records move keeps the worktree: an ignored file,
+    /// then a process working inside.
+    #[cfg(unix)]
+    #[test]
+    fn what_appears_during_the_moves_keeps_the_worktree() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt, head) = doubt_fixture(&base, "late.dat\ntarget/\n");
+        let reports = base.join("reports");
+        let record = |name: &str| {
+            fs::create_dir_all(wt.join("target")).unwrap();
+            fs::write(wt.join("target").join(name), "notes\n").unwrap();
+            let source = format!("target/{name}");
+            json!([{"source": source, "destination": reports.join(name)}])
+        };
+
+        let moves = record("first.md");
+        let late = wt.join("late.dat");
+        between_steps(Some(Box::new(move || fs::write(&late, "mine\n").unwrap())));
+        let outcome = remove_with(&primary, &wt, &head, moves, Some(&reports));
+        between_steps(None);
+        assert_eq!(
+            outcome,
+            Err("refused: files_outside_build_output".to_string())
+        );
+        assert!(wt.join("late.dat").is_file());
+        assert!(reports.join("first.md").is_file());
+        fs::remove_file(wt.join("late.dat")).unwrap();
+
+        let moves = record("second.md");
+        let inside = wt.clone();
+        let child = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let started = child.clone();
+        between_steps(Some(Box::new(move || {
+            set_thread_table(false);
+            let sleeper = Command::new("sleep")
+                .arg("60")
+                .current_dir(&inside)
+                .spawn()
+                .unwrap();
+            *started.borrow_mut() = Some(sleeper);
+        })));
+        let outcome = remove_with(&primary, &wt, &head, moves, Some(&reports));
+        between_steps(None);
+        let mut sleeper = child.borrow_mut().take().expect("the moves ran");
+        sleeper.kill().unwrap();
+        sleeper.wait().unwrap();
+        assert_eq!(outcome, Err("refused: process_in_use".to_string()));
+        assert!(wt.is_dir());
+    }
+
+    /// REQ-3: what appears while the install folders go keeps the worktree, by the same reading
+    /// as before the first write: the folder again, a hidden tracked change, a stray in a
+    /// build folder.
+    #[cfg(unix)]
+    #[test]
+    fn what_appears_during_an_install_delete_keeps_the_worktree() {
+        let _table = use_empty_table();
+        for (kind, refusal) in [
+            ("folder", "files_outside_build_output"),
+            ("hidden", "tracked_changes"),
+            ("stray", "files_outside_build_output"),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let base = fs::canonicalize(d.path()).unwrap();
+            let (primary, wt, _) = doubt_fixture(&base, "node_modules\ntarget/\n");
+            fs::create_dir_all(wt.join("apps/web/node_modules/pkg")).unwrap();
+            fs::write(wt.join("apps/web/package.json"), "{}\n").unwrap();
+            fs::write(wt.join("apps/web/package-lock.json"), "{}\n").unwrap();
+            gc_git(
+                &wt,
+                &["add", "apps/web/package.json", "apps/web/package-lock.json"],
+            );
+            gc_git(&wt, &["commit", "-q", "-m", "web package"]);
+            gc_git(&primary, &["merge", "-q", "--ff-only", "b"]);
+            let head = git_out(&wt, &["rev-parse", "HEAD"]).unwrap();
+            let head = head.trim();
+            fs::write(wt.join("apps/web/node_modules/pkg/package.json"), "{}\n").unwrap();
+            let found = match accepted_install(&wt, "apps/web/node_modules", soon()) {
+                InstallWalk::Accepted(found) => found,
+                other => panic!("the fixture install is accepted: {other:?}"),
+            };
+            let entry = json!({
+                "path": wt.to_string_lossy(),
+                "location": "claude",
+                "action": "remove",
+                "head": head,
+                "branch": "b",
+                "workspace_installs": [{
+                    "path": "apps/web/node_modules",
+                    "entries": found.entries,
+                    "newest_mtime_ns": found.newest_ns,
+                }],
+            });
+            let at = wt.clone();
+            between_steps(Some(Box::new(move || match kind {
+                "folder" => {
+                    fs::create_dir_all(at.join("apps/web/node_modules")).unwrap();
+                    fs::write(at.join("apps/web/node_modules/mine.txt"), "mine\n").unwrap();
+                }
+                "hidden" => {
+                    gc_git(&at, &["update-index", "--assume-unchanged", "a.txt"]);
+                    fs::write(at.join("a.txt"), "changed\n").unwrap();
+                }
+                _ => {
+                    fs::create_dir_all(at.join("target/audit-x")).unwrap();
+                    fs::write(at.join("target/audit-x/CACHEDIR.TAG"), "tag\n").unwrap();
+                    fs::write(at.join("target/audit-x/findings.json"), "{}\n").unwrap();
+                }
+            })));
+            let outcome = act_as_landing(&entry, &primary, &wt);
+            between_steps(None);
+            assert_eq!(outcome, Err(format!("refused: {refusal}")), "{kind}");
+            assert!(wt.is_dir(), "{kind}");
+        }
+    }
+
+    /// REQ-2, REQ-3: only a file that is not there is absent: an unreadable folder and a name
+    /// that is no UTF-8 each keep the worktree. A file a sparse checkout left out does not.
+    #[cfg(unix)]
+    #[test]
+    fn a_hidden_file_that_cannot_be_seen_is_not_absent() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (_, wt, _) = doubt_fixture(&base, "target/\n");
+        fs::create_dir_all(wt.join("dir")).unwrap();
+        fs::write(wt.join("dir/x.txt"), "x\n").unwrap();
+        gc_git(&wt, &["add", "dir/x.txt"]);
+        gc_git(&wt, &["commit", "-q", "-m", "x"]);
+        gc_git(&wt, &["update-index", "--skip-worktree", "dir/x.txt"]);
+        fs::set_permissions(wt.join("dir"), fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = hidden_change(&wt);
+        fs::set_permissions(wt.join("dir"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(unreadable, Some("tracked_changes"), "an unreadable folder");
+        fs::remove_file(wt.join("dir/x.txt")).unwrap();
+        assert_eq!(hidden_change(&wt), None, "a file that is not there");
+
+        // The index can name a file no macOS folder can hold.
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        let blob = git_out(&wt, &["rev-parse", "HEAD:a.txt"]).unwrap();
+        let mut info = std::ffi::OsString::from(format!("100644,{},", blob.trim()));
+        info.push(name);
+        let run = |args: &[&std::ffi::OsStr]| {
+            let mut cmd = Command::new(crate::program::resolve("git"));
+            scrub_git_env(&mut cmd);
+            assert!(cmd
+                .arg("-C")
+                .arg(&wt)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        run(&[
+            "update-index".as_ref(),
+            "--add".as_ref(),
+            "--cacheinfo".as_ref(),
+            &info,
+        ]);
+        run(&["update-index".as_ref(), "--assume-unchanged".as_ref(), name]);
+        assert_eq!(hidden_change(&wt), Some("tracked_changes"), "no UTF-8");
+    }
+
+    /// REQ-4: a record does not arrive inside the worktree that is about to go, whatever link
+    /// leads there.
+    #[cfg(unix)]
+    #[test]
+    fn a_destination_that_leads_into_the_worktree_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let wt = base.join("wt");
+        fs::create_dir_all(wt.join("target/tmp")).unwrap();
+        fs::create_dir_all(wt.join("target/notes/sub")).unwrap();
+        fs::write(wt.join("target/note.md"), "note\n").unwrap();
+        fs::write(wt.join("target/notes/sub/a.md"), "a\n").unwrap();
+        let reports = base.join("reports");
+        fs::create_dir_all(reports.join("notes")).unwrap();
+        std::os::unix::fs::symlink(wt.join("target/tmp"), reports.join("linked")).unwrap();
+        std::os::unix::fs::symlink(wt.join("target/tmp"), reports.join("notes/sub")).unwrap();
+        std::os::unix::fs::symlink(base.join("nowhere"), reports.join("dangling")).unwrap();
+        for (source, destination) in [
+            ("target/note.md", "linked/note.md"),
+            ("target/note.md", "dangling/note.md"),
+            ("target/notes", "notes"),
+        ] {
+            assert!(
+                move_evidence_entry(&wt, source, &reports.join(destination)).is_err(),
+                "{destination}"
+            );
+        }
+        assert!(wt.join("target/note.md").is_file());
+        assert!(wt.join("target/notes/sub/a.md").is_file());
+        assert_eq!(fs::read_dir(wt.join("target/tmp")).unwrap().count(), 0);
+    }
+
+    /// `act_on` for `entry` under the pace of a landing that proved `wt` on branch `b`.
+    #[cfg(unix)]
+    fn act_as_landing(
+        entry: &Value,
+        primary: &Path,
+        wt: &Path,
+    ) -> std::result::Result<&'static str, String> {
+        let pace = Pace {
+            place_removal: Some(vec![(wt.to_path_buf(), "b".to_string())]),
+            ..Pace::default()
+        };
+        let worktrees = vec![primary.to_path_buf(), wt.to_path_buf()];
+        act_on(
+            entry,
+            "remove",
+            &wt.to_string_lossy(),
+            primary,
+            primary,
+            &worktrees,
+            None,
+            Some("main"),
+            None,
+            &pace,
+        )
+    }
+
+    /// REQ-2: a parent folder turned into a link after the check deletes nothing outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_turned_into_a_link_deletes_and_moves_nothing_outside() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let wt = base.join("wt");
+        let outside = base.join("outside");
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(outside.join("web/node_modules")).unwrap();
+        fs::write(outside.join("web/node_modules/keep.js"), "mine\n").unwrap();
+        std::os::unix::fs::symlink(&outside, wt.join("apps")).unwrap();
+        let installs = vec![("apps/web/node_modules".to_string(), Install::default())];
+        assert!(delete_install(&wt, false, &installs).is_err());
+        assert!(
+            move_evidence_entry(&wt, "apps/web/node_modules/keep.js", &base.join("to")).is_err()
+        );
+        assert!(outside.join("web/node_modules/keep.js").is_file());
+    }
+
+    /// REQ-2: a `target/` that cannot be read is unknown, never empty.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_target_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("target");
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
+        let (cargo, other) = split_target(&target);
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(cargo.is_empty(), "{cargo:?}");
+        assert!(!other.is_empty(), "an unreadable folder reads as empty");
+    }
+
+    /// REQ-2: on Unix a backslash is part of the name, so no path rule matches it.
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_name_matches_no_rule() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt, _) = doubt_fixture(&base, "*spec-trailers.json\n");
+        let name = ".moai\\local\\cache\\spec-trailers.json";
+        fs::write(wt.join(name), "mine\n").unwrap();
+        let split = ignored_split(&wt, &primary, &[], true, &[]).unwrap();
+        assert_eq!(split.kept, vec![name.to_string()]);
+    }
+
+    /// REQ-4: an empty record folder arrives at the destination before its source goes.
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_record_folder_arrives() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let wt = base.join("wt");
+        fs::create_dir_all(wt.join("target/notes/empty")).unwrap();
+        let to = base.join("reports/notes");
+        move_evidence_entry(&wt, "target/notes", &to).unwrap();
+        assert!(to.join("empty").is_dir());
+        assert!(!wt.join("target/notes").exists());
+    }
+
+    /// A record that is also hard-linked outside keeps that name's mode; the moved copy keeps
+    /// no group or other bits.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_linked_source_keeps_its_mode_outside() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let wt = base.join("wt");
+        fs::create_dir_all(wt.join("target")).unwrap();
+        let source = wt.join("target/note.md");
+        fs::write(&source, "note\n").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
+        let other = base.join("other-name");
+        fs::hard_link(&source, &other).unwrap();
+        let to = base.join("reports/note.md");
+        move_evidence_entry(&wt, "target/note.md", &to).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&other), 0o644);
+        assert_eq!(mode(&to), 0o600);
+    }
+
+    /// REQ-6, REQ-12: a `docs/` file is a record only where the removal judgement asks.
+    #[cfg(unix)]
+    #[test]
+    fn the_default_pace_takes_no_docs_record() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt, _) = doubt_fixture(&base, "docs/\n");
+        fs::create_dir_all(wt.join("docs")).unwrap();
+        fs::write(wt.join("docs/x.md"), "x\n").unwrap();
+        assert_eq!(
+            evidence_kind(&wt, "docs/x.md", &primary, "main", false),
+            None
+        );
+        assert!(evidence_kind(&wt, "docs/x.md", &primary, "main", true).is_some());
     }
 }

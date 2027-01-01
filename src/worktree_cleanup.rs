@@ -575,18 +575,21 @@ fn clean(
             .map(|c| {
                 let path = c["path"].clone();
                 let done = results.iter().find(|r| r["path"] == path);
-                json!({
+                let mut row = json!({
                     "path": path,
                     "action": c["action"],
                     "reasons": c["reasons"],
                     "status": done.map_or(json!("not_acted"), |r| r["status"].clone()),
                     "detail": done.map_or(Value::Null, |r| r["detail"].clone()),
-                    // SPEC-20261231-landing-cleanup-same-rules Plan 6: what the census kept
-                    // (up to five paths) and what the apply moves, for the step rows and the
-                    // answer's reader.
-                    "kept_files": c["ignored_kept"].clone(),
-                    "evidence_moves": c["evidence_moves"].clone(),
-                })
+                });
+                // SPEC-20261231-landing-cleanup-same-rules Plan 6: what the census kept (up to
+                // five paths) and what the apply moves, for the step rows and the answer's
+                // reader. A verdict's answer stays as it was (REQ-12).
+                if req.trigger == Trigger::Landing {
+                    row["kept_files"] = c["ignored_kept"].clone();
+                    row["evidence_moves"] = c["evidence_moves"].clone();
+                }
+                row
             })
             .collect(),
     );

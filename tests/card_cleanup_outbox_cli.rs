@@ -53,15 +53,30 @@ fn clock_three_days_on() -> String {
     std::env::var(moai_cli::worktree_cleanup::NOW_SEAM).unwrap()
 }
 
+/// One fixed commit date, so that two worlds of one test hold the same commit ids: a cleanup
+/// answer names the tip of a deleted branch.
+const FIXTURE_DATE: &str = "1767225600 +0000";
+
 fn git(dir: &Path, args: &[&str]) -> String {
-    let mut all = vec![
-        "-c",
-        "user.name=fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-    ];
-    all.extend_from_slice(args);
-    common::git::git(dir, &all)
+    let out = common::git::command()
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args.iter().map(|a| common::git::plain(a)))
+        .current_dir(dir)
+        .env("GIT_AUTHOR_DATE", FIXTURE_DATE)
+        .env("GIT_COMMITTER_DATE", FIXTURE_DATE)
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 /// A commit with the tree of `tree_of`, the given parents in order and one message; no ref moves.

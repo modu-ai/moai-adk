@@ -640,7 +640,6 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
             }
         }
     }
-    let wrote = !req.preflight && !landed_cards.is_empty();
     // SPEC-20261231-landing-cleanup-same-rules REQ-9, REQ-10: the queue's cleanup block. A run
     // that is no preflight and lands no head retries every pending cleanup request once,
     // without the sweep over the place (a landing that closes a card already runs
@@ -656,6 +655,9 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
     } else {
         None
     };
+    // A retry that removed a worktree or a branch wrote, as a landing of this run did.
+    let wrote = (!req.preflight && !landed_cards.is_empty())
+        || retried.as_ref().is_some_and(cleanup::wrote);
     let retried_error = retried.as_ref().and_then(|r| r["error"].as_str());
     let cleanup_block = match cleanup::standing(project, home) {
         Ok(stand) => {

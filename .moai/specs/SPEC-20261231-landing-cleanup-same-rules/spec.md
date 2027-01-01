@@ -103,19 +103,20 @@ Every check is a Rust test in a temporary repository and a temporary HOME. None 
 
 ## Scope
 
-- write: `src/worktree_gc.rs` (`plan_settled`, `act_on`, `ignored_split`, `disposable_split`, `disposable_rule`, `DISPOSABLE_RULES`, `evidence_kind`, `lane_notes_folder`, `rebuildable_install`, `planned_install`, `recheck_entry`, `recheck_install`, `delete_install`, `Facts`, `decide`)
+- write: `src/worktree_gc.rs` (`plan_settled`, `act_on`, `ignored_split`, `disposable_split`, `disposable_rule`, `DISPOSABLE_RULES`, `evidence_kind`, `lane_notes_folder`, `rebuildable_install`, `planned_install`, `recheck_entry`, `recheck_install`, `delete_install`, `Facts`, `decide`, `split_target`, `same_bytes`, `ignored_file_is_safe`, `walk_files`, `receipt_folder`, `neighbour_ok`, `tracked_lock_file`, `entry_files`, `move_evidence_entry`, `move_one_report`, `install_changed`, `branch_outcome`, the new `no_link_on_the_way`, `rel_text`, `in_refused_install`, `moved_since_plan`, `hidden_change`, `records_apart`, `cargo_strangers`, `outside_of` and the test seam `between_steps`)
+- write: `src/branch_gc.rs` (`delete_one`, the new `delete_branch`, `delete_planned`, `apply`)
 - write: `src/worktree_cleanup.rs` (the rows of `clean`, the module text)
-- write: `src/card/cleanup.rs` (`run`, `worktree_targets`, `branch_targets`, the new `retry_pending` and `standing`)
+- write: `src/card/cleanup.rs` (`run`, `worktree_targets`, `branch_targets`, the new `retry_pending`, `standing` and `refusal_word`)
 - write: `src/card/land/queue.rs` (`land_queue`)
-- write: `tests/worktree_landing_remove.rs`, `tests/worktree_gc_moai_evidence.rs`, `tests/worktree_remove_confirm.rs`, `tests/worktree_node_cleanup_cli.rs`, `tests/card/card_land_queue_cli.rs`
+- write: `tests/worktree_landing_remove.rs`, `tests/worktree_gc_moai_evidence.rs`, `tests/worktree_remove_confirm.rs`, `tests/worktree_node_cleanup_cli.rs`, `tests/card/card_land_queue_cli.rs`, `tests/card_cleanup_outbox_cli.rs`
 - write: `.moai/specs/SPEC-20261231-landing-cleanup-same-rules/spec.md`
-- read-only: `src/ledger/cleanup_outbox.rs`, `src/branch_gc.rs`, `src/card/land.rs`, `src/card/land/batch.rs`, `src/check_tree.rs`, `src/go_state.rs`, `src/home_workdir.rs`
+- read-only: `src/ledger/cleanup_outbox.rs`, `src/card/land.rs`, `src/card/land/batch.rs`, `src/check_tree.rs`, `src/go_state.rs`, `src/home_workdir.rs`
 - forbidden: `git worktree remove --force`, `git branch -D`, any widening of the verdict cleanup or of what the sweep trims, this machine's real worktrees, ledger and HOME
 
 ## Plan
 
 1. Start after the user approved this SPEC. Write the failing tests of AC-1 to AC-9 and AC-14 first; the landing tests that expect a kept worktree mostly pass today, so record which ones start green.
-2. Edit the tests that pin the old rule, and no other: `a_landing_recheck_never_applies_the_disposable_table` (now: only a proven worktree gets the table), `kept_an_ignored_file_the_removal_preview_would_dispose` (now removed), `evidence_with_one_human_file_more_keeps_the_worktree` (its loose `target/` file is a record now, so it takes a stray ignored file instead). Any other red test is a finding, not an edit.
+2. Edit the tests that pin the old rule, and no other: `a_landing_recheck_never_applies_the_disposable_table` (now: only a proven worktree gets the table), `kept_an_ignored_file_the_removal_preview_would_dispose` (now removed), `evidence_with_one_human_file_more_keeps_the_worktree` (its loose `target/` file is a record now, so it takes a stray ignored file instead). Also give the fixture commits of `tests/card_cleanup_outbox_cli.rs` one fixed commit date, changing no assertion (user decision 2027-01-01). Any other red test is a finding, not an edit.
 3. `src/worktree_gc.rs`, the switch: in `plan_settled` make `disposable` equal `f.removable && merged_by == Some("ancestor")`; `removable` is already true only for the preview and a proven worktree. In `act_on` pass `pace.remove_place || (place && pace.place_removal.is_some())` as `removal_preview`. Add a non-empty `disposable_rules` to the digest record of the non-preview plan; the trim plan has none, so its digest does not move.
 4. `src/worktree_gc.rs`, the rules: add `spec_trailer_cache`; drop the branch of `disposable_split` that turns recognized receipts into disposable entries; let `disposable_rule` leave `<12hex>.run-<n>` alone and `evidence_kind` take it through `lane_notes_folder`; take a `docs/` file in `evidence_kind` as `docs_copy`.
 5. `src/worktree_gc.rs`, the names: with the table on, `ignored_split` asks `same_bytes` first, then keeps an entry with a credential name before any other safe or disposable rule; `lane_notes_folder` and the loose-file case refuse one. An accepted folder is not walked for names, because packages ship files such as `test.pem`. A `Facts` field carries it to `decide` as `secret_name`.
@@ -186,7 +187,7 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 
 ## Result
 
-2027-01-01 기준 최종 검사 head는 `30d4e898644838fbdc8ada0c8b7f5c41b7616945`예요. 제품 코드(`src/`)는 `b7655d6b3737e3303f1f8edd533cbf397c9b89dc`와 같아요.
+2027-01-02 기준 제품 코드와 테스트의 head는 `43105efef52cd7fa321464421fe698ef92500b69`이에요. 아래 검사는 따로 적은 것을 빼면 모두 그 트리에서 돌렸어요.
 
 이번 변경이 바꾼 것:
 
@@ -197,15 +198,101 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 - `card land-queue`는 아무것도 랜딩하지 않은 실행에서 미뤄진 정리 요청을 스윕 없이 한 번씩 다시 돌리고, 응답의 `cleanup` 블록이 이유별 개수와 최대 20행을 보여 줘요(REQ-9·REQ-10). `--preflight`는 읽기만 해요.
 - 정리 단계 행은 옮긴 기록 폴더와 개수, 지운 브랜치의 커밋, 남은 워크트리의 막은 경로를 이름으로 적어요(REQ-11).
 
-확인(각 AC의 verify 명령에 `--test-threads=4 --no-fail-fast`를 더해 한 자리에서 실행):
+설계 검토 뒤에 더 고친 것:
 
-- AC-1 4/4, AC-2 7/7, AC-3 40/40, AC-4 40/40, AC-5 3/3, AC-7 1/1, AC-8 1/1, AC-9 2/2, AC-11 7/7, AC-14 23/23: met(`b7655d6b37`). 랜딩 제거 타깃 전체 88/88도 `30d4e89864`에서 통과했어요.
-- AC-6: met, 11/11. 처음의 verify 명령은 `secret_name` 필터라 랜딩 쪽 8개가 빠져서 `_env_`·`_pem_` 필터를 더했어요.
-- AC-10: **not_met**, 204/205(`b7655d6b37`). `card_cleanup_outbox_cli::ac2_a_relative_worktree_path_gives_the_same_answer_in_any_folder`가 실패해요. 픽스처 `commit_with`가 커밋 날짜를 고정하지 않아 두 임시 저장소의 tip SHA가 다르고, REQ-11이 그 SHA를 브랜치 detail에 적어요. 이 파일은 Scope 밖이라 고치지 않았고 결정을 카드에 올렸어요.
-- AC-12: met, 88/88(`30d4e89864`). 처음 실행에서 `state_folder_literal_scan`이 테스트의 상태 폴더 이름 3곳을 잡아 resolver를 쓰게 고쳤어요.
+- 의심스러우면 남겨요(REQ-2, REQ-7): 링크와 특수 파일, 받아들이지 않은 설치·빌드 폴더 안의 파일, 읽지 못한 `target/`, 원본 쪽 경로에 링크가 있는 `.env` 비교, 보지 않기로 표시한(`assume-unchanged`·`skip-worktree`) 추적 파일이 디스크에 있는 워크트리는 남아요. 형제 패키지의 잠금 파일과 위쪽 폴더의 `package.json`은 더는 근거가 아니에요.
+- 적용이 계획의 head와 브랜치, 파일 목록을 기록 이동 전, 이동 뒤, 설치 폴더 삭제 뒤에 다시 읽어요(REQ-3). 설치 폴더를 다시 걷다 시간이 다하면 `budget_spent`예요.
+- 삭제와 이동은 중간에 링크가 있으면 거절해요. 빈 기록 폴더도 옮겨지고, 밖에 다른 이름(하드 링크)이 있는 원본은 복사해서 권한을 건드리지 않고, 옮기는 사이 바뀐 원본은 남겨요.
+- `docs/` 기록과 응답에 더한 키는 삭제 판정과 랜딩에만 붙어요(REQ-12).
+- 대기열 응답은 워크트리마다 가장 새 결과만 세고, 쉼표가 든 경로를 한 경로로 보여 주고, 재시도가 지운 것도 `writes`에 반영해요(REQ-10). 지운 브랜치의 커밋은 git이 실제로 지웠다고 답한 값이에요(REQ-11).
+
+독립 사전 리뷰 뒤에 더 고친 것:
+
+- 설치 폴더를 지운 뒤의 재확인이 처음 확인과 같은 범위예요(REQ-3). 건너뛰는 폴더 없이 카드 예약·중첩, 브랜치 예약, 파일, 계획 뒤 이동, 숨긴 변경을 다시 읽고, 지운 폴더가 다시 생겨 있으면 남겨요.
+- 보지 않기로 표시한 추적 파일은 "찾을 수 없음"일 때만 없는 것으로 봐요. 읽지 못한 경로와 UTF-8이 아닌 이름은 남겨요(REQ-2).
+- 기록의 목적지를 링크까지 풀었을 때 지울 워크트리 안이거나 풀 수 없으면 이동을 거절해요(REQ-4).
+- 적용이 거절한 워크트리도 대기열 응답에 이유 단어가 붙어요(REQ-10).
+- 보존 테스트가 링크 값과 링크 대상의 바이트를 함께 비교하고, 바깥 파일은 내용으로 확인해요(AC-11).
+- `check-affected-<12hex>`와 `.run-<n>`을 cargo 표식이 있어도 기록으로 보는 것은 통째 삭제를 판단할 때(삭제 미리보기와 랜딩)만이에요. 기본 GC와 스윕은 `target/`을 예전처럼 읽어요(REQ-12).
+- 랜딩 정리는 `CACHEDIR.TAG`가 있는 `target/` 하위 폴더 바로 아래에 cargo가 만들지 않는 항목이 있으면 워크트리를 남겨요(REQ-2). `.cargo-lock`까지 함께 있는 폴더도 같은 검사를 거쳐요. `.cargo-lock`만 있는 프로필 폴더(예: `target/debug`)는 보지 않아요.
+
+관련 테스트(lib의 GC·브랜치·정리·최적화 모듈, 랜딩 정리·증거·삭제 확인·node 정리·카드 정리 대기열·브랜치 GC·워크트리 삭제 통합 테스트, `land_queue_`): 343/343 통과.
+
+확인(각 AC의 verify 명령을 적힌 그대로, 한 자리에서 차례로 실행, 모두 exit 0):
+
+- AC-1 5/5, AC-2 10/10, AC-3 42/42, AC-4 52/52, AC-5 3/3, AC-6 12/12, AC-7 1/1, AC-8 4/4, AC-9 2/2, AC-10 205/205, AC-11 7/7, AC-12 88/88, AC-14 26/26: met.
+- AC-6의 처음 verify 명령은 `secret_name` 필터라 랜딩 쪽이 빠져서 `_env_`·`_pem_` 필터를 더한 명령이에요.
+- AC-10: `tests/card_cleanup_outbox_cli.rs`의 `git` 헬퍼에서 픽스처 커밋 날짜를 고정했어요(사용자 결정 2027-01-01, Plan 2). 단언은 바꾸지 않았어요.
 - AC-13: not_run. 설치 뒤 리더 측정.
-- 카드 체크(`check affected --card`)와 clippy: not_run(사용자 결정 2027-01-01 17:56, 묶음마다 한 번).
+- `cargo clippy --lib --tests -- -D warnings` exit 0, 포맷 검사 exit 0. 이 SPEC의 앞선 커밋에 남아 있던 clippy 오류 2개(`recheck_entry`의 인자 수, 테스트 헬퍼의 lifetime)도 여기서 고쳤어요.
+- 카드 체크(`check affected --card`): not_run(사용자 결정 2027-01-01 17:56, 묶음마다 한 번).
 
-가드 뮤턴트: m1~m7은 이전 head에서 모두 빨강을 봤어요(노트 16252). m8~m12·m14는 `a3bc31b0e0`에서 빨강이었어요. m13·m15는 처음에 살아남아 테스트 2개를 더한 뒤 `b7655d6b37`에서 빨강이었어요. 각 뮤턴트는 `git show HEAD:`로 되돌렸고 작업 트리가 깨끗했어요.
+알려진 한계:
 
-남은 일: 문서 카드(Plan 10), AC-10 결정, AC-13 측정.
+- 읽지 못한 프로세스는 지금처럼 건너뛰어요. 그 프로세스가 워크트리 안에서 일해도 보이지 않아요.
+- 마지막 재확인과 `remove_dir_all`·`git worktree remove` 사이에는 틈이 남아요.
+- 이동 뒤 재확인이 거절하면 이미 옮긴 기록은 기록 폴더에 남아요.
+- 보지 않기로 표시한 추적 파일이 디스크에 있으면 내용이 같아도 워크트리가 남아요.
+- 설치 폴더는 지금처럼 항목 수와 가장 새 수정 시각만 비교해요(SPEC-20261214 REQ-9).
+- 정리 대기열 파일을 다시 읽지 못했을 때의 기존 동작은 이 SPEC 범위 밖이에요.
+- 낯선 파일 검사는 표식 폴더 바로 아래만 봐요. 프로필 폴더 안과 더 깊은 곳에 둔 기록은 가려내지 못해요.
+- 낯선 파일 검사는 랜딩 정리에만 있어요. 스윕의 빌드 정리는 예전처럼 cargo 폴더를 지우므로, 랜딩에서 남긴 파일도 나중에 스윕이 지울 수 있어요. 삭제 미리보기도 예전 그대로예요.
+- 위 목록에 없는 이름을 쓰는 도구의 `--target-dir` 폴더는 의심으로 보고 워크트리를 남겨요.
+- `target/notes/` 아래에 설치·빌드 폴더 이름의 하위 폴더가 있으면 워크트리를 남기지 않고 그 안의 파일을 기록으로 옮겨요.
+- 통째로 무시된 상위 폴더 아래의 설치 폴더(예: `scratch/web/node_modules`)는 찾지 못해서 워크트리가 남아요.
+- 적용 중에 조상 검사(`merge-base`)가 실패하면 버릴 파일 표만 꺼지고, 계획 뒤에 건 워크트리 잠금은 재확인이 읽지 않아요. 커밋은 브랜치에 남고, 잠긴 워크트리는 git이 제거를 거절해요.
+- `target/` 바로 아래의 `.env`는 원본과 같아도 남아요.
+- 브랜치 tip을 읽는 것과 지우는 것은 원자적이지 않고, git 출력에서 지운 커밋을 읽지 못하면 계획의 tip을 적어요.
+- 목적지 확인과 이동 사이에 목적지나 원본을 바꿔치기하는 경합은 막지 못해요.
+- 원본 쪽 경로의 링크 검사와 계획 뒤 이동 재확인은 모든 모드에 걸려요. 지우는 일을 줄이기만 해요.
+
+이번 변경 전부터 있던 동작:
+
+- `docs/` 아래의 `.log` 파일은 `.log` 규칙에 먼저 걸려 기록으로 옮기지 않고 지워요(Risks의 `*.log` 규칙).
+- `git worktree list --porcelain`을 `-z` 없이 읽고, `target`의 `lstat` 실패를 빈 폴더로 읽어요.
+- 스윕의 `trim`은 FIFO로 바뀐 항목도 지워요.
+- 원본과 바이트를 비교하거나 이동을 확인할 때 파일 전체를 메모리에 읽어요.
+
+- 이미 있는 기록 폴더에 이름이 겹치지 않으면 합쳐요. 이것을 거절하려면 승인된 SPEC-20261204 REQ-3(중단된 이동은 다시 미리보기로 이어 감)을 개정해야 해서 사용자 답을 기다려요. 답이 오기 전에는 바꾸지 않아요.
+
+가드 뮤턴트(가드를 하나씩 지우고 테스트를 실행, 끝나면 `git show HEAD:`로 되돌려 작업 트리가 깨끗한 것을 확인). 아래 첫 묶음은 head `3058ce5f48`에서 돌렸고, 이번에 줄이 바뀐 처음 두 개는 `43105efef5`에서 다시 돌렸어요:
+
+- `guard-mutant: worktree_gc::tests::a_head_or_branch_that_moved_after_the_plan_refuses | moved_since_plan call before the first write | exit 100`
+- `guard-mutant: worktree_gc::tests::what_appears_during_the_moves_keeps_the_worktree | re-check after the record moves | exit 100`
+- `guard-mutant: worktree_gc::tests::a_parent_turned_into_a_link_deletes_and_moves_nothing_outside | link check before an install delete | exit 100`
+- `guard-mutant: worktree_gc::tests::a_parent_turned_into_a_link_deletes_and_moves_nothing_outside | link check before a record move | exit 100`
+- `guard-mutant: worktree_gc::tests::an_unreadable_target_is_kept | unreadable target entry | exit 100`
+- `guard-mutant: worktree_gc::tests::a_backslash_name_matches_no_rule | Windows-only separator conversion | exit 100`
+- `guard-mutant: worktree_gc::tests::an_empty_record_folder_arrives | empty record folder creation | exit 100`
+- `guard-mutant: worktree_gc::tests::a_hard_linked_source_keeps_its_mode_outside | copy for a hard-linked source | exit 100`
+- `guard-mutant: worktree_gc::tests::the_default_pace_takes_no_docs_record | removal-judgement condition on docs records (lib) | exit 100`
+- `guard-mutant: worktree_gc::tests::a_spent_re_walk_answers_budget_spent | budget_spent answer of the install re-walk | exit 100`
+- `guard-mutant: branch_gc::tests::a_deleted_branch_answers_the_commit_git_deleted | deleted commit read from git branch -d | exit 100`
+- `guard-mutant: install_rule_a_sibling_lock_accepts_no_install | lock file directly in the folder | exit 100`
+- `guard-mutant: install_rule_a_package_json_above_accepts_no_build_output | package.json directly beside a build output | exit 100`
+- `guard-mutant: install_rule_a_refused_build_output_with_only_logs_keeps_the_worktree | keeping files of a refused install folder | exit 100`
+- `guard-mutant: rules_guard_a_hidden_tracked_change_keeps_a_leftover_worktree | hidden tracked change check | exit 100`
+- `guard-mutant: rules_guard_a_verdict_keeps_a_docs_file | removal-judgement condition on docs records (verdict) | exit 100`
+- `guard-mutant: rules_kept_a_link_in_a_lane_folder | non-regular file gate in a lane folder | exit 100`
+- `guard-mutant: rules_kept_an_env_whose_primary_folder_is_a_link | link check on the primary side of the copy test | exit 100`
+- `guard-mutant: card_land_queue_cli::land_queue_names_kept_only_the_newest_result | status filter after the newest row | exit 100`
+- `guard-mutant: card_land_queue_cli::land_queue_names_kept_a_path_with_a_comma_whole | JSON list of the kept paths | exit 100`
+- `guard-mutant: card_land_queue_cli::land_queue_retries_a_pending_cleanup_and_names_the_kept_reason | retry removal counted as a write | exit 100`
+
+이번 수정의 가드(head `1dc6154dd5`. `rules_kept_a_stray_file_in_a_tagged_build_folder`를 쓰는 네 개와 `receipt split of the stray check`는 테스트를 고친 `43105efef5`에서 돌렸어요):
+
+- `guard-mutant: rules_removed_a_run_folder_with_a_cachedir_tag_is_moved | receipt split of the removal plan | exit 100`
+- `guard-mutant: rules_kept_a_stray_file_in_a_tagged_build_folder | removal-only condition on the receipt split | exit 100`
+- `guard-mutant: rules_kept_a_stray_file_in_a_tagged_build_folder | stray check of the landing plan | exit 100`
+- `guard-mutant: rules_kept_a_stray_file_in_a_tagged_build_folder | landing-only condition on the stray check | exit 100`
+- `guard-mutant: worktree_gc::tests::what_appears_during_an_install_delete_keeps_the_worktree | stray check of the apply re-check | exit 100`
+- `guard-mutant: worktree_gc::tests::what_appears_during_an_install_delete_keeps_the_worktree | whole re-check after the install delete | exit 100`
+- `guard-mutant: worktree_gc::tests::what_appears_during_an_install_delete_keeps_the_worktree | no folder skipped after the install delete | exit 100`
+- `guard-mutant: worktree_gc::tests::a_hidden_file_that_cannot_be_seen_is_not_absent | a name that is no UTF-8 keeps | exit 100`
+- `guard-mutant: worktree_gc::tests::a_hidden_file_that_cannot_be_seen_is_not_absent | only not-found reads as absent | exit 100`
+- `guard-mutant: worktree_gc::tests::a_destination_that_leads_into_the_worktree_is_refused | resolved destination inside the worktree | exit 100`
+- `guard-mutant: card_land_queue_cli::land_queue_names_kept_an_apply_refusal | reason word of an apply refusal | exit 100`
+- `guard-mutant: rules_removed_a_run_folder_with_a_cachedir_tag_is_moved | receipt split of the stray check | exit 100`
+- `guard-mutant: rules_removed_a_run_folder_with_a_cachedir_tag_is_moved | receipt split of the apply re-check | exit 100`
+
+남은 일: 문서 카드(Plan 10), AC-13 측정.

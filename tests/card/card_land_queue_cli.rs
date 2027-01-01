@@ -954,7 +954,7 @@ fn pending_cleanup(w: &World, name: &str) -> (std::path::PathBuf, String) {
 }
 
 /// The entry of `card_id` in the retry answer of the queue's cleanup block.
-fn retried_entry<'a>(r: &'a Value, id: i64) -> &'a Value {
+fn retried_entry(r: &Value, id: i64) -> &Value {
     r["cleanup"]["retried"]["requests"]
         .as_array()
         .and_then(|list| list.iter().rev().find(|e| e["card_id"] == json!(id)))
@@ -1007,6 +1007,7 @@ fn land_queue_retries_a_pending_cleanup_and_names_the_kept_reason() {
     let counts = r["cleanup"]["counts"].as_object().expect("counts");
     assert_eq!(counts.get("process_in_use"), Some(&json!(1)), "{r}");
     assert_eq!(r["cleanup"]["retried"]["sweep_runs"], json!(0), "{r}");
+    assert_eq!(r["writes"], json!(false), "nothing was removed yet: {r}");
     let entry = retried_entry(&r, id);
     assert_eq!(entry["status"], json!("pending"), "{r}");
     assert!(entry["cleanup"]["sweep"].is_null(), "the retry swept: {r}");
@@ -1032,6 +1033,7 @@ fn land_queue_retries_a_pending_cleanup_and_names_the_kept_reason() {
         "the branch stayed: {r3}"
     );
     assert_eq!(r3["cleanup"]["retried"]["sweep_runs"], json!(0), "{r3}");
+    assert_eq!(r3["writes"], json!(true), "the retry removed: {r3}");
 }
 
 /// AC-8 (REQ-10): the queue counts the kept worktrees per reason, names the blocking paths,
@@ -1083,4 +1085,88 @@ fn land_queue_names_kept_worktrees_by_reason_with_capped_rows() {
             "{r2}"
         );
     }
+}
+
+/// REQ-10: a later result of the same worktree replaces the earlier one, whatever its status.
+#[test]
+fn land_queue_names_kept_only_the_newest_result() {
+    let w = World::new();
+    fs::write(w.project.join(".git/info/exclude"), "blockers.md\n").unwrap();
+    let (wt, _) = pending_cleanup(&w, "kept-then-gone");
+    fs::write(wt.join("blockers.md"), "keep\n").unwrap();
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert_eq!(r["cleanup"]["total"], json!(1), "{r}");
+
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    let added = conn
+        .execute(
+            "INSERT INTO event(event_key, at, actor, card_id, kind, payload) \
+             SELECT event_key || '-later', at + 1, actor, card_id, kind, \
+             json_set(payload, '$.status', 'removed') FROM event \
+             WHERE kind = 'cleanup.step' AND json_extract(payload, '$.kind') = 'worktree' \
+             ORDER BY event_id DESC LIMIT 1",
+            [],
+        )
+        .expect("a later step");
+    assert_eq!(added, 1);
+    let p = answer(&w.card_with(
+        Some(S_LEAD),
+        &["land-queue", "--by", "leader", "--preflight"],
+        None,
+    ));
+    assert_eq!(p["cleanup"]["total"], json!(0), "{p}");
+}
+
+/// REQ-10: a blocking path that holds `, ` is one path.
+#[test]
+fn land_queue_names_kept_a_path_with_a_comma_whole() {
+    let w = World::new();
+    fs::write(w.project.join(".git/info/exclude"), "memo*\n").unwrap();
+    let (wt, _) = pending_cleanup(&w, "kept-comma");
+    fs::write(wt.join("memo, draft.md"), "keep\n").unwrap();
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert_eq!(
+        r["cleanup"]["rows"][0]["blocked"],
+        json!(["memo, draft.md"]),
+        "{r}"
+    );
+}
+
+/// REQ-10: a worktree the apply itself refuses is counted under a reason word. The plan sees a
+/// clean worktree; `git worktree remove` refuses one with an initialized submodule.
+#[test]
+fn land_queue_names_kept_an_apply_refusal() {
+    let w = World::new();
+    let module = w.home.path().join("module");
+    fs::create_dir_all(&module).unwrap();
+    git(&module, &["init", "-q", "-b", "main"]);
+    git(&module, &["commit", "-q", "--allow-empty", "-m", "module"]);
+    let (wt, branch) = pending_cleanup(&w, "kept-submodule");
+    git(
+        &wt,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            module.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(&wt, &["commit", "-q", "-m", "a submodule"]);
+    git(
+        &w.project,
+        &[
+            "update-ref",
+            "refs/heads/integ",
+            &format!("refs/heads/{branch}"),
+        ],
+    );
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert_eq!(r["cleanup"]["counts"]["remove_refused"], json!(1), "{r}");
+    assert!(wt.join("sub").is_dir(), "{r}");
 }
