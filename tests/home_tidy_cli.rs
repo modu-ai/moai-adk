@@ -396,7 +396,9 @@ fn inventory_lists_every_entry_with_class_size_newest_and_reason() {
     assert_eq!(got, want, "every top-level entry, no more, no fewer");
     for e in inv["entries"].as_array().unwrap() {
         assert!(e["class"].is_string(), "{e}");
-        assert!(e["bytes"].is_u64(), "{e}");
+        // A size is a number only when it was measured; an unmeasured one is empty, never 0.
+        assert_eq!(e["bytes"].is_u64(), e["measured"] == true, "{e}");
+        assert_eq!(e["bytes"].is_null(), e["measured"] == false, "{e}");
         assert!(e["newest"].is_u64(), "{e}");
         assert!(!text(&e["reason"]).is_empty(), "{e}");
     }
@@ -467,7 +469,11 @@ fn inventory_walk_over_the_entry_limit_keeps_its_group_with_over_limit() {
     let e = entry(&inv, "reports");
     assert_eq!(e["over_limit"], true, "{e}");
     assert!(text(&e["reason"]).contains("over_limit"), "{e}");
-    assert!(e["bytes"].as_u64().unwrap() < 1200, "size seen so far: {e}");
+    assert!(e["bytes"].is_null(), "a stopped walk has no size: {e}");
+    assert!(
+        e["seen_bytes"].as_u64().unwrap() < 1200,
+        "size seen so far: {e}"
+    );
     let full = inventory(&fx, &[]);
     assert_eq!(entry(&full, "reports")["bytes"], 1200);
     assert_ne!(entry(&full, "reports")["over_limit"], true);
@@ -509,8 +515,20 @@ fn inventory_a_link_below_a_top_level_folder_is_never_followed() {
     // (SPEC-20261204-update-progress-tidy REQ-3): nothing below the top level is read at
     // all, so the link and the folder behind it add neither bytes nor files.
     let e = entry(&inv, "releases");
-    assert_eq!(e["bytes"], 0, "releases counted below its top level: {e}");
+    assert_eq!(
+        e["seen_bytes"], 0,
+        "releases counted below its top level: {e}"
+    );
+    assert!(e["bytes"].is_null(), "an unread folder has no size: {e}");
     assert_eq!(e["files"], 0, "releases counted a file behind a link: {e}");
+    // The full measure reads `v1/bin` and still follows neither link.
+    let full = inventory(&fx, &["--measure"]);
+    let e = entry(&full, "releases");
+    assert_eq!(
+        (e["bytes"].as_u64(), e["files"].as_u64()),
+        (Some(200), Some(1)),
+        "{e}"
+    );
     // The kind row counts the one report that is a file, not the links beside it.
     assert_eq!(kind(&inv, "reports").unwrap()["count"], 1, "{inv}");
     assert_eq!(kind(&inv, "reports").unwrap()["bytes"], 100, "{inv}");
@@ -1045,6 +1063,322 @@ fn memory_an_index_over_the_read_limit_is_reported_with_a_reason() {
     assert!(text(&r["reason"]).contains("over_limit"), "{r}");
 }
 
+// ------------------------------------------- purpose, size, measure, reports
+
+#[test]
+fn inventory_says_what_each_entry_is_for_and_when_it_changed() {
+    let fx = fixture();
+    let inv = inventory(&fx, &[]);
+    let layout = &entry(&inv, "reports")["layout"];
+    assert_eq!(layout["in_table"], true, "{layout}");
+    assert_eq!(layout["class"], "user_data", "{layout}");
+    assert_eq!(layout["rule"], "user_data_keep", "{layout}");
+    assert!(!text(&layout["why"]).is_empty(), "{layout}");
+    assert_eq!(
+        entry(&inv, "mystery")["layout"],
+        serde_json::json!({"in_table": false})
+    );
+    for e in inv["entries"].as_array().unwrap() {
+        let newest = e["newest"].as_u64().unwrap();
+        assert_eq!(
+            text(&e["newest_date"]),
+            moai_cli::hygiene::utc_date(newest),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn inventory_a_folder_read_only_at_its_top_level_is_not_measured_instead_of_zero() {
+    let fx = fixture();
+    let inv = inventory(&fx, &[]);
+    // `releases/v1/bin` is below the top level, which the plain run never reads.
+    let e = entry(&inv, "releases");
+    assert_eq!(e["measured"], false, "{e}");
+    assert!(e["bytes"].is_null(), "{e}");
+    assert_eq!(e["seen_bytes"], 0, "{e}");
+    // A folder with files only is read whole, so its size is a measured one.
+    let e = entry(&inv, "handoffs");
+    assert_eq!(
+        (e["measured"].as_bool(), e["bytes"].as_u64()),
+        (Some(true), Some(512))
+    );
+    // A secret folder is not entered: no size, and nothing seen to report.
+    let e = entry(&inv, "secrets");
+    assert!(e["bytes"].is_null() && e.get("seen_bytes").is_none(), "{e}");
+    // The kind row of a folder not read whole carries no size and no count either.
+    let row = kind(&inv, "worktrees").unwrap();
+    assert_eq!(row["measured"], false, "{row}");
+    assert!(row["bytes"].is_null() && row["count"].is_null(), "{row}");
+    assert!(
+        row["seen_bytes"].is_u64() && row["seen_count"].is_u64(),
+        "{row}"
+    );
+    let row = kind(&inv, "reports").unwrap();
+    assert_eq!(
+        (row["measured"].as_bool(), row["bytes"].as_u64()),
+        (Some(true), Some(4096))
+    );
+    assert!(
+        inv["next"].to_string().contains("--measure"),
+        "{}",
+        inv["next"]
+    );
+}
+
+#[test]
+fn inventory_measure_sums_every_subfolder() {
+    let fx = fixture();
+    let inv = inventory(&fx, &["--measure"]);
+    for (name, bytes) in [
+        ("releases", 800),
+        ("worktrees", 300),
+        ("build", 900),
+        ("claude-profiles", 64),
+        ("evidence", 700),
+        ("run", 10),
+    ] {
+        let e = entry(&inv, name);
+        assert_eq!(
+            (e["measured"].as_bool(), e["bytes"].as_u64()),
+            (Some(true), Some(bytes)),
+            "{name}: {e}"
+        );
+    }
+    let row = kind(&inv, "worktrees").unwrap();
+    assert_eq!(
+        (row["count"].as_u64(), row["bytes"].as_u64()),
+        (Some(1), Some(300))
+    );
+}
+
+#[test]
+fn inventory_measure_out_of_time_leaves_folders_unmeasured_not_zero() {
+    let fx = fixture();
+    let inv = inventory(&fx, &["--measure", "--time-limit-secs", "0"]);
+    for name in [
+        "reports",
+        "evidence",
+        "releases",
+        "worktrees",
+        "build",
+        "claude-profiles",
+    ] {
+        let e = entry(&inv, name);
+        assert_eq!(e["measured"], false, "{name}: {e}");
+        assert!(e["bytes"].is_null(), "{name}: {e}");
+        assert_eq!(e["over_limit"], true, "{name}: {e}");
+    }
+    assert_eq!(inv["reports_check"]["measured"], false, "{inv}");
+    assert!(
+        inv["next"].to_string().contains("--time-limit-secs"),
+        "{}",
+        inv["next"]
+    );
+}
+
+/// A home whose only entry is `reports`, with `files` of the given sizes below it.
+fn reports_home(files: &[(&str, usize)]) -> Fx {
+    let tmp = TempDir::new().unwrap();
+    let home = fs::canonicalize(tmp.path()).unwrap().join("home");
+    let moai = home.join(MOAI);
+    for (name, bytes) in files {
+        put(&moai.join("reports").join(name), *bytes);
+    }
+    Fx {
+        _tmp: tmp,
+        home,
+        moai,
+    }
+}
+
+#[test]
+fn inventory_counts_the_reports_files_that_do_not_belong_with_example_paths() {
+    let fx = reports_home(&[
+        ("loose.md", 10),
+        ("loose.py", 10),
+        ("p/notes.md", 10),
+        ("p/shot.png", 10),
+        ("p/run.sh", 10),
+        ("p/tool.rs", 10),
+        ("p/deploy.pem", 10),
+        ("p/secrets/token", 10),
+        ("p/big.jsonl", 2000),
+        ("p/small.log", 10),
+    ]);
+    let inv = inventory(&fx, &["--threshold", "logs.file_mib=0.001"]);
+    let check = &inv["reports_check"];
+    for (group, want) in [
+        (
+            "code",
+            vec!["reports/loose.py", "reports/p/run.sh", "reports/p/tool.rs"],
+        ),
+        (
+            "key_like",
+            vec!["reports/p/deploy.pem", "reports/p/secrets"],
+        ),
+        ("large_log", vec!["reports/p/big.jsonl"]),
+        (
+            "outside_project",
+            vec!["reports/loose.md", "reports/loose.py"],
+        ),
+    ] {
+        assert_eq!(
+            check[group]["count"].as_u64(),
+            Some(want.len() as u64),
+            "{group}: {check}"
+        );
+        assert_eq!(
+            check[group]["examples"],
+            serde_json::json!(want),
+            "{group}: {check}"
+        );
+    }
+    // The secret folder was not entered, so neither the folder nor the check is a whole reading.
+    assert_eq!(check["measured"], false, "{check}");
+    assert!(entry(&inv, "reports")["bytes"].is_null(), "{inv}");
+    let next = inv["next"].to_string();
+    assert!(next.contains("reports-move-plan"), "{next}");
+}
+
+#[test]
+fn inventory_reports_check_gives_five_examples_and_is_absent_without_reports() {
+    let names: Vec<String> = (1..=7).map(|n| format!("p/s{n}.sh")).collect();
+    let files: Vec<(&str, usize)> = names.iter().map(|n| (n.as_str(), 1)).collect();
+    let fx = reports_home(&files);
+    let inv = inventory(&fx, &[]);
+    let check = &inv["reports_check"];
+    assert_eq!(check["measured"], true, "{check}");
+    assert_eq!(check["code"]["count"], 7, "{check}");
+    assert_eq!(
+        check["code"]["examples"].as_array().unwrap().len(),
+        5,
+        "{check}"
+    );
+    assert_eq!(check["key_like"]["count"], 0, "{check}");
+    let none = retired_tool_home();
+    let inv = inventory(&none, &[]);
+    assert!(inv["reports_check"].is_null(), "{inv}");
+}
+
+/// The vault and every secret folder below a walked folder are never entered: listing one would
+/// kill the process.
+#[cfg(target_os = "macos")]
+#[test]
+fn inventory_enters_no_secret_folder_and_not_the_vault() {
+    use std::os::unix::process::ExitStatusExt;
+    let fx = fixture();
+    fs::set_permissions(fx.moai.join("secrets"), fs::Permissions::from_mode(0o755)).unwrap();
+    for file in [
+        "vault/entry",
+        "secrets/token",
+        "reports/projA/secrets/token",
+        "releases/v1/credentials-old/token",
+        "build/b1/vault/entry",
+    ] {
+        put(&fx.moai.join(file), 8);
+    }
+    let top: Vec<PathBuf> = ["vault", "secrets"]
+        .iter()
+        .map(|n| fx.moai.join(n))
+        .collect();
+    let mut every = top.clone();
+    every.extend(
+        [
+            "reports/projA/secrets",
+            "releases/v1/credentials-old",
+            "build/b1/vault",
+        ]
+        .iter()
+        .map(|n| fx.moai.join(n)),
+    );
+    for p in &every {
+        let out = killed_on_open(&every, "/bin/ls", &[p.to_str().unwrap()]);
+        assert_eq!(out.status.signal(), Some(9), "{}: {out:?}", p.display());
+    }
+    let home = fx.home.to_str().unwrap();
+    for (denied, args) in [
+        (&every, vec!["tidy-inventory", home]),
+        (&every, vec!["tidy-inventory", home, "--measure"]),
+        (&top, vec!["tidy-plan", home]),
+    ] {
+        let out = killed_on_open(denied, BIN, &args);
+        assert!(
+            out.status.success(),
+            "{args:?} was stopped (signal {:?}): {}",
+            out.status.signal(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let inv = inventory(&fx, &["--measure"]);
+    let e = entry(&inv, "vault");
+    assert_eq!(e["class"], "protected", "{e}");
+    assert!(e["bytes"].is_null() && e.get("files").is_none(), "{e}");
+    let e = entry(&inv, "releases");
+    assert!(e["bytes"].is_null(), "a part was not entered: {e}");
+}
+
+/// Sets one fixed time on `p` and everything under it (children first).
+fn stamp_tree(p: &Path, t: SystemTime) {
+    if p.is_dir() {
+        for e in fs::read_dir(p).unwrap() {
+            stamp_tree(&e.unwrap().path(), t);
+        }
+    }
+    set_mtime(p, t);
+}
+
+/// The candidates and the digest of `tidy-plan` are pinned for one home with fixed times: what
+/// the inventory learns to measure or to skip never reaches the plan the delete command uses.
+#[test]
+fn plan_candidates_and_digest_do_not_follow_the_inventory_measure() {
+    const THEN: u64 = 1_577_836_800;
+    let tmp = TempDir::new().unwrap();
+    let home = fs::canonicalize(tmp.path()).unwrap().join("home");
+    let moai = home.join(MOAI);
+    put(&moai.join("reports/p/a.md"), 100);
+    put(&moai.join("reports/p/secrets/token"), 8);
+    put(&moai.join("cache/top"), 50);
+    put(&moai.join("cache/v1/bin"), 800);
+    put(&moai.join("vault/entry"), 8);
+    fs::create_dir_all(moai.join("rescue")).unwrap();
+    stamp_tree(&moai, SystemTime::UNIX_EPOCH + Duration::from_secs(THEN));
+    let fx = Fx {
+        _tmp: tmp,
+        home,
+        moai,
+    };
+    let p = plan(&fx, &["--threshold", "reports.max_files=0"]);
+    let want = [
+        ("cache", "archive", "retired_tool_archive", 50),
+        ("rescue", "delete", "retired_tool_empty", 0),
+        ("reports/p/a.md", "archive", "reports_age", 100),
+        ("reports/p/secrets/token", "archive", "reports_age", 8),
+    ];
+    let got: Vec<(&str, &str, &str, u64)> = p["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["action"] != "keep")
+        .map(|i| {
+            (
+                text(&i["path"]),
+                text(&i["action"]),
+                text(&i["rule"]),
+                i["bytes"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(got, want);
+    let lines: String = want
+        .iter()
+        .map(|(path, action, rule, bytes)| format!("{path}\t{action}\t{rule}\t{bytes}\t{THEN}\n"))
+        .collect();
+    assert_eq!(text(&p["digest"]), moai_cli::digest(lines.as_bytes()));
+    let refused = run(&["tidy-plan", fx.home.to_str().unwrap(), "--measure"]);
+    assert!(!refused.ok, "tidy-plan takes no --measure");
+}
+
 // ----------------------------------------------------------------- readonly_
 
 /// Path, kind, length, mode, mtime and link target of every entry under `p`, never opened.
@@ -1112,17 +1446,20 @@ fn readonly_both_operations_leave_the_home_the_memory_index_and_the_path_command
     }
     let path = common::git::path_env_with(&[&bin]);
     let before = snap(&fx.home);
-    for op in ["tidy-inventory", "tidy-plan"] {
-        let out = run_with(
-            Some(Path::new(&path)),
-            &[
-                op,
-                fx.home.to_str().unwrap(),
-                "--memory-index",
-                idx.to_str().unwrap(),
-            ],
-        );
-        assert!(out.ok, "{op}: {} {}", out.stdout, out.stderr);
+    for (op, extra) in [
+        ("tidy-inventory", None),
+        ("tidy-inventory", Some("--measure")),
+        ("tidy-plan", None),
+    ] {
+        let mut args = vec![
+            op,
+            fx.home.to_str().unwrap(),
+            "--memory-index",
+            idx.to_str().unwrap(),
+        ];
+        args.extend(extra);
+        let out = run_with(Some(Path::new(&path)), &args);
+        assert!(out.ok, "{op} {extra:?}: {} {}", out.stdout, out.stderr);
     }
     assert_eq!(snap(&fx.home), before, "nothing in the home changed");
     let calls = fs::read_to_string(&log).unwrap_or_default();
@@ -1152,6 +1489,8 @@ fn help_the_operations_say_they_write_nothing() {
             out.stdout
         );
     }
+    let out = run(&["tidy-inventory", "--help"]);
+    assert!(out.stdout.contains("--measure"), "{}", out.stdout);
 }
 
 #[test]
