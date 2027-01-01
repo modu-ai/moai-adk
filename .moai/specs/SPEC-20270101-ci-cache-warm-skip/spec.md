@@ -1,9 +1,10 @@
 ---
 id: SPEC-20270101-ci-cache-warm-skip
 title: "cache-warm은 캐시가 정확히 적중하면 컴파일하지 않아요"
-status: draft
+status: approved
 revision: 2
 created: 2027-01-01
+approval: {by: user, at: 2027-01-01, basis: "2027-01-01 사용자 선택, 리더 채팅", digest: "sha256:499f232ebe75bd2c7cbc98ce26a2343d5a9de04f01cc2199152c26a0155fee84"}
 ---
 
 # cache-warm은 캐시가 정확히 적중하면 컴파일하지 않아요
@@ -75,3 +76,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-1 | job과 예약은 남기고 컴파일 단계만 건너뛰어요. | 키가 정확히 같으면 `save.ts`가 저장하지 않아 컴파일 산출물이 남지 않아요(`Swatinem/rust-cache` `d1527c8f67`, `src/restore.ts`·`src/save.ts`, 2027-01-01 21:54 KST에 읽음, sha256 `d96cec28…`·`0dfac139…`). 예약을 없애면 잠금 파일이 바뀐 뒤 캐시가 갱신되지 않아요. | `if:` 아홉 줄을 지워요 |
 | D-2 | 조건은 `!= 'true'`예요. | 액션의 `cache-hit`은 키가 완전히 같을 때만 `true`이고 미스·부분 복원·오류는 `false`예요(`src/restore.ts`의 `setCacheHitOutput`). 값이 없거나 이상하면 컴파일하는 쪽이 안전해요. | 조건을 바꿔요 |
 | D-3 | `SPEC-20261214-ci-build-cache` REQ-4와 `SPEC-20261217-ci-speed` REQ-3의 “컴파일한다”를 “적중하지 않으면 컴파일한다”로 좁혀요. | 두 요구의 목적은 캐시를 채우는 것이고, 적중한 실행은 채우지 않아요. 키에는 워크스페이스 `Cargo.toml`·`Cargo.lock`·toolchain 파일·`CARGO*`·`RUST*`·`CC*` 환경이 들어가요(`src/config.ts`, sha256 `69ec5531…`). 그중 하나가 바뀌면 키가 달라져 컴파일해요. | D-1의 Undo와 같아요 |
+
+## Interview
+
+- none: 레인은 사용자에게 직접 묻지 않았어요. 범위는 2027-01-01 CI 개선 승인과 리더의 카드 지시에서 왔고, 사용자의 선택은 리더 채팅에서 받은 revision 2 승인이에요(노트 16340, 16342).
