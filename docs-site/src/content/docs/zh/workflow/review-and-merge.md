@@ -3,7 +3,7 @@ title: 评审与合并
 description: READY 笔记之后发生的事 — 对确切头部的独立评审、判定、落地，以及唯一的发布 pull request。
 sidebar:
   order: 6
-source_blob: "a50a7fc55a7601f481ec08c07f02a9e2811a4803"
+source_blob: "383177f3d146d4615dc2bfb4a6e1c13f1dd75be5"
 ---
 
 没有任何东西因为一句话就落地。通道提交 tier 2 变更之后，会发生三件事，每一件都出自和上一件不同的会话（tier 0 或 1 的变更可以直接进入第三步，见下面的“评审层级”）：

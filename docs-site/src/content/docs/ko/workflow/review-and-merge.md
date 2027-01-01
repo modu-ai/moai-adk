@@ -3,7 +3,7 @@ title: 리뷰와 머지
 description: READY 노트 뒤에 일어나는 일 — 정확한 헤드의 독립 리뷰, 판정, 랜딩, 그리고 릴리스 pull request 하나.
 sidebar:
   order: 6
-source_blob: "a50a7fc55a7601f481ec08c07f02a9e2811a4803"
+source_blob: "383177f3d146d4615dc2bfb4a6e1c13f1dd75be5"
 ---
 
 아무것도 말 한마디로 랜딩되지 않습니다. 레인이 tier 2 변경을 제출하면 세 가지가 일어나고, 각각 직전과 다른 세션이 합니다(tier 0·1 변경은 바로 세 번째로 갈 수 있습니다. 아래 리뷰 tier 참고):
