@@ -4399,6 +4399,16 @@
       "test_targets": [
         "launcher_glm_key_file"
       ]
+    },
+    {
+      "id": "test-switches",
+      "why": "the switch scan reads every source line that spells a test switch",
+      "added": [
+        "MOAI_TEST_"
+      ],
+      "test_targets": [
+        "test_switch_release_scan"
+      ]
     }
   ]
 }

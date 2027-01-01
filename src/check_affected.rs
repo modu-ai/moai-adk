@@ -228,6 +228,9 @@ struct ScanEntry {
     always: bool,
     rules: Vec<String>,
     scope: Option<Vec<(String, Vec<String>)>>,
+    /// The texts of a `card_links` row: a changed source file with an added line that holds one
+    /// of them takes the row. No scan reads it.
+    added: Vec<String>,
     /// The library tests its `--lib` checks name, and whether one of them runs the whole library.
     lib_tests: BTreeSet<String>,
     lib_whole: bool,
@@ -392,6 +395,7 @@ fn entries_of(scans: &[serde_json::Value]) -> Option<Vec<ScanEntry>> {
             always: scan.get("always").and_then(|a| a.as_bool()) == Some(true),
             rules: strings(scan.get("rules")),
             scope: (!scope.is_empty()).then_some(scope),
+            added: strings(scan.get("added")),
             lib_tests,
             lib_whole,
         });
@@ -1475,12 +1479,6 @@ pub fn select_card_with_registry(
     {
         rust.insert("home_write_scan".to_string());
     }
-    // The switch scan reads every source line that spells a test switch, so an added line that
-    // names one re-runs it (SPEC-20270101-ci-scan-selection REQ-4). The landing's `always` scan
-    // runs it too; this keeps the miss out of the card set.
-    if hunk_literals.contains_key(TEST_SWITCH) && tests.iter().any(|t| t.name == TEST_SWITCH_SCAN) {
-        rust.insert(TEST_SWITCH_SCAN.to_string());
-    }
     // The tests that drive the built binary join whatever the rules above decided
     // (SPEC-20261126-affected-binary-tests REQ-5).
     rust.extend(binary_rules(changed, tests));
@@ -1507,12 +1505,17 @@ pub fn select_card_with_registry(
                     .collect();
                 scans = Scans::Listed(picked.len());
                 rust.extend(picked);
-                // The tests that pin what a changed file does, linked for the card set only; a
-                // row's target that the tree does not hold is left to the table test.
+                // The tests that pin what a changed file does, or what a changed source file's
+                // added lines say, linked for the card set only (SPEC-20270101-ci-scan-selection
+                // REQ-3 to REQ-5); a row's target that the tree does not hold is left to the
+                // table test.
                 rust.extend(
                     links
                         .into_iter()
-                        .filter(|l| l.touched_by(changed))
+                        .filter(|l| {
+                            l.touched_by(changed)
+                                || l.added.iter().any(|m| hunk_literals.contains_key(m))
+                        })
                         .flat_map(|l| l.targets)
                         .filter(|target| tests.iter().any(|t| &t.name == target)),
                 );
@@ -3045,7 +3048,8 @@ pub struct Facts {
     pub added: Vec<String>,
     /// The string literals of the range's added hunk lines, per changed `src/**/*.rs` path, each
     /// at least [`MIN_PINNED_LITERAL`] characters (SPEC-20261217-check-tool-rules REQ-1): the
-    /// wording a test may pin. The key [`TEST_SWITCH`] holds paths instead.
+    /// wording a test may pin. A key that is a `card_links` marker holds paths instead
+    /// (see [`hunk_literals`]).
     pub hunk_literals: BTreeMap<String, BTreeSet<String>>,
     /// `tests/areas.toml` and the state-folder allow list, as the checkout holds them.
     pub areas_text: Option<String>,
@@ -3121,22 +3125,20 @@ pub fn split_range(range: &str) -> Result<(&str, &str)> {
 /// word — from picking tests they do not pin.
 const MIN_PINNED_LITERAL: usize = 12;
 
-/// The prefix of the test switches, and the scan that reads every source line spelling it
-/// (SPEC-20270101-ci-scan-selection REQ-4). The prefix is also the one key of the hunk literals
-/// that is no path: under it stand the changed source files with an added line that spells it.
-const TEST_SWITCH: &str = "MOAI_TEST_";
-const TEST_SWITCH_SCAN: &str = "test_switch_release_scan";
-
 /// The string literals the range's added hunk lines carry, per changed `src/**/*.rs` path, each
 /// at least [`MIN_PINNED_LITERAL`] characters (SPEC-20261217-check-tool-rules REQ-1): the
 /// wording of a message, a key or a printed line that a test may pin. The diff is read once
 /// with no context lines; a side git cannot diff (a binary file) and a non-ASCII path (git
 /// quotes the name) contribute nothing, so such a path is judged by the other rules alone. An
 /// unreadable diff is an empty map, which keeps the selection the path rules' answer (REQ-2).
+///
+/// Each of `markers` (the `added` texts of the scan list's `card_links` rows) that an added line
+/// holds is a key of its own, and under it stand the paths of those lines; no marker is a path.
 fn hunk_literals(
     dir: &Path,
     range: &str,
     changed: &[String],
+    markers: &BTreeSet<String>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let Ok(diff) = git(dir, &["diff", "-U0", "--no-renames", range]) else {
@@ -3154,8 +3156,8 @@ fn hunk_literals(
         } else if line.starts_with("diff --git ") {
             current = None;
         } else if let (Some(rest), Some(path)) = (line.strip_prefix('+'), current) {
-            if rest.contains(TEST_SWITCH) {
-                out.entry(TEST_SWITCH.to_string())
+            for marker in markers.iter().filter(|m| rest.contains(m.as_str())) {
+                out.entry(marker.clone())
                     .or_default()
                     .insert(path.to_string());
             }
@@ -3245,7 +3247,6 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         .filter(|p| dir.join(p).is_file())
         .cloned()
         .collect();
-    let hunk_literals = hunk_literals(dir, &format!("{base}...{head}"), &changed);
     let mut tests = Vec::new();
     let mut moved = Vec::new();
     let mut area_modules = Vec::new();
@@ -3290,6 +3291,14 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
     // (`--test card card_cli::`) is read as the old target `card_cli`.
     let scan_list = read_table(dir, "tools/repo_scans.json", &mut unreadable)
         .map(|text| fold_area_checks(&text, &moved));
+    let markers: BTreeSet<String> = scan_list
+        .as_deref()
+        .and_then(card_link_entries)
+        .into_iter()
+        .flatten()
+        .flat_map(|row| row.added)
+        .collect();
+    let hunk_literals = hunk_literals(dir, &format!("{base}...{head}"), &changed, &markers);
     let registry = changed
         .iter()
         .any(|p| p == crate::gate::SCAN_REGISTRY)

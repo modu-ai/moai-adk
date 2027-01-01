@@ -1388,6 +1388,24 @@ fn every_test_source_exemption_is_needed_and_has_a_reason() {
     }
 }
 
+/// SPEC-20270101-ci-scan-selection REQ-5: the two missed cases the table links stay linked.
+#[test]
+fn card_links_hold_the_two_missed_cases() {
+    let doc = table();
+    let linked = |key: &str, value: &str, target: &str| {
+        doc["card_links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| {
+                strings(&row[key]).iter().any(|v| v == value)
+                    && strings(&row["test_targets"]).iter().any(|t| t == target)
+            })
+    };
+    assert!(linked("added", "MOAI_TEST_", "test_switch_release_scan"));
+    assert!(linked("rules", "src/session.rs", "launcher_glm_key_file"));
+}
+
 #[test]
 fn card_links_rows_are_well_formed() {
     let doc = table();
@@ -1401,8 +1419,10 @@ fn card_links_rows_are_well_formed() {
         assert!(row["id"].is_string(), "a row has no id: {row}");
         let rules = strings(&row["rules"]);
         assert!(
-            !rules.is_empty() || row["scope"].as_array().is_some_and(|a| !a.is_empty()),
-            "{}: neither `rules` nor `scope`",
+            !rules.is_empty()
+                || !strings(&row["added"]).is_empty()
+                || row["scope"].as_array().is_some_and(|a| !a.is_empty()),
+            "{}: none of `rules`, `scope` and `added`",
             id(row)
         );
         for rule in rules {

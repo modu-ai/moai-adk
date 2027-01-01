@@ -149,12 +149,28 @@ fn card_rust(fx: &Fixture) -> std::collections::BTreeSet<String> {
     names(&r["rust_targets"]).into_iter().collect()
 }
 
-/// SPEC-20270101-ci-scan-selection REQ-4: an added `src/` line that names a test switch selects the
-/// switch scan, whether the name is a quoted literal of any length or only a mention; a change that
-/// adds no such line selects what it selected before.
+/// SPEC-20270101-ci-scan-selection REQ-4: an added `src/` line that holds a marker of a
+/// `card_links` row, here the test switch prefix, takes the row, whether the name is a quoted
+/// literal of any length or only a mention; a change that adds no such line selects what it
+/// selected before, and so does a table without the row.
 #[test]
 fn card_set_takes_the_test_switch_scan_when_an_added_line_names_a_switch() {
-    let base = [("tests/test_switch_release_scan.rs", "fn main() {}\n")];
+    let table = format!(
+        "{},\"card_links\":[{{\"id\":\"test-switches\",\"added\":[\"MOAI_TEST_\"],\
+         \"test_targets\":[\"test_switch_release_scan\"]}}]}}",
+        SCANS.strip_suffix('}').unwrap()
+    );
+    let base = [
+        ("tests/test_switch_release_scan.rs", "fn main() {}\n"),
+        ("tools/repo_scans.json", table.as_str()),
+    ];
+    let without_row = [base[0]];
+    let named = [("src/ledgers/sweep.rs", "// MOAI_TEST_ZZ_SEAM\n")];
+    let unlinked = card_rust(&Fixture::with(&without_row, &named));
+    assert!(
+        !unlinked.contains("test_switch_release_scan"),
+        "{unlinked:?}"
+    );
     let plain = card_rust(&Fixture::with(&base, &[("src/ledgers/sweep.rs", "// b\n")]));
     assert!(!plain.contains("test_switch_release_scan"), "{plain:?}");
     for added in [

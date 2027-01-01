@@ -153,7 +153,7 @@ NeXT `e08854c491`에서 읽었어요.
 - `tools/repo_scans.json`에 최상위 키 `card_links`를 더했어요. 카드 선택만 읽어요. 랜딩·레인·전체 선택은 `scans`만 읽어서 REQ-7과 Scope의 forbidden을 지켜요. REQ-6의 "scan entry"는 이 행까지 포함해 읽었어요(리더 결정, 노트 16357).
   - `test-source-readers`: `tests/**/*.rs`가 바뀌면 `check_affected_test_phases`, `manifest_merge_driver_cli`, `release_ci_v4`, `spawn_cap_test`, `style_banner_scan`, `test_home_guard`, `worktree_report`를 골라요. `manifest_merge_driver_cli`는 추적 파일 전체를 읽어서 원고의 다섯 개와 `check_affected_test_phases` 밖에 더 찾은 일곱 번째예요.
   - `glm-session-variables`: `src/session.rs`가 바뀌면 `launcher_glm_key_file`을 골라요.
-- REQ-4: 바뀐 `src/` 파일의 더해진 줄에 `MOAI_TEST_`가 있으면 `test_switch_release_scan`을 골라요. 따옴표 안 문자열의 길이(12자)와 상관없이 줄 전체를 봐요.
+- REQ-4: 표의 `test-switches` 행이 `added: ["MOAI_TEST_"]`를 적고, 바뀐 `src/` 파일의 더해진 줄에 그 글자가 있으면 `test_switch_release_scan`을 골라요. 따옴표 안 문자열의 길이(12자)와 상관없이 줄 전체를 봐요. 표식을 `src` 상수로 두면 릴리스 코드의 테스트 스위치 표기가 돼서 같은 스캔에 걸려요(첫 GitHub 실행이 잡았어요). 그래서 표의 데이터로 뒀어요.
 - REQ-6: `repo_scans_table`이 `CARGO_MANIFEST_DIR`와 함께 `join("tests")`, `"src", "tests"`, `["ls-files"` 같은 글자를 쓰는 테스트를 찾아요. 임시 프로젝트나 다른 폴더만 읽는 8개는 파일마다 이유를 `TEST_SOURCE_EXEMPT`에 적었어요. 저장소 루트를 도우미나 작업 폴더로 얻는 읽기는 찾지 못해요.
 
 ### 2차 사례에서 이 SPEC이 고치지 않는 것
@@ -173,4 +173,5 @@ NeXT `e08854c491`에서 읽었어요.
 ### 검증
 
 - 구현 전: `check_affected_card_select`와 `repo_scans_table` 50개 중 새 테스트 5개 실패, 45개 통과.
-- 구현 후: 빌드와 테스트, 뮤턴트, 30개 범위 비교는 `not_run`이에요(디스크 여유 때문에 리더의 빌드 지시를 기다려요).
+- 첫 GitHub 카드 검사(head `1b517e2f25b1`, 실행 53180172696): 실패. 8370개 중 8369개 통과, `test_switch_release_scan` 1개 실패(위 REQ-4의 원인). 수정한 head의 결과는 카드 노트에 적어요.
+- 로컬 타깃 테스트, 뮤턴트, 30개 범위 비교는 `not_run`이에요(디스크 여유 때문이에요).
