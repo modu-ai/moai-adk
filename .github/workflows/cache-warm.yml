@@ -59,6 +59,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
       PYTHONDONTWRITEBYTECODE: "1"
+      CARGO_WARM_PROBE: "1"
     outputs:
       cache_hit: ${{ steps.cache.outputs.cache-hit }}
       build_seconds: ${{ steps.build.outputs.seconds }}
@@ -145,6 +146,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
       PYTHONDONTWRITEBYTECODE: "1"
+      CARGO_WARM_PROBE: "1"
     outputs:
       cache_hit: ${{ steps.cache.outputs.cache-hit }}
       build_seconds: ${{ steps.build.outputs.seconds }}
@@ -234,6 +236,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
       PYTHONDONTWRITEBYTECODE: "1"
+      CARGO_WARM_PROBE: "1"
     outputs:
       cache_hit: ${{ steps.cache.outputs.cache-hit }}
       build_seconds: ${{ steps.build.outputs.seconds }}
