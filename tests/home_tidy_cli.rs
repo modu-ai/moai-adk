@@ -1261,6 +1261,53 @@ fn inventory_reports_check_gives_five_examples_and_is_absent_without_reports() {
     assert!(inv["reports_check"].is_null(), "{inv}");
 }
 
+#[test]
+fn inventory_says_the_dates_of_an_unmeasured_folder_are_of_what_was_read() {
+    let fx = fixture();
+    // A file beside the folder gives the `build` row an item that was read.
+    put(&fx.moai.join("build/top.o"), 5);
+    let inv = inventory(&fx, &[]);
+    let e = entry(&inv, "releases");
+    assert_eq!(e["newest_seen_only"], true, "{e}");
+    assert!(
+        text(&e["reason"]).contains("newest change is of what was read"),
+        "{e}"
+    );
+    let e = entry(&inv, "handoffs");
+    assert!(e.get("newest_seen_only").is_none(), "{e}");
+    assert!(!text(&e["reason"]).contains("what was read"), "{e}");
+    let row = kind(&inv, "build").unwrap();
+    assert_eq!(row["measured"], false, "{row}");
+    assert!(row["oldest"].is_null() && row["newest"].is_null(), "{row}");
+    assert!(
+        row["seen_oldest"].is_u64() && row["seen_newest"].is_u64(),
+        "{row}"
+    );
+    let row = kind(&inv, "reports").unwrap();
+    assert!(
+        row["newest"].is_u64() && row.get("seen_newest").is_none(),
+        "{row}"
+    );
+}
+
+#[test]
+fn inventory_asks_for_no_further_walk_where_only_a_secret_folder_is_unread() {
+    let fx = reports_home(&[("p/notes.md", 10), ("p/secrets/token", 8)]);
+    let plain = inventory(&fx, &[]);
+    let next = plain["next"].to_string();
+    assert!(next.contains("secret folder"), "{next}");
+    assert!(!next.contains("--measure"), "{next}");
+    put(&fx.moai.join("build/b1/vault/entry"), 8);
+    let inv = inventory(&fx, &["--measure"]);
+    assert!(entry(&inv, "build")["bytes"].is_null(), "{inv}");
+    let next = inv["next"].to_string();
+    assert!(next.contains("secret folder"), "{next}");
+    assert!(
+        !next.contains("--time-limit-secs") && !next.contains("--entry-limit"),
+        "{next}"
+    );
+}
+
 /// The vault and every secret folder below a walked folder are never entered: listing one would
 /// kill the process.
 #[cfg(target_os = "macos")]

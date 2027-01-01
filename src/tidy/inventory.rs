@@ -708,8 +708,89 @@ pub fn inventory_kind_json(r: &KindRow, scan: &Scan, thresholds: &Thresholds) ->
 
 #[cfg(test)]
 mod tests {
-    use super::share;
+    use super::{listed, scan_at, share, Entry, Limits, Scan, Thresholds, View};
+    use std::cell::Cell;
+    use std::fs;
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
+
+    /// A measuring walk of folders with `files` files each, under a clock that moves one second
+    /// each time it is read, so that which walk the time limit stops does not depend on the machine.
+    fn measured_by_ticks(folders: &[(&str, usize)], seconds: u64) -> Scan {
+        let tmp = tempfile::tempdir().unwrap();
+        for (folder, files) in folders {
+            let dir = tmp.path().join(folder);
+            fs::create_dir(&dir).unwrap();
+            for n in 0..*files {
+                fs::write(dir.join(format!("f{n:02}")), b"x").unwrap();
+            }
+        }
+        let start = Instant::now();
+        let ticks = Cell::new(0);
+        let clock = move || {
+            let tick = ticks.get();
+            ticks.set(tick + 1);
+            start + Duration::from_secs(tick)
+        };
+        let limits = Limits {
+            entries: 1_000,
+            seconds,
+        };
+        let thresholds = Thresholds::parse(&[]).unwrap();
+        let view = View::Inventory { measure: true };
+        scan_at(tmp.path(), limits, &thresholds, view, &clock).unwrap()
+    }
+
+    fn named<'a>(scan: &'a Scan, name: &str) -> &'a Entry {
+        scan.entries.iter().find(|e| e.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_big_folder_leaves_the_others_their_time_and_keeps_the_most_it_saw() {
+        let scan = measured_by_ticks(&[("a-big", 30), ("b", 2), ("c", 2)], 15);
+        for name in ["b", "c"] {
+            let e = named(&scan, name);
+            assert_eq!((e.measured, e.stats.files), (true, 2), "{name}: {e:?}");
+        }
+        // Its second walk had less time than its first: what the first saw stays.
+        let big = named(&scan, "a-big");
+        assert!(big.over_limit && !big.measured, "{big:?}");
+        assert!((2..30).contains(&big.stats.files), "{big:?}");
+    }
+
+    #[test]
+    fn the_folders_their_first_share_cut_split_the_time_left() {
+        let folders = [
+            ("a-big", 40),
+            ("b-big", 40),
+            ("c1", 1),
+            ("c2", 1),
+            ("c3", 1),
+            ("c4", 1),
+        ];
+        let scan = measured_by_ticks(&folders, 100);
+        // Each first share reads fewer than 20 files; both second walks read more, and neither
+        // takes all that is left.
+        for name in ["a-big", "b-big"] {
+            let e = named(&scan, name);
+            assert!((20..40).contains(&e.stats.files), "{name}: {e:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_the_listing_could_not_give_leaves_the_folder_not_read_whole_in_the_inventory_only() {
+        for inventory in [true, false] {
+            let listing = vec![
+                Ok(PathBuf::from("a")),
+                Err(std::io::Error::other("lost")),
+                Ok(PathBuf::from("b")),
+            ];
+            let mut partial = false;
+            let kids = listed(listing.into_iter(), inventory, &mut partial);
+            assert_eq!(kids, [PathBuf::from("a"), PathBuf::from("b")]);
+            assert_eq!(partial, inventory);
+        }
+    }
 
     #[test]
     fn a_walk_gets_an_even_share_of_the_time_left() {
