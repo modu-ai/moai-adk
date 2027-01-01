@@ -1195,6 +1195,233 @@ fn scans_not_running_readers(scans: &[Value]) -> Vec<String> {
     out
 }
 
+/// What marks a test source as reading the repository's test sources, beside naming the
+/// repository root: it names the root's `tests` folder or lists the tracked files
+/// (SPEC-20270101-ci-scan-selection REQ-6). A reader that gets the root from a helper, or from
+/// the working folder, is not seen.
+const TEST_SOURCE_READ: &[&str] = &[
+    "join(\"tests\")",
+    "\"src\", \"tests\"",
+    "\"tests\", \"src\"",
+    "[\"ls-files\"",
+    "\"ls-files\",",
+];
+
+/// A file with one of the marks whose reads stay outside the repository's test sources.
+const TEST_SOURCE_EXEMPT: &[(&str, &str)] = &[
+    (
+        "tests/audit_prep_cli.rs",
+        "the `tests` folder and the manifest variable belong to the crate it writes in a temporary folder",
+    ),
+    (
+        "tests/gitignore_block_cli.rs",
+        "lists tracked files of its fixture repositories; of the checked-in tree it walks `src` only",
+    ),
+    (
+        "tests/hooks_shared_file_line_lease_cli.rs",
+        "lists the index of its fixture repository",
+    ),
+    (
+        "tests/project_flow_closing.rs",
+        "reads `skills/moai` of the tree; it lists tracked files of temporary repositories only",
+    ),
+    (
+        "tests/repo_local_check.rs",
+        "reads `tools/local_check.sh`, `src/ops` and `Cargo.toml`; it lists the index of its fake repository",
+    ),
+    (
+        "tests/reports_untracked.rs",
+        "lists the tracked files of the two report folders and reads `.gitignore`",
+    ),
+    (
+        "tests/spec_branch_name_first.rs",
+        "the `tests` folder belongs to its temporary project; of the tree it reads named files of `skills/moai`",
+    ),
+    (
+        "tests/test_weakening.rs",
+        "the `tests` folder belongs to its temporary repository; of the tree it reads named files",
+    ),
+];
+
+fn reads_test_sources(text: &str) -> bool {
+    text.contains("CARGO_MANIFEST_DIR") && TEST_SOURCE_READ.iter().any(|m| text.contains(m))
+}
+
+/// The targets a change of one test source selects through the table, as the card set does: the
+/// scans whose scope holds it and the `card_links` rows that do.
+fn selected_on_a_test_change(table: &Value) -> BTreeSet<String> {
+    let holds = |row: &&Value| {
+        ["tests/zz_probe.rs", "tests/card/zz_probe.rs"]
+            .iter()
+            .all(|probe| scope_covers(row, probe))
+    };
+    let mut out = BTreeSet::new();
+    for scan in table["scans"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(holds)
+    {
+        for check in built_checks(scan) {
+            let words: Vec<&str> = check.split_whitespace().collect();
+            out.extend(
+                words
+                    .windows(2)
+                    .filter(|w| w[0] == "--test")
+                    .map(|w| w[1].to_string()),
+            );
+        }
+    }
+    for row in table["card_links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(holds)
+    {
+        out.extend(strings(&row["test_targets"]));
+    }
+    out
+}
+
+/// One line per test source of `files` (path, text) that reads the repository's test sources and
+/// that no change of a test source selects: the file and the fix.
+fn unselected_test_readers(table: &Value, files: &[(String, String)]) -> Vec<String> {
+    let selected = selected_on_a_test_change(table);
+    files
+        .iter()
+        .filter(|(path, text)| {
+            reads_test_sources(text) && !TEST_SOURCE_EXEMPT.iter().any(|(e, _)| e == path)
+        })
+        .filter_map(|(path, _)| {
+            let stem = Path::new(path).file_stem()?.to_str()?;
+            (!selected.contains(stem)).then(|| {
+                format!(
+                    "{path}: reads the repository's test sources and no change of a test file selects it; add `{stem}` to the `test_targets` of the `test-source-readers` row of `card_links` in tools/repo_scans.json, or, when it reads only temporary or named files, a row with the reason to TEST_SOURCE_EXEMPT in tests/repo_scans_table.rs"
+                )
+            })
+        })
+        .collect()
+}
+
+fn test_sources() -> Vec<(String, String)> {
+    let mut paths = Vec::new();
+    walk(&root().join("tests"), &mut paths);
+    paths
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "rs") && is_test_source(p))
+        .map(|p| (relative(&p), read_lossy(&p)))
+        .collect()
+}
+
+fn table() -> Value {
+    serde_json::from_str(&read_lossy(&root().join("tools/repo_scans.json")))
+        .expect("tools/repo_scans.json is JSON")
+}
+
+#[test]
+fn every_test_source_reader_is_selected_on_a_test_change() {
+    let missing = unselected_test_readers(&table(), &test_sources());
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+    let selected = selected_on_a_test_change(&table());
+    for reader in [
+        "check_affected_test_phases",
+        "manifest_merge_driver_cli",
+        "release_ci_v4",
+        "spawn_cap_test",
+        "style_banner_scan",
+        "test_home_guard",
+        "worktree_report",
+    ] {
+        assert!(selected.contains(reader), "{reader}: {selected:?}");
+    }
+}
+
+#[test]
+fn a_planted_test_reader_is_named_and_a_link_row_clears_it() {
+    let planted = vec![
+        (
+            "tests/zz_planted_reader.rs".to_string(),
+            "fn f() { Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"tests\"); }".to_string(),
+        ),
+        (
+            "tests/zz_temporary_only.rs".to_string(),
+            "fn f(p: &Path) { p.join(\"tests\"); }".to_string(),
+        ),
+    ];
+    let mut doc = json!({"scans": []});
+    let missing = unselected_test_readers(&doc, &planted);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    for part in [
+        "tests/zz_planted_reader.rs",
+        "`zz_planted_reader`",
+        "card_links",
+    ] {
+        assert!(missing[0].contains(part), "{part} in {missing:?}");
+    }
+    // A row that covers one folder of the tests only does not select it on every test change.
+    doc["card_links"] = json!([{"id": "some", "scope": [{"prefix": "tests/card/"}],
+        "test_targets": ["zz_planted_reader"]}]);
+    assert_eq!(unselected_test_readers(&doc, &planted).len(), 1);
+    doc["card_links"][0]["scope"] = json!([{"prefix": "tests/", "suffixes": [".rs"]}]);
+    assert_eq!(
+        unselected_test_readers(&doc, &planted),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn every_test_source_exemption_is_needed_and_has_a_reason() {
+    let selected = selected_on_a_test_change(&table());
+    let mut seen = BTreeSet::new();
+    for (path, reason) in TEST_SOURCE_EXEMPT {
+        assert!(seen.insert(path), "{path} is listed twice");
+        assert!(!reason.is_empty(), "{path} has no reason");
+        assert!(
+            reads_test_sources(&read_lossy(&root().join(path))),
+            "{path} carries no mark any more: remove its row"
+        );
+        let stem = Path::new(path).file_stem().unwrap().to_str().unwrap();
+        assert!(
+            !selected.contains(stem),
+            "{path} is selected: remove its row"
+        );
+    }
+}
+
+#[test]
+fn card_links_rows_are_well_formed() {
+    let doc = table();
+    let rows = doc["card_links"]
+        .as_array()
+        .expect("`card_links` is a list");
+    let ids: BTreeSet<String> = rows.iter().map(id).collect();
+    assert_eq!(ids.len(), rows.len(), "duplicate id");
+    let tests = test_sources();
+    for row in rows {
+        assert!(row["id"].is_string(), "a row has no id: {row}");
+        let rules = strings(&row["rules"]);
+        assert!(
+            !rules.is_empty() || row["scope"].as_array().is_some_and(|a| !a.is_empty()),
+            "{}: neither `rules` nor `scope`",
+            id(row)
+        );
+        for rule in rules {
+            assert!(root().join(&rule).is_file(), "{}: {rule} is gone", id(row));
+        }
+        let targets = strings(&row["test_targets"]);
+        assert!(!targets.is_empty(), "{}: no `test_targets`", id(row));
+        for target in targets {
+            assert!(
+                tests.iter().any(|(path, _)| Path::new(path)
+                    .file_stem()
+                    .is_some_and(|s| s == target.as_str())),
+                "{}: no test source is named {target}",
+                id(row)
+            );
+        }
+    }
+}
+
 #[test]
 fn file_read_paths_finds_what_a_reader_spells_and_skips_the_rest() {
     let tracked = Tracked::from_paths([

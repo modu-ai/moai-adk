@@ -312,7 +312,23 @@ impl ScanEntry {
 /// (SPEC-20261123-rust-scans-before-ready REQ-3). `None` for text that is not a scan list.
 fn scan_entries(text: &str) -> Option<Vec<ScanEntry>> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let scans = value.get("scans")?.as_array()?;
+    entries_of(value.get("scans")?.as_array()?)
+}
+
+/// The rows of the `card_links` list of a scan list, read the way scan rows are: a changed path
+/// that is a rule file or in the scope of a row adds the row's test targets to the card set
+/// (SPEC-20270101-ci-scan-selection REQ-3, REQ-5). The landing, lane and full picks read `scans`
+/// alone. A scan list without the key has no row; `None` for a row that cannot be read.
+fn card_link_entries(text: &str) -> Option<Vec<ScanEntry>> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    match value.get("card_links") {
+        None => Some(Vec::new()),
+        Some(rows) => entries_of(rows.as_array()?),
+    }
+}
+
+/// The rows of one list of a scan list; `None` when a row names no check this reader knows.
+fn entries_of(scans: &[serde_json::Value]) -> Option<Vec<ScanEntry>> {
     let strings = |v: Option<&serde_json::Value>| -> Vec<String> {
         v.and_then(|v| v.as_array())
             .map(|a| {
@@ -891,7 +907,9 @@ const COMMON_FOLDERS: [&str; 3] = ["card", "forge", "ledger"];
 /// The word a card run writes on its summary line: the version of the card selection rule it
 /// picked with. The landing batch re-derives a card receipt's cover with its own rule, so it counts
 /// only a receipt that carries this word (SPEC-20261213-common-word-cap REQ-9, REQ-10).
-pub(crate) const CARD_RULE_WORD: &str = "card_rule=2";
+/// `card_rule=3`: the `card_links` rows and the test-switch scan joined the pick
+/// (SPEC-20270101-ci-scan-selection). A change that alters what the card set picks moves it.
+pub(crate) const CARD_RULE_WORD: &str = "card_rule=3";
 
 /// Why `--card` answered the full set: the reason class of the first wide path and every wide path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1457,14 +1475,20 @@ pub fn select_card_with_registry(
     {
         rust.insert("home_write_scan".to_string());
     }
+    // The switch scan reads every source line that spells a test switch, so an added line that
+    // names one re-runs it (SPEC-20270101-ci-scan-selection REQ-4). The landing's `always` scan
+    // runs it too; this keeps the miss out of the card set.
+    if hunk_literals.contains_key(TEST_SWITCH) && tests.iter().any(|t| t.name == TEST_SWITCH_SCAN) {
+        rust.insert(TEST_SWITCH_SCAN.to_string());
+    }
     // The tests that drive the built binary join whatever the rules above decided
     // (SPEC-20261126-affected-binary-tests REQ-5).
     rust.extend(binary_rules(changed, tests));
     let mut scans = Scans::None;
     let mut lib_tests = BTreeSet::new();
     if let Some(text) = scan_list {
-        match scan_entries(text) {
-            Some(entries) => {
+        match scan_entries(text).zip(card_link_entries(text)) {
+            Some((entries, links)) => {
                 lib_tests = scan_library_tests(&entries, changed, &mut units);
                 // A scan's scope is what it reads, often the whole tree; the landing asks for
                 // those receipts (SPEC-20261123-land-repo-scans) and the batch's wide check runs
@@ -1483,6 +1507,15 @@ pub fn select_card_with_registry(
                     .collect();
                 scans = Scans::Listed(picked.len());
                 rust.extend(picked);
+                // The tests that pin what a changed file does, linked for the card set only; a
+                // row's target that the tree does not hold is left to the table test.
+                rust.extend(
+                    links
+                        .into_iter()
+                        .filter(|l| l.touched_by(changed))
+                        .flat_map(|l| l.targets)
+                        .filter(|target| tests.iter().any(|t| &t.name == target)),
+                );
             }
             None => {
                 scans = Scans::Unreadable;
@@ -3012,7 +3045,7 @@ pub struct Facts {
     pub added: Vec<String>,
     /// The string literals of the range's added hunk lines, per changed `src/**/*.rs` path, each
     /// at least [`MIN_PINNED_LITERAL`] characters (SPEC-20261217-check-tool-rules REQ-1): the
-    /// wording a test may pin.
+    /// wording a test may pin. The key [`TEST_SWITCH`] holds paths instead.
     pub hunk_literals: BTreeMap<String, BTreeSet<String>>,
     /// `tests/areas.toml` and the state-folder allow list, as the checkout holds them.
     pub areas_text: Option<String>,
@@ -3088,6 +3121,12 @@ pub fn split_range(range: &str) -> Result<(&str, &str)> {
 /// word — from picking tests they do not pin.
 const MIN_PINNED_LITERAL: usize = 12;
 
+/// The prefix of the test switches, and the scan that reads every source line spelling it
+/// (SPEC-20270101-ci-scan-selection REQ-4). The prefix is also the one key of the hunk literals
+/// that is no path: under it stand the changed source files with an added line that spells it.
+const TEST_SWITCH: &str = "MOAI_TEST_";
+const TEST_SWITCH_SCAN: &str = "test_switch_release_scan";
+
 /// The string literals the range's added hunk lines carry, per changed `src/**/*.rs` path, each
 /// at least [`MIN_PINNED_LITERAL`] characters (SPEC-20261217-check-tool-rules REQ-1): the
 /// wording of a message, a key or a printed line that a test may pin. The diff is read once
@@ -3115,6 +3154,11 @@ fn hunk_literals(
         } else if line.starts_with("diff --git ") {
             current = None;
         } else if let (Some(rest), Some(path)) = (line.strip_prefix('+'), current) {
+            if rest.contains(TEST_SWITCH) {
+                out.entry(TEST_SWITCH.to_string())
+                    .or_default()
+                    .insert(path.to_string());
+            }
             for text in quoted_texts(rest) {
                 if text.chars().count() >= MIN_PINNED_LITERAL {
                     out.entry(path.to_string()).or_default().insert(text);
@@ -6327,12 +6371,12 @@ mod tests {
             assert_eq!(
                 summary_line_full(&parts, verdict, Some("area:card")),
                 format!(
-                    "{head} card_by=area:card card_rule=2 test-threads=4 diff_check=0 result={word}"
+                    "{head} card_by=area:card card_rule=3 test-threads=4 diff_check=0 result={word}"
                 )
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
-                format!("{head} card_rule=2 test-threads=4 diff_check=0 result={word}")
+                format!("{head} card_rule=3 test-threads=4 diff_check=0 result={word}")
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
@@ -6341,7 +6385,7 @@ mod tests {
         }
         assert_eq!(
             summary_line_by(&parts, Some("none")),
-            format!("{head} card_by=none card_rule=2 test-threads=4 diff_check=0 result=FAIL")
+            format!("{head} card_by=none card_rule=3 test-threads=4 diff_check=0 result=FAIL")
         );
     }
 
@@ -6367,7 +6411,7 @@ mod tests {
         };
         for by in [Some("area:card"), None] {
             let card = line(Pick::Card, by);
-            assert!(card.split(' ').any(|w| w == "card_rule=2"), "{card}");
+            assert!(card.split(' ').any(|w| w == "card_rule=3"), "{card}");
             let base = crate::card::ready_receipt::passed_run_base(&card, &head, true);
             assert!(base.is_ok(), "{card}: {base:?}");
         }

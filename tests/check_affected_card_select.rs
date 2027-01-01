@@ -40,6 +40,11 @@ struct Fixture {
 
 impl Fixture {
     fn new(changed: &[(&str, &str)]) -> Fixture {
+        Fixture::with(&[], changed)
+    }
+
+    /// [`Fixture::new`] with `extra` written over the base files before the base commit.
+    fn with(extra: &[(&str, &str)], changed: &[(&str, &str)]) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path();
         git_ok(p, &["init", "-q", "-b", "main"]);
@@ -79,6 +84,9 @@ impl Fixture {
             "// reads docs/note.md\nfn main() {}\n",
         );
         put(p, "tools/repo_scans.json", SCANS);
+        for (rel, text) in extra {
+            put(p, rel, text);
+        }
         git_ok(p, &["add", "-A"]);
         git_ok(p, &["commit", "-q", "-m", "base"]);
         let base = git(p, &["rev-parse", "HEAD"]).trim().to_string();
@@ -132,6 +140,109 @@ fn names(v: &Value) -> Vec<String> {
         .iter()
         .map(|s| s.as_str().unwrap().to_string())
         .collect()
+}
+
+fn card_rust(fx: &Fixture) -> std::collections::BTreeSet<String> {
+    let (ok, r) = affected(fx, &["--list", "--card"], None);
+    assert!(ok, "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
+    names(&r["rust_targets"]).into_iter().collect()
+}
+
+/// SPEC-20270101-ci-scan-selection REQ-4: an added `src/` line that names a test switch selects the
+/// switch scan, whether the name is a quoted literal of any length or only a mention; a change that
+/// adds no such line selects what it selected before.
+#[test]
+fn card_set_takes_the_test_switch_scan_when_an_added_line_names_a_switch() {
+    let base = [("tests/test_switch_release_scan.rs", "fn main() {}\n")];
+    let plain = card_rust(&Fixture::with(&base, &[("src/ledgers/sweep.rs", "// b\n")]));
+    assert!(!plain.contains("test_switch_release_scan"), "{plain:?}");
+    for added in [
+        "fn k() { std::env::var(\"MOAI_TEST_ZZ_SEAM\").ok(); }\n",
+        // Eleven characters: shorter than the literal the wording rule reads.
+        "const K: &str = \"MOAI_TEST_Z\";\n",
+        "// reads MOAI_TEST_ZZ_SEAM\n",
+    ] {
+        let got = card_rust(&Fixture::with(&base, &[("src/ledgers/sweep.rs", added)]));
+        let mut want = plain.clone();
+        want.insert("test_switch_release_scan".to_string());
+        assert_eq!(got, want, "{added}");
+    }
+}
+
+/// [`SCANS`] with the `card_links` rows the card set reads: a folder row and a file row.
+const LINKS: &str = r#""card_links":[
+  {"id":"test-source-readers","scope":[{"prefix":"tests/","suffixes":[".rs"]}],
+   "test_targets":["walks_tests","absent_reader"]},
+  {"id":"session-env","rules":["src/session.rs"],"test_targets":["launcher_env_pin"]}]"#;
+
+fn linked_base() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "tools/repo_scans.json",
+            format!("{},{LINKS}}}", SCANS.strip_suffix('}').unwrap()),
+        ),
+        ("tests/walks_tests.rs", "fn main() {}\n".to_string()),
+        ("tests/launcher_env_pin.rs", "fn main() {}\n".to_string()),
+        ("tests/session_other.rs", "fn main() {}\n".to_string()),
+        ("src/session.rs", "// a\n".to_string()),
+    ]
+}
+
+fn borrowed<'a>(files: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+    files.iter().map(|(p, t)| (*p, t.as_str())).collect()
+}
+
+/// SPEC-20270101-ci-scan-selection REQ-3, REQ-5, REQ-7: a `card_links` row adds its targets that
+/// exist to the card set, by a rule file or by its scope, and the lane and bare sets stay the same.
+#[test]
+fn card_set_takes_the_card_links_rows_and_the_other_picks_do_not() {
+    let base = linked_base();
+    let base = borrowed(&base);
+    let without = [
+        ("tests/walks_tests.rs", "fn main() {}\n"),
+        ("tests/launcher_env_pin.rs", "fn main() {}\n"),
+        ("tests/session_other.rs", "fn main() {}\n"),
+        ("src/session.rs", "// a\n"),
+    ];
+    for (changed, linked) in [
+        (("src/session.rs", "// b\n"), "launcher_env_pin"),
+        (
+            ("tests/card_other_3.rs", "fn main() { /* b */ }\n"),
+            "walks_tests",
+        ),
+    ] {
+        let fx = Fixture::with(&base, &[changed]);
+        let plain = Fixture::with(&without, &[changed]);
+        let mut want = card_rust(&plain);
+        assert!(!want.contains(linked), "{linked} in {want:?}");
+        want.insert(linked.to_string());
+        assert_eq!(card_rust(&fx), want, "{changed:?}");
+        for pick in [&["--list"][..], &["--list", "--lane"][..]] {
+            let (ok, a) = affected(&fx, pick, None);
+            assert!(ok, "{a}");
+            let (ok, b) = affected(&plain, pick, None);
+            assert!(ok, "{b}");
+            assert_eq!(a["rust_targets"], b["rust_targets"], "{pick:?} {changed:?}");
+        }
+    }
+}
+
+/// A `card_links` list this reader cannot read is no empty list: the full set runs.
+#[test]
+fn card_set_falls_back_when_the_card_links_cannot_be_read() {
+    let table = format!(
+        "{},\"card_links\":[{{\"id\":\"no-targets\",\"rules\":[\"src/session.rs\"]}}]}}",
+        SCANS.strip_suffix('}').unwrap()
+    );
+    let fx = Fixture::with(
+        &[("tools/repo_scans.json", table.as_str())],
+        &[("src/ledgers/sweep.rs", "// b\n")],
+    );
+    let (ok, r) = affected(&fx, &["--list", "--card"], None);
+    assert!(ok, "{r}");
+    assert_eq!(r["selection"], "full", "{r}");
+    assert_eq!(r["card_wide"]["reason"], "scan table", "{r}");
 }
 
 /// A range of modules that are no hub: ledger and card modules and an added test, shaped like

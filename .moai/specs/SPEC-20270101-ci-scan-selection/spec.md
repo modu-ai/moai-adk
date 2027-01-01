@@ -115,7 +115,7 @@ NeXT `e08854c491`에서 읽었어요.
 
 ## Scope
 
-- write: `src/check_affected.rs`, `tools/repo_scans.json`, `tests/check_affected_card_select.rs`, `tests/repo_scans_table.rs`, `tests/fixtures/selection-samples/*`
+- write: `src/check_affected.rs`, `tools/repo_scans.json`, `tests/check_affected_card_select.rs`, `tests/repo_scans_table.rs`, `tests/fixtures/selection-samples/*`, `src/card/land/batch.rs`, `tests/card/card_land_batch_cli.rs`, `src/ops/check.rs`
 - read-only: `src/card/land/*`, `.github/workflows/*`
 - forbidden: changing what the landing or bare check selects; removing an assertion of a selection test
 
@@ -147,3 +147,30 @@ NeXT `e08854c491`에서 읽었어요.
 `SPEC-20261231-project-check-contract`의 Non-goals는 "Rust 저장소의 지금 선택 규칙은 바꾸지 않아요"예요. 이 원고는 그 승인 범위 밖이에요.
 
 ## Result
+
+### 첫 head: 늘리기 (REQ-3~6)
+
+- `tools/repo_scans.json`에 최상위 키 `card_links`를 더했어요. 카드 선택만 읽어요. 랜딩·레인·전체 선택은 `scans`만 읽어서 REQ-7과 Scope의 forbidden을 지켜요. REQ-6의 "scan entry"는 이 행까지 포함해 읽었어요(리더 결정, 노트 16357).
+  - `test-source-readers`: `tests/**/*.rs`가 바뀌면 `check_affected_test_phases`, `manifest_merge_driver_cli`, `release_ci_v4`, `spawn_cap_test`, `style_banner_scan`, `test_home_guard`, `worktree_report`를 골라요. `manifest_merge_driver_cli`는 추적 파일 전체를 읽어서 원고의 다섯 개와 `check_affected_test_phases` 밖에 더 찾은 일곱 번째예요.
+  - `glm-session-variables`: `src/session.rs`가 바뀌면 `launcher_glm_key_file`을 골라요.
+- REQ-4: 바뀐 `src/` 파일의 더해진 줄에 `MOAI_TEST_`가 있으면 `test_switch_release_scan`을 골라요. 따옴표 안 문자열의 길이(12자)와 상관없이 줄 전체를 봐요.
+- REQ-6: `repo_scans_table`이 `CARGO_MANIFEST_DIR`와 함께 `join("tests")`, `"src", "tests"`, `["ls-files"` 같은 글자를 쓰는 테스트를 찾아요. 임시 프로젝트나 다른 폴더만 읽는 8개는 파일마다 이유를 `TEST_SOURCE_EXEMPT`에 적었어요. 저장소 루트를 도우미나 작업 폴더로 얻는 읽기는 찾지 못해요.
+
+### 2차 사례에서 이 SPEC이 고치지 않는 것
+
+`src/session.rs` → `launcher_glm_key_file` 연결은 카드 선택에만 있어요. 전체(bare)·랜딩 선택은 지금도 이 테스트를 고르지 않아요. AC-2의 재생은 카드 선택이 못 좁힌 범위를 전체 목록으로 확인해서, 이 사례를 `past-failures.tsv`에 넣으면 실패해요. 그래서 넣지 않았고, 이 사례는 `check_affected_card_select`의 픽스처로만 확인해요. AC-2가 이 구멍까지 확인한 것은 아니에요.
+
+1차 사례 행(`a85654202718..ea8225ea3cd6`)도 AC-2에서는 전체 목록으로 확인돼요(`src/key_vault.rs`가 audit floor). 카드 선택 쪽 동작은 AC-4의 픽스처가 확인해요.
+
+### 카드 선택 규칙 버전
+
+- `card_rule=2`를 `card_rule=3`으로 올렸어요(리더 결정, 노트 16374의 답). 카드 선택이 넓어졌는데 번호가 같으면, 랜딩이 예전 바이너리의 체크 결과를 돌지 않은 테스트까지 덮은 것으로 세요. SPEC-20261213-common-word-cap REQ-9의 `card_rule=2`는 이 head부터 `card_rule=3`이에요. 랜딩이 고르는 규칙은 바꾸지 않았어요.
+- Scope에 `src/card/land/batch.rs`, `tests/card/card_land_batch_cli.rs`, `src/ops/check.rs`를 더했어요(리더 승인). 바꾼 것은 버전 글자, 도움말 한 단어, 주석 두 곳이고 단언은 그대로예요. 새 테스트 `a_card_receipt_of_the_earlier_rule_is_not_counted`를 따로 더했어요.
+- 비용: 새 바이너리를 설치한 뒤에는 `card_rule=2` 체크 결과(설치 전에 제출하고 아직 랜딩되지 않은 head)를 랜딩이 한 번 더 돌릴 수 있어요.
+- 둘째 head(좁히기)에서 선택이 또 바뀌면 번호를 다시 올려요.
+- `card_rule=2`가 남은 곳: 새 테스트의 의도한 값, 버전 단어를 읽지 않는 예시 줄(`src/card/ready_receipt.rs`, `src/card/ready_receipt_docs.rs`, `tests/card/card_docs_receipt_cli.rs`), 앞선 SPEC 문서 세 개예요.
+
+### 검증
+
+- 구현 전: `check_affected_card_select`와 `repo_scans_table` 50개 중 새 테스트 5개 실패, 45개 통과.
+- 구현 후: 빌드와 테스트, 뮤턴트, 30개 범위 비교는 `not_run`이에요(디스크 여유 때문에 리더의 빌드 지시를 기다려요).
