@@ -125,3 +125,53 @@ NeXT `e08854c491`에서 읽었어요. 재현은 하지 않았어요.
 | D-3 | 통합 브랜치를 적지 않은 프로젝트 | **A 브랜치는 확인하지 않고 워크트리와 예약만 봐요(기본값)** / B 기본 브랜치를 기준 브랜치로 봐요 | A는 설정하지 않은 프로젝트의 리더를 새로 막지 않아요 |
 
 ## Result
+
+2027-01-02, 레인 `agent-dev-06`. 기준 `2cb571e7ee93d50928f3e6a3728801e7dcf408b1`, 코드·테스트 head `afb5a5ddd131159d2c45fad982c34f91f3fcef3a`. 푸시하지 않았어요.
+
+### 인수 기준
+
+| AC | 상태 | 확인한 것 |
+| --- | --- | --- |
+| AC-1 | 충족 | `cargo nextest run --locked --offline --test leader_place_cli launch` exit 0, 3/3 (`b6cd714eca`) |
+| AC-2 | 충족 | `... --test leader_place_cli register` exit 0, 2/2 (`c821831a6d`) |
+| AC-3 | 충족 | `... --test leader_place_cli recovery` exit 0, 3/3. `card release`와 `card handoff` 두 경로를 모두 확인해요 (`afb5a5ddd1`의 테스트) |
+| AC-4 | 충족 | `... --test leader_place_cli plan` exit 0, 1/1 (`c821831a6d`) |
+| AC-5 | 충족 | `cargo nextest run --locked --offline --test leader_contract_text guidance` exit 0, 4/4 (`c821831a6d`) |
+| AC-6 | not_run | 실제 화면에서 확인하지 않았어요. 보조 증빙만 있어요: 빌드한 바이너리로 임시 프로젝트에서 `moai cc -l --dry-run`을 실행하니 카드 워크트리는 exit 1(실패한 조건과 복구 절차 출력), 기본 체크아웃은 exit 0이었어요 |
+| AC-7 | not_run | 실제 화면의 R1~R4를 관찰하지 않았어요 |
+
+`afb5a5ddd1`에서 `--test leader_place_cli` 전체 9/9 exit 0, `cargo fmt --all -- --check` exit 0, `moai spec check` 오류 0·경고 0이에요. clippy(`-D warnings`)는 `b6cd714eca`에서 `--lib --bins --tests` exit 0, `afb5a5ddd1`에서 `--test leader_place_cli` exit 0이에요.
+
+### 넓은 테스트
+
+- `b26583e9ab`: `--test card`와 관련 대상 72개, 3865개 중 3840 통과, 25 실패, 4 건너뜀(exit 100). 25개는 준비 과정이 새 규칙과 어긋난 것 23개, 일반 폴더에서 리더 시작이 막힌 결함 2개였어요.
+- 수정 뒤에는 실패한 테스트와 수정이 닿는 테스트만 다시 돌렸어요: 155개 중 153 통과(exit 100), 남은 2개를 고친 뒤 16개 중 15 통과(exit 100), 남은 1개를 고친 뒤 3/3 통과(exit 0). 72개 대상 전체는 다시 돌리지 않았어요.
+
+### 뮤턴트
+
+| 테스트 (`leader_place_cli`, M12는 lib) | 뺀 코드 | exit |
+| --- | --- | --- |
+| launch_is_refused_from_a_worktree_another_branch_and_an_unreadable_folder | M1 런처의 자리 확인 | 100 |
+| register_and_renewal_are_refused_off_the_place_and_keep_the_entry | M2 링크 워크트리 비교 | 100 |
+| register_and_renewal_are_refused_off_the_place_and_keep_the_entry | M3 브랜치 비교 | 100 |
+| launch_is_refused_from_a_worktree_another_branch_and_an_unreadable_folder | M4 읽지 못하면 통과. 처음에는 살아남아(exit 0) `check_place` 단언을 더했어요 | 100 |
+| register_and_renewal_are_refused_off_the_place_and_keep_the_entry | M5 등록의 자리 확인 | 100 |
+| register_is_refused_for_a_session_that_holds_a_card_or_when_unread | M6 카드 예약 확인 | 100 |
+| recovery_the_leader_takes_and_accepts_no_card_and_a_lane_does | M7 `take` 거절 | 100 |
+| recovery_the_leader_takes_and_accepts_no_card_and_a_lane_does | M8 `accept` 거절 | 100 |
+| plan_finds_a_leader_by_mode_and_names_it_after_a_branch_switch | M9 mode 대신 이름으로 찾기 | 100 |
+| plan_finds_a_leader_by_mode_and_names_it_after_a_branch_switch | M10 주의 항목 | 100 |
+| launch_without_an_integration_branch_leaves_only_the_branch_unchecked | M11 저장소가 아닌 폴더의 통과 | 100 |
+| profile::leader_round_interval_is_optional_and_never_zero | M12 간격 0 거절 | 100 |
+
+`leader_contract_text`의 `guidance_` 4개는 글을 고정하는 테스트라 코드 관문 뮤턴트가 없어요.
+
+### 남은 것과 어긋남
+
+- not_run: `tests/card_cleanup_outbox_cli.rs`, `tests/worktree_landing_remove.rs`. C-1204가 같은 파일을 바꾸고 다시 리뷰 중이라 묶음에서 합칠 때 준비 과정을 고쳐요. `moai check affected`(묶음의 카드 검사), AC-6, AC-7도 not_run이에요.
+- `CLAUDE.md`의 "pins a card to a lane" 문장: 이 문장과 어긋남, 사용자 결정 대기. `skills/moai/workflows/leader.md` 3단계의 "pin (`card offer --to`)"도 같아요. REQ-6에서 리더는 카드를 가질 수 없어 핀을 할 수 없어요.
+- REQ-6은 `take`와 `accept`만 막아요. `card handoff`·`adopt`·`reclaim`으로 리더가 카드를 받으면 다음 등록 갱신이 REQ-2로 거절돼요.
+- `leader.round_interval_secs`를 적은 프로필은 이 키를 모르는 이전 바이너리가 거절해요(`deny_unknown_fields`를 코드로 확인, 실행하지 않음).
+- 위에 `.git`이 하나도 없는 폴더에는 확인할 체크아웃이 없어 리더를 시작할 수 있어요. `.git`이 깨졌거나 읽을 수 없으면 거절해요.
+- 테스트 준비를 바꾼 파일은 리더가 서는 브랜치나 폴더, 카드를 잡는 세션만 바꿨어요. 단언은 지우거나 느슨하게 하지 않았어요. `launcher_role_flags`의 워크트리 `-l` 기대는 REQ-1대로 거절로 바꿨어요.
+- `launcher_autocompact`, `session_adopt_windows_cli`, `session_id_source`, `session_registry_cli`는 범위에 적기 전에 고쳐 커밋했고, 뒤에 Scope와 카드 범위에 더했어요. 승인 digest는 그대로예요.
