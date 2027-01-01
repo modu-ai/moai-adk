@@ -6,7 +6,7 @@ sidebar:
 source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 ---
 
-本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致。同一份列表也保存在仓库的 `tests/fixtures/help/all.txt`（占位版本），因此本页与帮助不会互相漂移。要查看任何命令的选项和示例，请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 用于启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。
+本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致。帮助输出本身由测试对照 `tests/fixtures/help/all.txt` 固定，本页是从该列表抄录的。要查看任何命令的选项和示例，请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 用于启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。
 
 项目、通道与 leader 和内部这几组中有一些命令会读写 GitHub（`claim-*`、`queue-*`、`gate-*`、`pr-*`、`audit-gate`、`forge-*`、`labels-*`、`card-import-*`、`card-summary-*`）。GitHub 不是工作台账：台账是本地卡片台账（`moai card`），GitHub 承载发布、CI 和发布门禁。这些命令处理的 pull request 是发布 pull request。见 [GitHub](/zh/reference/github/)。
 
@@ -80,6 +80,9 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `go-settings-plan` | 预览清理 Go 时代的设置键 |
 | `go-settings-apply` | 清理 Go 时代的设置键 |
 | `go-settings-revert` | 撤销一次 Go 时代设置清理 |
+| `go-mcp-plan` | 预览停用 v3 的 moai mcp-server 条目 |
+| `go-mcp-apply` | 停用 v3 的 moai mcp-server 条目 |
+| `go-mcp-revert` | 撤销 v3 MCP 条目的停用 |
 | `agents-merge-plan` | 预览把 AGENTS.local.md 合并进 CLAUDE.local.md |
 | `agents-merge-apply` | 把 AGENTS.local.md 合并进 CLAUDE.local.md |
 | `agents-merge-revert` | 撤销一次 AGENTS.local.md 合并 |
@@ -94,6 +97,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | 命令 | 一行帮助 |
 | --- | --- |
 | `update` | 安装或更新 MoAI 技能和代理 |
+| `config` | 查看或设置启动器设置 |
 | `go-state-plan` | 预览移动 Go 时代的 .moai 文件夹 |
 | `go-state-apply` | 移动预览过的 Go 时代 .moai 文件夹 |
 | `go-state-revert-plan` | 预览撤销一次 Go 时代文件夹移动 |
@@ -111,6 +115,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `home-archive-revert` | 撤销较早 HOME 状态文件夹的归档 |
 | `host-wake` | 通过宿主适配器执行一次唤醒 |
 | `star-ask` | 礼貌的加星请求 |
+| `participation` | 查看或更改参与改进的回答 |
 | `worktree-move-plan` | 预览移动本 clone 的工作树 |
 | `worktree-move-apply` | 移动预览过的工作树 |
 | `update-plan` | 预览 update 会向宿主副本写入什么 |
@@ -154,14 +159,16 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `key-set` | 保存一个提供商密钥 |
 | `key-status` | 检查一个密钥而不显示它 |
 | `key-remove` | 移除已保存的密钥 |
-| `key-use` | 绑定这个项目的 GLM 密钥，或名称的轮换列表 |
-| `key-which` | 说明启动会取用哪个密钥，以及轮换的下一个挑选 |
+| `key-use` | 绑定这个项目的 GLM 密钥，或一组共享的名称 |
+| `key-which` | 说明启动会取用哪个密钥，以及绑定的这组密钥如何分摊 |
 | `key-list` | 列出已保存的命名 glm 密钥及其绑定的项目 |
 | `key-helper` | 为 Claude Code 打印已保存的提供商密钥 |
 | `key-import-plan` | 预览导入旧的密钥文件 |
 | `key-import-apply` | 导入预览过的旧密钥文件 |
 | `keys-revert` | 撤销一次更新导入的密钥 |
 | `models-revert` | 撤销一次更新保存的模型设置 |
+
+在绑定了一组密钥的项目里，每次新的 `moai glm` 启动会在本机运行中会话最少的密钥里随机挑一个。
 
 ## 诊断
 
@@ -225,6 +232,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `heavy-slot-status` | 列出当前占用的重运行槽位 |
 | `resource-plan` | 预览本机的资源默认值 |
 | `resource-apply` | 保存选定的资源默认值 |
+| `smoke` | 在临时环境中运行冒烟测试框架 |
 | `goal-show` | 显示本 clone 的常设目标 |
 | `goal-plan` | 预览对常设目标的修改 |
 | `goal-apply` | 写入预览过的常设目标修改 |
@@ -245,6 +253,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `audit-claim` | 预留一个 pull request head 的评审 |
 | `audit-verdict-line` | 打印被评审 head 的判定首行 |
 | `audit-gate` | 判断一个 PR head 是否具备其层级所需的评审 |
+| `check-guard` | 按受保护的检查清单评判拉取请求 |
 | `release-audit-summary` | 把一个发布区间的判定汇总成一条 PR 评论 |
 | `trailers` | 打印一次提交的身份 trailer |
 | `trailer-check` | 报告缺少或格式错误的 trailer 的提交 |
@@ -285,6 +294,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `parity-check` | 比较模板与其生成的文件 |
 | `plan-admit` | 把一个计划准入一次运行 |
 | `run-verify` | 复检一次运行锁定的验证 |
+| `eval` | 运行受跟踪的评测集，或给其发现打分 |
 
 ## 内部
 
@@ -326,6 +336,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `branch-gc-apply` | 删除预览过的本地分支 |
 | `worktree-slot` | 固定的工作树槽位，从种子预热 |
 | `worktree-new` | 在主检出中创建通道工作树并验证它 |
+| `throwaway-repo` | 创建一个用完即弃的试验仓库 |
 | `worktree-install-plan` | 预览一次限定范围的包安装 |
 | `hygiene-plan` | 预览哪些内容可以移入 holding 文件夹 |
 | `hygiene-apply` | 把预览过的遗留物移入 holding 文件夹 |

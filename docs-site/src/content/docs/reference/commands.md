@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-This page is the complete command listing, grouped exactly as `moai help --all` prints it. The same listing lives in the repository at `tests/fixtures/help/all.txt` (with a placeholder version), so this page and the help cannot drift apart. Run `moai <command> --help` for any command's options and examples. `moai cc` and `moai glm` start sessions — their launch options are on [Sessions](/setup/sessions/) and with `moai --help`.
+This page is the complete command listing, grouped exactly as `moai help --all` prints it. The help output itself is pinned by tests against `tests/fixtures/help/all.txt`; this page is transcribed from it. Run `moai <command> --help` for any command's options and examples. `moai cc` and `moai glm` start sessions — their launch options are on [Sessions](/setup/sessions/) and with `moai --help`.
 
 Some commands in the Project, Lane and leader and Internal groups read or write GitHub (`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub is not the work ledger: the ledger is the local card ledger (`moai card`), and GitHub carries releases, CI and the release gate. The pull request those commands work on is the release pull request. See [GitHub](/reference/github/).
 
@@ -79,6 +79,9 @@ Some commands in the Project, Lane and leader and Internal groups read or write 
 | `go-settings-plan` | Preview cleaning Go-era settings keys |
 | `go-settings-apply` | Clean Go-era settings keys |
 | `go-settings-revert` | Undo a Go-era settings clean-up |
+| `go-mcp-plan` | Preview retiring the v3 moai mcp-server entry |
+| `go-mcp-apply` | Retire the v3 moai mcp-server entry |
+| `go-mcp-revert` | Undo a v3 MCP entry retire |
 | `agents-merge-plan` | Preview merging AGENTS.local.md into CLAUDE.local.md |
 | `agents-merge-apply` | Merge AGENTS.local.md into CLAUDE.local.md |
 | `agents-merge-revert` | Undo an AGENTS.local.md merge |
@@ -93,6 +96,7 @@ Under `card`, `moai card pr` records a merged pull request of any code host, Azu
 | Command | One-line help |
 | --- | --- |
 | `update` | Install or update the MoAI skill and agents |
+| `config` | Show or set the launcher settings |
 | `go-state-plan` | Preview moving the Go-era .moai folder |
 | `go-state-apply` | Move a previewed Go-era .moai folder |
 | `go-state-revert-plan` | Preview undoing a Go-era folder move |
@@ -110,6 +114,7 @@ Under `card`, `moai card pr` records a merged pull request of any code host, Azu
 | `home-archive-revert` | Undo the archiving of the earlier HOME state folder |
 | `host-wake` | One wake through the host adapter |
 | `star-ask` | The polite star ask |
+| `participation` | Show or change your improvement participation answer |
 | `worktree-move-plan` | Preview moving this clone's worktrees |
 | `worktree-move-apply` | Move the previewed worktrees |
 | `update-plan` | Preview what update writes to host copies |
@@ -153,14 +158,16 @@ Under `card`, `moai card pr` records a merged pull request of any code host, Azu
 | `key-set` | Store a provider key |
 | `key-status` | Check a key without showing it |
 | `key-remove` | Remove a stored key |
-| `key-use` | Bind this project's GLM key, or a rotation of names |
-| `key-which` | Say which key a launch takes and the rotation's next pick |
+| `key-use` | Bind this project's GLM key, or a shared bundle of names |
+| `key-which` | Say which key a launch takes and what a bound bundle shares |
 | `key-list` | List the stored named glm keys and their bound projects |
 | `key-helper` | Print the stored provider key for Claude Code |
 | `key-import-plan` | Preview importing an old key file |
 | `key-import-apply` | Import a previewed old key file |
 | `keys-revert` | Undo the keys one update imported |
 | `models-revert` | Undo the model settings one update saved |
+
+In a project bound to a bundle, each new `moai glm` launch picks one at random among the keys with the fewest live sessions on this machine.
 
 ## Diagnose
 
@@ -224,6 +231,7 @@ Under `card`, `moai card pr` records a merged pull request of any code host, Azu
 | `heavy-slot-status` | List the heavy-run slots held now |
 | `resource-plan` | Preview the resource defaults of this machine |
 | `resource-apply` | Save the chosen resource defaults |
+| `smoke` | Run the smoke harness in a temporary world |
 | `goal-show` | Show the standing goal of this clone |
 | `goal-plan` | Preview a change of the standing goal |
 | `goal-apply` | Write a previewed change of the standing goal |
@@ -244,6 +252,7 @@ Under `card`, `moai card pr` records a merged pull request of any code host, Azu
 | `audit-claim` | Reserve the audit of one pull request head |
 | `audit-verdict-line` | Print the verdict first line for the audited head |
 | `audit-gate` | Decide whether a PR head has the audit its tier needs |
+| `check-guard` | Judge a pull request against the protected check list |
 | `release-audit-summary` | Gather a release range's verdicts into one PR comment |
 | `trailers` | Print the identity trailers for a commit |
 | `trailer-check` | Report commits with missing or malformed trailers |
@@ -284,6 +293,7 @@ Under `card`, `moai card pr` records a merged pull request of any code host, Azu
 | `parity-check` | Compare a template and its generated files |
 | `plan-admit` | Admit a plan to a run |
 | `run-verify` | Re-check a run's pinned verification |
+| `eval` | Run the tracked evaluation sets or score their findings |
 
 ## Internal
 
@@ -325,6 +335,7 @@ Under `card`, `moai card pr` records a merged pull request of any code host, Azu
 | `branch-gc-apply` | Delete the previewed local branches |
 | `worktree-slot` | Fixed worktree slots, warmed from the seed |
 | `worktree-new` | Make a lane worktree in the primary checkout and verify it |
+| `throwaway-repo` | Make a throwaway staging repository |
 | `worktree-install-plan` | Preview a scoped package install |
 | `hygiene-plan` | Preview what may move to the holding folder |
 | `hygiene-apply` | Move the previewed leftovers to the holding folder |

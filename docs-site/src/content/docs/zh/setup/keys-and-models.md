@@ -33,6 +33,8 @@ GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中�
 
 GLM 以 HTTP 429 应答时带着一个内部代码，由这个代码决定对策。`[1302]` 是一时的请求拥挤：那一刻是另一个会话或请求占着同一个密钥，额度并不是问题 — 用 `moai glm` 启动的会话带有重试看门狗，等拥挤退去再重试（等待上限为 30 分钟）。`[1308]` 和 `[1310]` 表示该密钥的用量已用尽 — 它的 5 小时或每周、每月上限；重试无法解除，等待到达上限会结束请求，会话会显示指引。把用尽的密钥从绑定中去掉后重新绑定（`moai key-use glm a,c,d`）并重新启动；`moai glm -a -r <session id> --name agent-<name> --key <other name>` 在新密钥上继续同一段对话。z.ai 的高峰时段是周一至周五 14:00–18:00 UTC+8，重置时间也按这个时钟，见 [z.ai 开发者文档](https://docs.z.ai/devpack/overview)及其 [FAQ](https://docs.z.ai/devpack/faq)。
 
+`moai glm` 会话把同时运行的子代理和工作流代理各限制为 4 个（`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`、`CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`）。启动时的 shell 里已经设了值的，沿用该值。
+
 ## 文件夹被移动的警告
 
 保险库把项目密钥和绑定放在一个以项目名称生成的文件夹之下。重命名或移动主项目文件夹，会改变解析到哪个保险库文件夹，于是启动回退到共享密钥，或者找不到密钥。当名称前缀相同、十六进制部分不同的同级保险库文件夹里存有密钥或绑定时，`moai key-which glm` 和启动器会发出警告：该文件夹可能用过别的名字，也可能这个文件夹是同一项目的另一份克隆。用 `moai key-use glm <name>` 重新记录密钥，共享密钥则用 `moai key-set glm --shared`。

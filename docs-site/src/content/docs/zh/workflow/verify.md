@@ -38,7 +38,7 @@ moai check affected <base>..<head>
 
 ## heavy slot
 
-重活从整台机器共有的几个 slot 里占一个，让并行会话不至于把这台机器踩烂。上限来自 slot 文件夹里的 `limits.json`：默认 3 个 slot、最少 50 GB 空闲磁盘、时限 3600 秒 — 超时的运行连同它的进程组被结束，wrapper 以 124 退出。旗标只能把上限调低，不能调高。`moai heavy-slot-acquire --name <lane> -- <命令>` 等到一个 slot 后在里面跑命令；`moai heavy-slot-status` 列出现在被占的 slot、负载和空闲磁盘。
+重活从整台机器共有的几个 slot 里占一个，让并行会话不至于把这台机器踩烂。上限来自 slot 文件夹里的 `limits.json`：默认 3 个 slot、最少 50 GB 空闲磁盘、时限 3600 秒 — 超时的运行连同它的进程组被结束，wrapper 以 124 退出。在该文件里写 `"max": "auto"` 时，slot 数随机器而定（每 4 个逻辑 CPU 一个与每 8 GB 内存一个两者取小，范围 1 到 8）；文件没有设定 `max_load_pct` 时，1 分钟负载超过 CPU 数的 150% 期间会暂缓新的运行。Windows 只有一个 slot。旗标只能把上限调低，不能调高。`moai heavy-slot-acquire --name <lane> -- <命令>` 等到一个 slot 后在里面跑命令；`moai heavy-slot-status` 列出现在被占的 slot、负载和空闲磁盘。
 
 ## 项目声明的检查
 

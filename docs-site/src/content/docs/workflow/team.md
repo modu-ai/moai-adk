@@ -22,7 +22,7 @@ Every step goes by a cross-session message: one line whose head is `<KIND> <card
 
 | Step | From → To | Head |
 | --- | --- | --- |
-| Dispatch | leader → lane | `DISPATCH <card> ready head=<integration tip>`, with the scope |
+| Dispatch | leader → lane | `DISPATCH <card> ready head=<integration tip>`, with the scope; the instruction lives in the message |
 | Question | lane → leader | `QUESTION <card> blocked head=<its head>`; the same text is a `LANE-BLOCKED kind=decision` note |
 | Answer | leader → lane | `ANSWER <card> <state> head=<its head>`; the decision is a note on the card |
 | Review request | leader → reviewer lane | `AUDIT-REQUEST <card> ready head=<head to review>`, with the caps and the receipt to cite |
@@ -30,7 +30,7 @@ Every step goes by a cross-session message: one line whose head is `<KIND> <card
 | Repair request | leader → author lane | `REPAIR <card> fail head=<reviewed head>`; the findings are a note on the card |
 | Landing notice | leader → lanes concerned | `LANDED <card> landed head=<landed head>`, after `moai card land` answered |
 | Completion | lane → leader | `LANE-DONE <card> <state> head=<its head> (<name>)`, once, after the note |
-| Next card | leader → lane | a `DISPATCH` again, once the ledger shows the previous card done or released, and only while no bottleneck card is open and `moai heavy-slot-status` does not answer `busy` |
+| Next card | leader → lane | a `DISPATCH` again, once the ledger shows the previous card done or released, and only while no bottleneck card is open and `moai heavy-slot-status` does not answer `busy`; otherwise the lane rests |
 
 A message is a notice and the **ledger is the record**: the receiver reads the ledger before it acts, and a message the ledger does not back starts nothing. One message per event, no retry loop. The carrier is the host's cross-session messaging; when that channel is missing or refused, the lane-terminal manager's own messaging, and when neither exists, the ledger note alone. Read from the top, the table is one card's round trip — dispatch, the lane's work and its submission, the review, the landing, the next dispatch. Before the leader sends to a lane, `moai session-register --lane-check <name>` must answer `lane`; it never sends to a session picked by the bare name `leader`, because another project's session can carry that name.
 

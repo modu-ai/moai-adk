@@ -18,7 +18,7 @@ source_blob: "a50a7fc55a7601f481ec08c07f02a9e2811a4803"
 
 判定由评审者从自己的会话记录：`moai card verdict <card> --head <40hex> --base <40hex> --verdict pass|fail --tier <0-2> --evidence "<一行>"`，tier 0 以上的 pass 还要附 `--receipt-head` 和每步一条的 `--receipt-step NAME=EXIT`。评审者的会话 id 由宿主决定，没有任何选项能指定别的值，leader 也不能替评审者记录判定。评审者随后补一条笔记，首行是 `AUDIT <card> (<scope>) head <40hex> base <40hex> — verdict: PASS|FAIL`。
 
-FAIL 只有四种：行为不符合标准、数据丢失、安全问题、被削弱的门禁。其余发现（过时的文档、缺的术语解释、风格瑕疵）都是不阻塞的一行，判定是 PASS。同一张卡片的第二次 FAIL 去找 leader，不是再评审一遍。PASS 要算独立，其会话必须没写过该头部的任何提交、也从未持有过这张卡片的预留；tier 0 以上还必须出自落地者以外的会话，并引用该头部那份每一步都退出 0 的检查结果。`moai card assign` 让 leader 为评审中的卡片指定评审者。
+FAIL 只有四种：行为不符合标准、数据丢失、安全问题、被削弱的门禁。其余发现（缺少测试证据、SPEC 或文档不一致、措辞、注释、语言）都是不阻塞的一行，判定是 PASS。同一张卡片的第二次 FAIL 去找 leader，不是再评审一遍。PASS 要算独立，其会话必须没写过该头部的任何提交、也从未持有过这张卡片的预留；tier 0 以上还必须出自落地者以外的会话，并引用该头部那份每一步都退出 0 的检查结果。`moai card assign` 让 leader 为评审中的卡片指定评审者。
 
 ## 评审层级
 

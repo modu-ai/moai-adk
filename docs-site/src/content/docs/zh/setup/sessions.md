@@ -43,9 +43,11 @@ flowchart TB
 - `--name <NAME>`：会话名。默认没有；`-l` 把会话命名为 `leader-<project name>`，`-a` 从空闲的 `agent-<english name>` 中随机取一个，仅当启动器名单里的名字在本机一个都不空闲时才取 `agent-<english name>-2` 这样带编号（2 到 9）的名字，连这些名字也全都不可用时才拒绝。带角色标志时，显式给出的 `--name` 会替换这些名字，并以同样的方式在本机被持有。
 - `--permissions`：保留权限提示 — 不传任何权限标志，宿主以它自己的设置所选的模式启动。没有它时，普通启动按宿主的模式开始：`cc` 为 auto 模式，`glm` 为绕过；带角色的启动（`-l`、`-a`）则以绕过模式启动。用户设置 `launcher.role_access` 为普通启动设定 `auto`、`full` 或 `prompt`（`moai update` 会在终端里把 `auto` 或 `full` 问一次）：`moai glm` 不使用 auto 模式，所以保存的 `auto` 在那里就是绕过，带角色的启动（`-l`、`-a`）则忽略该值。
 - `--advisor [<MODEL>]`：在 Claude 宿主上为高难度推理准备的第二个模型：`fable`、`opus`、`sonnet` 或完整的 `claude-*` id，省略时为 `opus`。默认没有，带 `-a` 时也一样；设置 `launcher.advisor` 把它打开，`--no-advisor` 覆盖该设置。可能计入用量额度。
-- `--alias-model`（仅 glm）：把全部四个模型别名（`opus`、`sonnet`、`haiku`、`fable`）都对准本次启动的模型，声明 `model: opus` 的子代理也以与通道相同的模型运行。模型是 `--model`，否则是已保存的 launcher 模型，再否则是角色默认模型；`moai cc` 会拒绝。`moai update` 每次都会询问并保存为设置 `launcher.glm_alias_model`；没有该设置时沿用默认表。
+- `--alias-model`（仅 glm）：把全部四个模型别名（`opus`、`sonnet`、`haiku`、`fable`）都对准本次启动的模型，声明 `model: opus` 的子代理也以与通道相同的模型运行。模型是 `--model`，否则是已保存的 launcher 模型，再否则是角色默认模型；`moai cc` 会拒绝。用 `moai update` 保存为设置 `launcher.glm_alias_model` 后对每次启动都生效；没有该设置时沿用默认表。
+- `--autocompact <SIZE>`：`-l` 或 `-a` 启动的自动压缩窗口，取 100000 到 1000000 的 token 数，或 `400k`、`1M` 这样的写法。不给时 `moai cc` 不传窗口、由宿主决定，`moai glm` 则设为 1000000。没有角色的启动忽略该选项。
+- `--color <WHEN>`：`auto`、`always` 或 `never`。写在命令之前，例如 `moai --color never cc`。
 - `-r`、`--resume [<id>]`：按 id 或名称继续一个会话；不带值时打开宿主的会话选择界面。`-c`、`--continue` 继续当前文件夹里最近的一次对话；两个同时给出会被拒绝。通道用 `moai glm -a -r agent-ruth` 继续自己的对话；不是该通道名称的值，以及带 `-a` 时不带值的 `-r` 或 `-c`，都会被拒绝，并给出要重发的确切命令。leader 用 `moai cc -l -r <id>` 继续。
-- `--key <NAME>`：让本次启动恰好使用那个具名的 glm 密钥 — 轮换的轮次记录保持不变，下一次普通启动从原处继续挑选。这也是被 429 卡住的通道换到另一个密钥上恢复的方式：`moai glm -a -r agent-<name> --key <other key>` 在新密钥上继续同一段对话。这些代码的含义见[密钥与模型](/zh/setup/keys-and-models/)。
+- `--key <NAME>`：让本次启动恰好使用那个具名的 glm 密钥。绑定的列表仅在这一次启动中被忽略，该会话也和其他启动一样计入那个密钥的运行中会话。不带 `--key` 启动时，绑定了一组密钥的项目会在本机运行中会话最少的密钥里随机挑一个。这也是被 429 卡住的通道换到另一个密钥上恢复的方式：`moai glm -a -r agent-<name> --key <other key>` 在新密钥上继续同一段对话。这些代码的含义见[密钥与模型](/zh/setup/keys-and-models/)。
 - 继续的会话不会再收到 `/moai agent` 或 `/moai leader` 这条输入 — 它的对话里已经有角色了。模式、effort、顾问和密钥 helper 的选择与新启动相同；`--dry-run` 也会显示继续用的命令。
 
 ## 会话名与注册表

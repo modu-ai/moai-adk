@@ -25,7 +25,7 @@ source_blob: "e8fb1dbfbe735e8e6a41f1fc6b9851eb889dd4cc"
 | `AGENT` | 이 세션이 프로젝트의 카드를 한 번에 하나씩 가져가는 레인이 된다(`/moai agent`) |
 | `LEADER` | 이 창이 프로젝트의 조율 창이 된다(`/moai leader`) |
 
-다섯 라우트 — `PROJECT`, `UPDATE`, `IMPROVE`, `AGENT`, `LEADER` — 는 머신에 `moai` 바이너리를 필요로 한다. 나머지 다섯은 스킬의 텍스트만으로 돌므로, 스킬이 설치된 어디서든, CLI 없이도 동작한다. `/moai` 뒤의 `agent`와 `leader` 단어는 모드를 정하고 지침 텍스트를 받지 않는다. 그 모드의 지침은 다른 세션의 메시지로 온다.
+다섯 라우트 — `PROJECT`, `UPDATE`, `IMPROVE`, `AGENT`, `LEADER` — 는 머신에 `moai` 바이너리를 필요로 한다. 나머지 다섯은 스킬의 텍스트만으로 돌므로, 스킬이 설치된 어디서든, CLI 없이도 동작한다. `/moai` 뒤의 `agent`와 `leader` 단어는 모드를 정하고 지침 텍스트를 받지 않는다. 그 모드의 지침은 같은 줄이 아니라 다른 세션의 메시지로 온다.
 
 ## 에이전트 사슬
 

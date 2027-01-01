@@ -6,7 +6,7 @@ sidebar:
 source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 ---
 
-このページはコマンドの完全な一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています。同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にも置かれていて（プレースホルダー版とセットです）、このページとヘルプがずれることはあり得ません。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます。その起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
+このページはコマンドの完全な一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています。ヘルプの出力そのものはテストが `tests/fixtures/help/all.txt` と照合して固定しており、このページはその一覧を書き写したものです。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます。その起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
 
 プロジェクト、レーンとリーダー、内部の各グループのコマンドには、GitHub を読み書きするものがあります（`claim-*`、`queue-*`、`gate-*`、`pr-*`、`audit-gate`、`forge-*`、`labels-*`、`card-import-*`、`card-summary-*`）。GitHub は作業台帳ではありません。台帳はローカルのカード台帳（`moai card`）で、GitHub が運ぶのはリリース、CI、リリースゲートです。これらのコマンドが扱うプルリクエストは、リリースのプルリクエストです。[GitHub](/ja/reference/github/) を参照してください。
 
@@ -80,6 +80,9 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `go-settings-plan` | Go 世代の設定キーの掃除をプレビューします |
 | `go-settings-apply` | Go 世代の設定キーを掃除します |
 | `go-settings-revert` | Go 世代の設定掃除を元に戻します |
+| `go-mcp-plan` | v3 の moai mcp-server エントリの廃止をプレビューします |
+| `go-mcp-apply` | v3 の moai mcp-server エントリを廃止します |
+| `go-mcp-revert` | v3 の MCP エントリの廃止を元に戻します |
 | `agents-merge-plan` | AGENTS.local.md の CLAUDE.local.md へのマージをプレビューします |
 | `agents-merge-apply` | AGENTS.local.md を CLAUDE.local.md にマージします |
 | `agents-merge-revert` | AGENTS.local.md のマージを元に戻します |
@@ -94,6 +97,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | コマンド | 1 行ヘルプ |
 | --- | --- |
 | `update` | MoAI のスキルとエージェントをインストールまたは更新します |
+| `config` | ランチャーの設定を表示または変更します |
 | `go-state-plan` | Go 世代の .moai フォルダーの移動をプレビューします |
 | `go-state-apply` | プレビューした Go 世代の .moai フォルダーを移動します |
 | `go-state-revert-plan` | Go 世代のフォルダー移動の取り消しをプレビューします |
@@ -111,6 +115,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `home-archive-revert` | 前の HOME 状態フォルダーのアーカイブを元に戻します |
 | `host-wake` | ホストアダプター経由で 1 回ウェイクします |
 | `star-ask` | 控えめなスターのお願い |
+| `participation` | 改善への参加の回答を表示または変更します |
 | `worktree-move-plan` | このクローンのワークツリーの移動をプレビューします |
 | `worktree-move-apply` | プレビューしたワークツリーを移動します |
 | `update-plan` | update がホストのコピーに書き込む内容をプレビューします |
@@ -154,14 +159,16 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `key-set` | プロバイダーキーを保管します |
 | `key-status` | キーを表示せずに確認します |
 | `key-remove` | 保管したキーを削除します |
-| `key-use` | このプロジェクトの GLM キー、または名前のローテーションを紐付けます |
-| `key-which` | 起動がどのキーを取るかと、ローテーションの次の選択を答えます |
+| `key-use` | このプロジェクトの GLM キー、または分け合う名前の束を紐付けます |
+| `key-which` | 起動がどのキーを取るかと、紐付けた束が何を分け合うかを答えます |
 | `key-list` | 保管済みの名前付き glm キーと、そのバインド先プロジェクトを一覧します |
 | `key-helper` | Claude Code 用に保管したプロバイダーキーを表示します |
 | `key-import-plan` | 古いキーファイルの取り込みをプレビューします |
 | `key-import-apply` | プレビューした古いキーファイルを取り込みます |
 | `keys-revert` | ある更新が取り込んだキーを元に戻します |
 | `models-revert` | ある更新が保存したモデル設定を元に戻します |
+
+束が紐付いたプロジェクトでは、新しい `moai glm` 起動のたびに、このマシンで起動中のセッションが最も少ないキーの中から無作為に 1 つを選びます。
 
 ## 診断
 
@@ -225,6 +232,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `heavy-slot-status` | 現在保持されているヘビー実行スロットを一覧します |
 | `resource-plan` | このマシンのリソース既定値をプレビューします |
 | `resource-apply` | 選んだリソース既定値を保存します |
+| `smoke` | 一時環境でスモークハーネスを実行します |
 | `goal-show` | このクローンの常設ゴールを表示します |
 | `goal-plan` | 常設ゴールの変更をプレビューします |
 | `goal-apply` | プレビューした常設ゴールの変更を書き込みます |
@@ -245,6 +253,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `audit-claim` | プルリクエストの head 1 つのレビューを予約します |
 | `audit-verdict-line` | レビュー対象 head の判定の最初の行を表示します |
 | `audit-gate` | PR の head がそのティアに必要なレビューを持つかを判定します |
+| `check-guard` | 保護されたチェック一覧でプルリクエストを判定します |
 | `release-audit-summary` | リリース範囲の判定を 1 つの PR コメントにまとめます |
 | `trailers` | コミットの identity トレーラーを表示します |
 | `trailer-check` | トレーラーが欠けているか形が崩れているコミットを報告します |
@@ -285,6 +294,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `parity-check` | テンプレートと生成ファイルを比較します |
 | `plan-admit` | プランを実行に受け入れます |
 | `run-verify` | 実行に固定された検証を再確認します |
+| `eval` | 追跡中の評価セットを実行するか、指摘を採点します |
 
 ## 内部
 
@@ -326,6 +336,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `branch-gc-apply` | プレビューしたローカルブランチを削除します |
 | `worktree-slot` | シードから温めておく固定のワークツリースロット |
 | `worktree-new` | プライマリチェックアウトにレーンのワークツリーを作成して検証します |
+| `throwaway-repo` | 使い捨ての検証用リポジトリを作成します |
 | `worktree-install-plan` | スコープを絞ったパッケージインストールをプレビューします |
 | `hygiene-plan` | holding フォルダーへ移してよいものをプレビューします |
 | `hygiene-apply` | プレビューした残りものを holding フォルダーへ移します |

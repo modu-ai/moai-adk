@@ -6,7 +6,7 @@ sidebar:
 source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 ---
 
-이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다. 같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 들어 있어서, 이 페이지와 도움말이 어긋날 수 없습니다. 명령어의 옵션과 예제는 `moai <command> --help`에서 볼 수 있습니다. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)과 `moai --help`에 있습니다.
+이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다. 도움말 출력은 테스트가 `tests/fixtures/help/all.txt`와 대조해 고정하고, 이 페이지는 그 목록을 옮겨 적은 것입니다. 명령어의 옵션과 예제는 `moai <command> --help`에서 볼 수 있습니다. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)과 `moai --help`에 있습니다.
 
 프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 카드 장부가 아닙니다. 카드 장부는 로컬(`moai card`)에 있고, GitHub는 릴리스와 CI, 릴리스 게이트를 맡습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. 자세한 내용은 [GitHub](/ko/reference/github/)을 참고하세요.
 
@@ -80,6 +80,9 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `go-settings-plan` | Go 세대 설정 키 정리를 미리 봅니다 |
 | `go-settings-apply` | Go 세대 설정 키를 정리합니다 |
 | `go-settings-revert` | Go 세대 설정 정리를 되돌립니다 |
+| `go-mcp-plan` | v3의 moai mcp-server 항목 정리를 미리 봅니다 |
+| `go-mcp-apply` | v3의 moai mcp-server 항목을 정리합니다 |
+| `go-mcp-revert` | v3 MCP 항목 정리를 되돌립니다 |
 | `agents-merge-plan` | AGENTS.local.md를 CLAUDE.local.md로 합치는 것을 미리 봅니다 |
 | `agents-merge-apply` | AGENTS.local.md를 CLAUDE.local.md로 합칩니다 |
 | `agents-merge-revert` | AGENTS.local.md 합치기를 되돌립니다 |
@@ -94,6 +97,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
 | `update` | MoAI 스킬과 에이전트를 설치하거나 업데이트합니다 |
+| `config` | 런처 설정을 보거나 바꿉니다 |
 | `go-state-plan` | Go 세대 .moai 폴더의 이동을 미리 봅니다 |
 | `go-state-apply` | 미리 본 Go 세대 .moai 폴더를 옮깁니다 |
 | `go-state-revert-plan` | Go 세대 폴더 이동의 되돌리기를 미리 봅니다 |
@@ -111,6 +115,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `home-archive-revert` | 이전 HOME 상태 폴더의 보관을 되돌립니다 |
 | `host-wake` | 호스트 어댑터로 웨이크를 한 번 수행합니다 |
 | `star-ask` | GitHub 스타를 정중히 요청합니다 |
+| `participation` | 개선 참여 답변을 보거나 바꿉니다 |
 | `worktree-move-plan` | 이 클론의 워크트리 이동을 미리 봅니다 |
 | `worktree-move-apply` | 미리 본 워크트리들을 옮깁니다 |
 | `update-plan` | 갱신이 호스트 사본에 쓰는 것을 미리 봅니다 |
@@ -154,14 +159,16 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `key-set` | 프로바이더 키를 저장합니다 |
 | `key-status` | 키를 보여 주지 않고 확인합니다 |
 | `key-remove` | 저장한 키를 지웁니다 |
-| `key-use` | 이 프로젝트의 GLM 키, 또는 이름들의 회전 목록을 묶습니다 |
-| `key-which` | 실행이 어느 키를 가져가는지와 회전의 다음 차례를 말해 줍니다 |
+| `key-use` | 이 프로젝트의 GLM 키, 또는 함께 나눠 쓸 이름 묶음을 연결합니다 |
+| `key-which` | 실행이 어느 키를 가져가는지와 연결한 묶음이 무엇을 나누는지 알려 줍니다 |
 | `key-list` | 저장된 이름 붙은 glm 키와 그에 연결된 프로젝트를 나열합니다 |
 | `key-helper` | Claude Code에 저장된 프로바이더 키를 출력합니다 |
 | `key-import-plan` | 옛 키 파일의 임포트를 미리 봅니다 |
 | `key-import-apply` | 미리 본 옛 키 파일을 임포트합니다 |
 | `keys-revert` | 한 갱신이 임포트한 키들을 되돌립니다 |
 | `models-revert` | 한 갱신이 저장한 모델 설정을 되돌립니다 |
+
+묶음이 연결된 프로젝트에서는 새 `moai glm` 실행마다 이 머신에서 켜진 세션이 가장 적은 키 가운데 무작위로 하나를 고릅니다.
 
 ## 진단
 
@@ -225,6 +232,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `heavy-slot-status` | 지금 잡혀 있는 무거운 실행 슬롯을 나열합니다 |
 | `resource-plan` | 이 머신의 자원 기본값을 미리 봅니다 |
 | `resource-apply` | 고른 자원 기본값을 저장합니다 |
+| `smoke` | 임시 환경에서 스모크 하네스를 돌립니다 |
 | `goal-show` | 이 클론의 상시 목표를 보여 줍니다 |
 | `goal-plan` | 상시 목표의 변경을 미리 봅니다 |
 | `goal-apply` | 미리 본 상시 목표 변경을 씁니다 |
@@ -245,6 +253,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `audit-claim` | 하나의 풀 리퀘스트 헤드의 리뷰를 예약합니다 |
 | `audit-verdict-line` | 리뷰한 헤드의 판정 첫 줄을 출력합니다 |
 | `audit-gate` | PR 헤드가 자기 티어에 필요한 리뷰를 갖췄는지 판정합니다 |
+| `check-guard` | 보호된 검사 목록으로 풀 리퀘스트를 판정합니다 |
 | `release-audit-summary` | 릴리스 범위의 판정을 하나의 PR 코멘트로 모읍니다 |
 | `trailers` | 커밋의 아이덴티티 트레일러를 출력합니다 |
 | `trailer-check` | 트레일러가 빠졌거나 형식이 틀린 커밋을 보고합니다 |
@@ -285,6 +294,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `parity-check` | 템플릿과 그 생성 파일을 비교합니다 |
 | `plan-admit` | 계획을 실행에 받아들입니다 |
 | `run-verify` | 실행이 고정해 둔 검증을 다시 검사합니다 |
+| `eval` | 추적되는 평가 세트를 돌리거나 결과를 채점합니다 |
 
 ## 내부
 
@@ -326,6 +336,7 @@ source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 | `branch-gc-apply` | 미리 본 로컬 브랜치를 지웁니다 |
 | `worktree-slot` | seed의 빌드 출력으로 워밍업된 상태에서 시작하는 고정 워크트리 슬롯입니다 |
 | `worktree-new` | 기본 체크아웃에 레인 워크트리를 만들고 검증합니다 |
+| `throwaway-repo` | 버려도 되는 연습용 저장소를 만듭니다 |
 | `worktree-install-plan` | 범위를 정해 둔 패키지 설치를 미리 봅니다 |
 | `hygiene-plan` | 보관 폴더로 옮길 수 있는 것을 미리 봅니다 |
 | `hygiene-apply` | 미리 본 잔여물을 보관 폴더로 옮깁니다 |

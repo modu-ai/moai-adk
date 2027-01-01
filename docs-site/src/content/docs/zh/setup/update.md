@@ -70,7 +70,7 @@ MoAI 在项目的 generation manifest 里记录最后一次应用项目文件的
 
 ## MoAI 安装在哪里
 
-安装脚本（见 [安装](/zh/start/install/)）把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接 `moai` 命令，所以各版本并存，升级只替换一个链接。脚本安装的是 v4 发行版；从源码构建是另一种方式。
+安装脚本（见 [安装](/zh/start/install/)）把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接 `moai` 命令，所以各版本并存，升级只替换一个链接。脚本安装的是 v4 发行版；从源码构建是另一种方式（[安装](/zh/start/install/)）。
 
 ## 接下来去哪里
 
