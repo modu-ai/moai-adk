@@ -80,3 +80,42 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - none: 레인은 사용자에게 직접 묻지 않았어요. 범위는 2027-01-01 CI 개선 승인과 리더의 카드 지시에서 왔고, 사용자의 선택은 리더 채팅에서 받은 revision 2 승인이에요(노트 16340, 16342).
+
+## Result
+
+변경 head `a77b3f2957b9ceb4afc9c2892f0b95073ce30024`, base `2cb571e7ee93d50928f3e6a3728801e7dcf408b1`.
+
+바뀐 파일: `.github/workflows/cache-warm.yml`(조건 아홉 줄, 요약 문구 세 곳, 주석 두 줄), `tests/card/github_workflow_rules.rs`(새 규칙 둘과 테스트 둘, 순서 테스트의 `timed()` 헬퍼에 `if:` 줄 추가).
+
+- AC-1 met: `cargo nextest run --offline --locked --test card -E 'test(cache_warm_)'` exit 0, 8 passed. 조건 줄을 하나씩 지우거나 뒤집은 복사본 18개를 규칙이 거절해요.
+- AC-2 met: 같은 실행. 문구, `CACHE_HIT` 조건, env를 하나씩 깨뜨린 복사본 9개를 규칙이 거절해요.
+- AC-3 met: `cargo nextest run --offline --locked --test card -E 'test(github_workflow_rules) or test(release_ci_v4) or test(triggers_)'` exit 0, 107 passed.
+- AC-4 not_run: `warm/<name>` push 부분은 충족했어요(아래 표). `main` 예약 실행 부분은 릴리스가 `main`에 올라간 뒤에 봐요. 담당: 리더(릴리스 뒤 확인).
+- AC-5 met: run 53159362897(아래 표). 임시 커밋 `e77465537760eeb4adfb5c0ed487f350b3470d82`의 job `env`에 `CARGO_WARM_PROBE: "1"`을 더해 키를 바꿨어요. 아홉 단계가 모두 돌았고, 세 job에 `... Saving cache ...`가 찍혔고, `gh cache list --ref refs/heads/warm/c1209`에 그 키 세 개가 보여요. 임시 커밋은 확인용 브랜치에만 있고 변경 head에 없어요.
+- AC-6 not_run: 랜딩 뒤의 랜딩 게이트에서 봐요. 담당: 리더(랜딩 뒤 확인).
+
+AC-4 `warm/<name>` push: run 53159199707(`warm/c1209`, 2027-01-02 00:31 KST, success). 비교 대상은 예약 실행 53056313295예요.
+
+| 항목 | 53056313295 | 53159199707 |
+| --- | --- | --- |
+| 전체 시간 | 871초 | 48초 |
+| linux job | 432초 | 20초 |
+| windows job | 703초 | 38초 |
+| macos job | 859초 | 20초 |
+| summary job | 4초 | 2초 |
+| 러너 시간 합계 | 1,998초 | 80초 |
+| 컴파일 단계 아홉 개 | 실행 | 모두 `skipped` |
+
+세 job 모두 `full match: true`로 복원하고 `Cache up-to-date.`로 끝났어요. `gh cache list --ref refs/heads/warm/c1209`는 비어 있었어요(저장 없음). 단계 요약의 출력 문구는 로그에 남지 않아서 AC-2의 테스트로만 확인했어요.
+
+AC-5 적중 없는 실행: run 53159362897(`warm/c1209`, success).
+
+| job | job 시간 | Build moai | test binaries | Clippy | 저장된 키 | 크기(바이트) |
+| --- | --- | --- | --- | --- | --- | --- |
+| linux | 588초 | 89초 | 297초 | 177초 | `v0-rust-moai-gate-Linux-Linux-x64-6d56007e-6bc0b443` | 103,702,697 |
+| windows | 773초 | 151초 | 380초 | 175초 | `v0-rust-moai-gate-Windows-Windows_NT-x64-54954ac3-6bc0b443` | 110,050,917 |
+| macos | 903초 | 146초 | 479초 | 245초 | `v0-rust-moai-gate-macOS-Darwin-arm64-4303ec22-6bc0b443` | 95,955,280 |
+
+전체 시간 915초, 러너 시간 합계 2,270초예요. 세 job 모두 `No cache found.`였어요. `env` 해시가 복원 접두어에도 들어가서, 접두어 부분 복원 경로는 실행으로 보지 못했어요. `Cargo.toml`은 카드 범위 밖이라 `[package.metadata]` 방식은 쓰지 않았어요.
+
+`actionlint .github/workflows/cache-warm.yml` exit 0, `cargo fmt --all --check` exit 0. 가드 뮤턴트 다섯 개는 각각 맡은 테스트를 exit 100으로 실패시켜요(READY 노트에 적어요).
