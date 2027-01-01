@@ -3823,28 +3823,15 @@ fn hidden_change(wt: &Path) -> Option<&'static str> {
 /// The ledger and nesting facts the plan read, read again right before `apply` acts on `wt`
 /// (SPEC-20261123-worktree-slots REQ-8): a card claim made after the plan, a ledger that can no
 /// longer be read, or a worktree added inside `wt` since, each refuse. `worktrees` is the list
-/// `apply` read, canonical paths with the primary first; git's list is read again for what was
-/// added after it, as during an install delete. The claims are read from the ledger of `home`
-/// (`$HOME` when `None`), the same one the plan read.
+/// `apply` read, canonical paths with the primary first. The claims are read from the ledger of
+/// `home` (`$HOME` when `None`), the same one the plan read.
 fn recheck_claims_and_nesting(
     wt: &Path,
     top: &Path,
     worktrees: &[PathBuf],
     home: Option<&Path>,
 ) -> Option<&'static str> {
-    let Some(listing) = git_out(top, &["worktree", "list", "--porcelain"]) else {
-        return Some("status_unknown");
-    };
-    let now = parse_worktree_list(&listing)
-        .into_iter()
-        .filter(|e| !e.bare)
-        .map(|e| fs::canonicalize(&e.path).unwrap_or(e.path));
-    if worktrees
-        .iter()
-        .cloned()
-        .chain(now)
-        .any(|q| q != wt && q.starts_with(wt))
-    {
+    if worktrees.iter().any(|q| q != wt && q.starts_with(wt)) {
         return Some("nested_worktree");
     }
     let primary = worktrees.first().map_or(top, PathBuf::as_path);
@@ -3853,6 +3840,21 @@ fn recheck_claims_and_nesting(
         Ok(_) => None,
         Err(()) => Some("claim_check_unavailable"),
     }
+}
+
+/// A landing cleanup's addition to [`recheck_claims_and_nesting`]: git's list read again, for a
+/// worktree added inside `wt` after `apply` read its list, as during an install delete. The other
+/// modes do not ask (SPEC-20261231-landing-cleanup-same-rules REQ-12).
+fn nested_since(wt: &Path, top: &Path) -> Option<&'static str> {
+    let Some(listing) = git_out(top, &["worktree", "list", "--porcelain"]) else {
+        return Some("status_unknown");
+    };
+    parse_worktree_list(&listing)
+        .into_iter()
+        .filter(|e| !e.bare)
+        .map(|e| fs::canonicalize(&e.path).unwrap_or(e.path))
+        .any(|q| q != wt && q.starts_with(wt))
+        .then_some("nested_worktree")
 }
 
 /// SPEC-20261129-worktree-build-trim REQ-12: for a worktree of the place, a reservation of the
@@ -4008,6 +4010,13 @@ fn act_on(
     let landing = place && pace.place_removal.is_some() && !pace.remove_place;
     let recheck = |planned: &[String], installs_gone: bool| -> Option<&'static str> {
         recheck_claims_and_nesting(&wt, top, worktrees, home)
+            .or_else(|| {
+                // Only a landing hands pairs; it removes worktrees outside the place too.
+                pace.place_removal
+                    .is_some()
+                    .then(|| nested_since(&wt, top))
+                    .flatten()
+            })
             .or_else(|| {
                 place
                     .then(|| recheck_branch_claim(&wt, top, primary, home))
@@ -6098,17 +6107,24 @@ mod tests {
         }
         assert!(wt.is_dir() && inner.is_dir());
 
-        // git is asked again: a list that is behind does not hide a worktree added inside.
-        let without_inner = vec![primary.clone(), wt.clone()];
+        // The list `apply` was handed refuses by itself: this path is in it and not in git's.
+        let listed_only = vec![primary.clone(), wt.clone(), wt.join("ghost")];
+        for action in ["trim", "remove"] {
+            assert_eq!(
+                act(action, &listed_only),
+                Err("refused: nested_worktree".to_string())
+            );
+        }
+        // A landing asks git again: a list that is behind does not hide the worktree inside.
         assert_eq!(
-            act("trim", &without_inner),
+            act_as_landing(&entry("remove"), &primary, &wt),
             Err("refused: nested_worktree".to_string())
         );
-        gc_git(&primary, &["worktree", "remove", inner.to_str().unwrap()]);
 
         let state = primary.join(crate::PROJECT_STATE_DIR);
         fs::create_dir_all(&state).unwrap();
         fs::write(state.join("project.yaml"), "not a profile").unwrap();
+        let without_inner = vec![primary.clone(), wt.clone()];
         assert_eq!(
             act("trim", &without_inner),
             Err("refused: claim_check_unavailable".to_string())
