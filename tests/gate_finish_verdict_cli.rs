@@ -218,7 +218,11 @@ impl World {
     /// `session-register --name leader --mode leader` as `session`: `card finish --by leader`
     /// is accepted only from the session of the registry's live leader entry
     /// (SPEC-20261217-session-registry-cleanup REQ-1).
+    /// A leader stands on the integration branch while it registers (SPEC-20270101-leader-contract
+    /// REQ-2): `HEAD` names `integ` for that one call, then the fixture's checkout resumes.
     fn register_leader_as(&self, session: &str) {
+        let head = git(&self.project, &["symbolic-ref", "HEAD"]);
+        git(&self.project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
         let mut cmd = self.home.command(&[
             "session-register",
             self.p.as_str(),
@@ -231,6 +235,7 @@ impl World {
             .env(SESSION_VAR, session)
             .stdin(Stdio::null());
         let out = cmd.output().expect("run moai");
+        git(&self.project, &["symbolic-ref", "HEAD", head.trim()]);
         assert_eq!(
             out.status.code(),
             Some(0),
@@ -238,6 +243,29 @@ impl World {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// [`Self::finish_as`] for a session that holds the card it closes: a registration refuses a
+    /// card holder (SPEC-20270101-leader-contract REQ-2), so the holder is set aside while
+    /// `session` registers and restored before the finish.
+    fn finish_as_holder(&self, session: &str, card: &str, extra: &[&str]) -> Output {
+        let path = ledger::ledger_path(self.home.path(), "demo").unwrap();
+        let pass = |from: &str, to: &str| {
+            let conn = Connection::open(&path).unwrap();
+            let sql = "UPDATE reservation SET holder = ?2 WHERE holder = ?1";
+            assert_eq!(
+                conn.execute(sql, [from, to]).unwrap(),
+                1,
+                "{from} holds no card"
+            );
+        };
+        pass(session, "set-aside");
+        self.register_leader_as(session);
+        pass("set-aside", session);
+        let mut all = vec!["finish", card];
+        all.extend_from_slice(extra);
+        all.extend_from_slice(&["--by", "leader"]);
+        self.card(Some(session), &all)
     }
 
     fn finish_as(&self, session: &str, card: &str, extra: &[&str]) -> Output {
@@ -373,7 +401,7 @@ fn ac6_the_other_evidence_reads_no_verdict() {
         fs::write(reports.join("r.md"), "the report\n").unwrap();
         // The holder of the card closes it: a research card has no landing to pass the gate of
         // another session's live lease.
-        let done = result(&w.finish_as(
+        let done = result(&w.finish_as_holder(
             S_A,
             &card,
             &["--evidence-report", "reports/r.md", "--met", "1=x"],
@@ -395,7 +423,7 @@ fn ac6_the_other_evidence_reads_no_verdict() {
     )
     .unwrap();
     drop(conn);
-    let done = result(&w.finish_as(S_A, &card, &["--met", "1=x"]));
+    let done = result(&w.finish_as_holder(S_A, &card, &["--met", "1=x"]));
     assert_eq!(done["closed"], json!(true), "{done}");
     assert_eq!(done["via"], "merged_pr", "{done}");
 }

@@ -557,6 +557,17 @@ impl World {
         name
     }
 
+    /// The leader holds `card` at generation 1. `card take` refuses the confirmed leader
+    /// (SPEC-20270101-leader-contract REQ-6), so a lane takes it and the fixture rewrites the
+    /// holder of the reservation.
+    fn leader_holds(&self, card: &str) {
+        result(&self.card(Some(S_A), &["take", card]));
+        self.sql(&format!(
+            "UPDATE reservation SET holder = '{S_L}' WHERE status = 'held' AND card_id = {}",
+            card.trim_start_matches("C-")
+        ));
+    }
+
     /// `S_A` takes the card, sends it to review and records `head` as landed. With `release`
     /// it then reopens and gives the card back (a ready card with a landing event); without,
     /// it stays in review with the reservation held.
@@ -1249,7 +1260,7 @@ fn ac3_a_live_lease_of_another_session_refuses_and_an_ended_one_passes() {
 fn ac3_a_live_lease_of_the_caller_passes() {
     let w = World::new();
     let own = w.card_named("task", "apps/a/", &["one"]);
-    result(&w.card(Some(S_L), &["take", &own]));
+    w.leader_holds(&own);
     let got = result(&w.finish(
         Some(S_L),
         &own,
@@ -2216,7 +2227,7 @@ fn ac13_an_open_criterion_without_a_met_option_records_the_landing_once_and_clos
     assert_eq!(w.dump(), after, "the call without a met option wrote");
 
     // The caller's own reservation stays, with its generation.
-    result(&w.card(Some(S_L), &["take", &held]));
+    w.leader_holds(&held);
     let before_held = w.dump();
     let got = result(&w.finish(
         Some(S_L),

@@ -165,7 +165,7 @@ mod finish_note {
 
     const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
     const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
-    /// The lane that takes the cards: the leader (`S_A`) holds none (SPEC-20270101-leader-contract
+    /// The lane that takes a card: the leader (`S_A`) takes none (SPEC-20270101-leader-contract
     /// REQ-6).
     const S_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 
@@ -228,16 +228,12 @@ mod finish_note {
         }
 
         fn card(&self, stdin: Option<&str>, args: &[&str]) -> Output {
-            self.card_as(S_A, stdin, args)
-        }
-
-        fn card_as(&self, session: &str, stdin: Option<&str>, args: &[&str]) -> Output {
             let mut all = vec!["card"];
             all.extend_from_slice(args);
             all.extend_from_slice(&["--project", &self.p]);
             let mut cmd = self.home.command(&all);
             cmd.env("LC_ALL", "C")
-                .env(SESSION_VAR, session)
+                .env(SESSION_VAR, S_A)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -249,11 +245,7 @@ mod finish_note {
         }
 
         fn ok(&self, stdin: Option<&str>, args: &[&str]) -> Value {
-            self.ok_as(S_A, stdin, args)
-        }
-
-        fn ok_as(&self, session: &str, stdin: Option<&str>, args: &[&str]) -> Value {
-            let out = self.card_as(session, stdin, args);
+            let out = self.card(stdin, args);
             assert_eq!(
                 out.status.code(),
                 Some(0),
@@ -263,6 +255,24 @@ mod finish_note {
             let v: Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(v["ok"], json!(true), "{v}");
             v["result"].clone()
+        }
+
+        /// The leader holds `card` at generation 1: a lane takes it and the fixture rewrites the
+        /// holder of the reservation, since `card take` refuses the confirmed leader.
+        fn leader_holds(&self, card: &str) {
+            let mut take = self
+                .home
+                .command(&["card", "take", card, "--project", &self.p]);
+            let out = take.env(SESSION_VAR, S_B).output().expect("run moai");
+            assert_eq!(out.status.code(), Some(0), "{}", super::text(&out));
+            let mut l = ledger::open_write(self.home.path(), "demo").unwrap();
+            l.with_write_tx(|tx, _| {
+                let rewrite =
+                    format!("UPDATE reservation SET holder = '{S_A}' WHERE status = 'held'");
+                tx.execute_batch(&rewrite)?;
+                Ok(())
+            })
+            .unwrap();
         }
 
         /// A research card in review with one report note; returns the card, the note's number
@@ -277,13 +287,9 @@ mod finish_note {
             );
             let card = added["name"].as_str().unwrap().to_string();
             self.ok(None, &["ready", &card]);
-            self.ok_as(S_B, None, &["take", &card]);
-            let note = self.ok_as(
-                S_B,
-                Some("the finding\n"),
-                &["note", &card, "--kind", "report"],
-            );
-            self.ok_as(S_B, None, &["review", &card, "--generation", "1"]);
+            self.leader_holds(&card);
+            let note = self.ok(Some("the finding\n"), &["note", &card, "--kind", "report"]);
+            self.ok(None, &["review", &card, "--generation", "1"]);
             (
                 card,
                 note["note_id"].as_i64().unwrap(),

@@ -241,6 +241,18 @@ fn launch_is_refused_from_a_worktree_another_branch_and_an_unreadable_folder() {
     };
     check(&linked, "linked worktree");
     check(&unreadable, "the checkout cannot be read");
+    // A `.git` that cannot be opened is refused as unread too, never passed as no repository.
+    // Outside the HOME: its snapshot reads every file under it.
+    let outside = tempfile::tempdir().unwrap();
+    let closed = outside.path().to_path_buf();
+    fs::create_dir_all(closed.join(".git")).unwrap();
+    let mode = |mode: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(closed.join(".git"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o000);
+    check(&closed, "the checkout cannot be read");
+    mode(0o755);
     git(&f.project, &["switch", "-q", "-c", "other"]);
     check(&f.project, "not the integration branch NeXT");
     git(&f.project, &["switch", "-q", "--detach"]);
@@ -260,6 +272,11 @@ fn launch_without_an_integration_branch_leaves_only_the_branch_unchecked() {
     fs::write(f.profile_path(), "work_flow: [not json").unwrap();
     let out = f.run(None, &["cc", "-l", "--dry-run"]);
     refused(&out, "leader launch refused", "the branch cannot be read");
+    // A folder in no repository has no checkout to stand in.
+    let plain = f.home.path().join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    let out = f.run_in(&plain, None, &["cc", "-l", "--dry-run"]);
+    assert!(out.status.success(), "{}", said(&out));
 }
 
 #[test]

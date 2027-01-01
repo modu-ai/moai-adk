@@ -156,13 +156,29 @@ pub(crate) fn check_leader_rules(
 /// (SPEC-20270101-leader-contract REQ-1, REQ-2, REQ-5).
 pub const RECOVERY: &str = "Recover without losing work: commit your changes by explicit path where you stand, leave a card note, hand the card to a lane (`moai card handoff`) or release it (`moai card release`), release this registration (`moai session-register --show --name leader`, then `moai session-register . --name leader --release --instance <instance>`), `/exit` and keep the worktree, then check the branch of the primary checkout and start a new leader there with `moai cc -l` (without -r or -c). No stash, no reset, no hook turned off.";
 
+/// Whether `folder` or a folder above it holds a `.git` entry. A folder that cannot be examined is
+/// an error, so it is never read as "no repository".
+fn in_repository(folder: &Path) -> Result<bool, String> {
+    let unread = |e: std::io::Error| format!("the checkout cannot be read ({e})");
+    for dir in std::fs::canonicalize(folder).map_err(unread)?.ancestors() {
+        if dir.join(".git").try_exists().map_err(unread)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether `folder` is in the primary checkout on the profile's integration branch; the error is
 /// the failed condition. A checkout or a branch that cannot be read is an error that says so, never
 /// a pass (REQ-3); a profile that names no integration branch leaves the branch unchecked (REQ-4).
+/// A folder in no repository has no checkout to stand in, so nothing is judged there.
 // @cc:careful both leader refusals and the round plan's attention item answer from this; a read
 // failure that turned into `Ok` would let a leader start inside a lane's worktree.
 pub fn check_place(folder: &Path) -> Result<(), String> {
     let unread = |why: String| format!("the checkout cannot be read ({why})");
+    if !in_repository(folder)? {
+        return Ok(());
+    }
     let out = crate::landcore::worktree::folders(folder).map_err(unread)?;
     let mut lines = out.lines().map(str::trim);
     let (Some(own), Some(common), Some(top)) = (lines.next(), lines.next(), lines.next()) else {
@@ -205,8 +221,8 @@ pub fn check_leader_place(project: &Path) -> Result<(), String> {
     check_place(project)?;
     let unread = |why: String| format!("the checkout cannot be read ({why})");
     let here = std::env::current_dir().map_err(|e| unread(e.to_string()))?;
-    // No `.git` above the folder: it is in no repository, so not in this one.
-    if !here.ancestors().any(|d| d.join(".git").exists()) {
+    // A folder or a project in no repository: the running folder says nothing about it.
+    if !in_repository(&here)? || !in_repository(project)? {
         return Ok(());
     }
     let common = |folder: &Path| -> Result<std::path::PathBuf, String> {
