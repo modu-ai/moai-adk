@@ -2721,6 +2721,8 @@ fn text_rules() -> Vec<TextRule> {
         on(CACHE_WARM, cache_warm_is_started_by_a_push_or_by_hand),
         on(CACHE_WARM, cache_warm_saves_the_gate_cache),
         on(CACHE_WARM, cache_warm_summary_only_reads),
+        on(CACHE_WARM, cache_warm_compiles_only_without_an_exact_hit),
+        on(CACHE_WARM, cache_warm_summary_says_the_compile_was_skipped),
         on(
             LAND_GATE_LINUX,
             gate_restores_the_shared_cache_and_never_saves,
@@ -3566,6 +3568,48 @@ fn cache_warm_saves_the_gate_cache(file: &str, text: &str) -> Checked {
     Ok(())
 }
 
+/// The condition of a compile step of a `cache-warm` job: after an exact hit nothing would be
+/// saved, so the step is skipped. Every other answer of the cache step, an empty one included,
+/// compiles.
+const EXACT_HIT_SKIP: &str = "steps.cache.outputs.cache-hit != 'true'";
+
+/// SPEC-20270101-ci-cache-warm-skip REQ-1 to REQ-3: the three compile steps of all three jobs
+/// carry the same exact-hit condition.
+fn cache_warm_compiles_only_without_an_exact_hit(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let flow = load(file, text)?;
+    for job_id in ["linux", "windows", "macos"] {
+        let steps = seq_at(file, &flow, &format!("jobs.{job_id}.steps"))?;
+        for (name, _) in WARM_COMPILE {
+            is_text(file, step(file, steps, name)?.1, "if", EXACT_HIT_SKIP)?;
+        }
+    }
+    Ok(())
+}
+
+/// SPEC-20270101-ci-cache-warm-skip REQ-4: the summary of each compile job says that the compile
+/// was skipped, and only after an exact hit.
+fn cache_warm_summary_says_the_compile_was_skipped(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let flow = load(file, text)?;
+    for job_id in ["linux", "windows", "macos"] {
+        let steps = seq_at(file, &flow, &format!("jobs.{job_id}.steps"))?;
+        let summary = step(file, steps, "Job summary")?.1;
+        is_text(
+            file,
+            summary,
+            "env.CACHE_HIT",
+            "${{ steps.cache.outputs.cache-hit }}",
+        )?;
+        has(
+            file,
+            run_of(file, summary)?,
+            "if [ \"$CACHE_HIT\" = \"true\" ]; then\n    echo \"- compile skipped: exact cache hit\"\n  fi\n",
+        )?;
+    }
+    Ok(())
+}
+
 /// REQ-5, REQ-6: every `Dependency cache` step of the four restoring workflows names the shared
 /// key and keeps `save-if: false`, and its job has the `env` of the `cache-warm` jobs, because the
 /// key holds the `CARGO*`, `RUST*` and `CC*` environment.
@@ -3811,7 +3855,7 @@ fn cache_warm_jobs_save_the_gate_cache_with_the_gate_toolchain_and_env() {
     // The compile steps come in this order; two whole steps in swapped places are out of order.
     let timed = |name: &str, id: &str, command: &str| {
         format!(
-            "      - name: {name}\n        id: {id}\n        run: |\n          start=\"$(date +%s)\"\n          {command}\n          echo \"seconds=$(( $(date +%s) - start ))\" >> \"$GITHUB_OUTPUT\"\n"
+            "      - name: {name}\n        id: {id}\n        if: {EXACT_HIT_SKIP}\n        run: |\n          start=\"$(date +%s)\"\n          {command}\n          echo \"seconds=$(( $(date +%s) - start ))\" >> \"$GITHUB_OUTPUT\"\n"
         )
     };
     let build = timed("Build moai", "build", "cargo build --locked --bin moai");
@@ -3831,6 +3875,70 @@ fn cache_warm_jobs_save_the_gate_cache_with_the_gate_toolchain_and_env() {
         CACHE_WARM,
         "is not after the previous step",
     );
+}
+
+/// `text` with only the `nth` (from 0) `from` replaced, so one of several equal lines is broken
+/// alone.
+fn broken_at(text: &str, from: &str, to: &str, nth: usize) -> String {
+    let (at, _) = text
+        .match_indices(from)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no `{from}` number {nth} to break"));
+    format!("{}{to}{}", &text[..at], &text[at + from.len()..])
+}
+
+#[test]
+fn cache_warm_compile_steps_skip_only_on_an_exact_hit() {
+    let text = repo(CACHE_WARM);
+    let rule = cache_warm_compiles_only_without_an_exact_hit;
+    rule(CACHE_WARM, &text).unwrap();
+    let line = format!("        if: {EXACT_HIT_SKIP}\n");
+    assert_eq!(text.matches(&line).count(), 9);
+    for nth in 0..9 {
+        refused(
+            rule(CACHE_WARM, &broken_at(&text, &line, "", nth)),
+            CACHE_WARM,
+            "nothing at `if`",
+        );
+        let flipped = line.replace("!=", "==");
+        refused(
+            rule(CACHE_WARM, &broken_at(&text, &line, &flipped, nth)),
+            CACHE_WARM,
+            "`if` is",
+        );
+    }
+}
+
+#[test]
+fn cache_warm_job_summary_says_the_compile_was_skipped() {
+    let text = repo(CACHE_WARM);
+    let rule = cache_warm_summary_says_the_compile_was_skipped;
+    rule(CACHE_WARM, &text).unwrap();
+    for nth in 0..3 {
+        for (from, to, why) in [
+            (
+                "echo \"- compile skipped: exact cache hit\"",
+                "echo \"- compiled\"",
+                "compile skipped: exact cache hit",
+            ),
+            (
+                "[ \"$CACHE_HIT\" = \"true\" ]",
+                "[ \"$CACHE_HIT\" != \"true\" ]",
+                "compile skipped: exact cache hit",
+            ),
+            (
+                "          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}\n",
+                "          CACHE_HIT: ${{ steps.cache.outputs.cache-miss }}\n",
+                "`env.CACHE_HIT` is",
+            ),
+        ] {
+            refused(
+                rule(CACHE_WARM, &broken_at(&text, from, to, nth)),
+                CACHE_WARM,
+                why,
+            );
+        }
+    }
 }
 
 #[test]
