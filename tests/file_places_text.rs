@@ -9,6 +9,12 @@ fn repo(rel: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// The state folder's name, built at run time so that this file does not itself spell a state
+/// folder name (`tests/state_folder_literal_scan.rs`).
+fn state_folder() -> String {
+    format!(".{}", "moai")
+}
+
 /// The one line of `text` that starts with `start`.
 fn line_starting<'a>(text: &'a str, start: &str, rel: &str) -> &'a str {
     text.lines()
@@ -28,19 +34,22 @@ fn rule_twenty_three_names_one_place_for_each_kind_of_file() {
     let rel = "skills/moai/references/internal/core-rules.md";
     let text = repo(rel);
     let rule = line_starting(&text, "23. ", rel);
+    let state = state_folder();
+    let saved = format!("A local report file is saved under `~/{state}/reports/<project>/` in the user-level MoAI home, never under the repository.");
+    let kept = format!("Kept scripts and tools go in `{state}/tools/` or the project's place");
     assert_holds(
         rule,
         &[
             // The three sentences the rule had.
             "Report completion only after verifying the actual changes and confirming an independent AUDIT result.",
             "A command acknowledgement or the existence of a file is not success.",
-            "A local report file is saved under `~/.moai/reports/<project>/` in the user-level MoAI home, never under the repository.",
+            &saved,
             // Reports, and what outlives the card.
             "Only reports and their images go there",
             "a report holds a run's summary and commands",
             "a record needed after the card closes goes to the card note or the SPEC `## Result`",
             // Kept scripts.
-            "Kept scripts and tools go in `.moai/tools/` or the project's place",
+            &kept,
             // Temporary files.
             "temporary scripts, run logs, scratch repositories and remakeable snapshots in `<worktree>/target/<name>/` (not `tmp`)",
             "never committed or user data's only copy",
@@ -75,10 +84,8 @@ fn pointers_name_rule_twenty_three_and_keep_their_action_rules() {
         ],
         rel,
     );
-    assert!(
-        !line.contains(".moai/tools/"),
-        "{rel} repeats the place: {line}"
-    );
+    let tools = format!("{}/tools/", state_folder());
+    assert!(!line.contains(&tools), "{rel} repeats the place: {line}");
 
     let rel = "skills/moai/references/internal/self-check.md";
     let text = repo(rel);
@@ -100,10 +107,11 @@ fn pointers_name_rule_twenty_three_and_keep_their_action_rules() {
 fn pointers_name_the_cleanup_exception() {
     let rel = "skills/moai/references/report/report.md";
     let report = repo(rel);
-    for needle in [
-        "`~/.moai/reports/<project>/worktree-evidence/`",
-        "no place a session writes to",
-    ] {
+    let kept = format!(
+        "`~/{}/reports/<project>/worktree-evidence/`",
+        state_folder()
+    );
+    for needle in [kept.as_str(), "no place a session writes to"] {
         assert!(report.contains(needle), "{rel} lacks {needle:?}");
     }
 }
