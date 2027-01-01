@@ -152,9 +152,7 @@ pub fn standing(project: &Path, home: &Path) -> Result<Value> {
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
-        .filter_map(|(card, payload)| {
-            serde_json::from_str(&payload).ok().map(|v| (card, v))
-        })
+        .filter_map(|(card, payload)| serde_json::from_str(&payload).ok().map(|v| (card, v)))
         .collect();
     // The newest step per worktree wins: a later attempt's row replaces the earlier one.
     let mut newest: std::collections::BTreeMap<String, (i64, Value)> =
@@ -173,7 +171,10 @@ pub fn standing(project: &Path, home: &Path) -> Result<Value> {
     let mut out = Vec::new();
     for (target, (card, payload)) in newest {
         let path = worktree_cleanup::reserved_path(&primary, &target);
-        if !listed.iter().any(|e| crate::worktree_slot::same(&e.path, &path)) {
+        if !listed
+            .iter()
+            .any(|e| crate::worktree_slot::same(&e.path, &path))
+        {
             continue;
         }
         let reasons: Vec<String> = payload["reasons"]
@@ -293,7 +294,8 @@ fn run_with(
     let mut sweep_runs = 0;
     if sweep && !ran.is_empty() {
         if let Ok(integration) = integration.as_deref() {
-            let sweep = worktree_cleanup::sweep_run(project, home, ledger.conn(), integration, &ran);
+            let sweep =
+                worktree_cleanup::sweep_run(project, home, ledger.conn(), integration, &ran);
             sweep_runs = 1;
             for entry in requests.iter_mut() {
                 let ran_here = entry["card_id"].as_i64().is_some_and(|c| ran.contains(&c));

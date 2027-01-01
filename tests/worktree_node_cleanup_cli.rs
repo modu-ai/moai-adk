@@ -590,14 +590,19 @@ fn install_rule_a_workspace_node_modules_goes_in_the_removal_preview() {
     let wt = fx.landed("workspace-install");
     write(&wt.join("apps/web/package.json"), "{}\n");
     write(&wt.join("apps/web/package-lock.json"), "{}\n");
-    git(&wt, &["add", "apps/web/package.json", "apps/web/package-lock.json"]);
+    git(
+        &wt,
+        &["add", "apps/web/package.json", "apps/web/package-lock.json"],
+    );
     git(&wt, &["commit", "-q", "-m", "web package"]);
     fx.take_into_integ(&wt);
     install(&wt.join("apps/web"));
     let plan = fx.plan(REMOVE);
     let e = entry(&plan, &wt);
     assert_eq!(e["action"], json!("remove"), "{e}");
-    let list = e["workspace_installs"].as_array().expect("workspace_installs");
+    let list = e["workspace_installs"]
+        .as_array()
+        .expect("workspace_installs");
     assert_eq!(list.len(), 1, "{e}");
     assert_eq!(list[0]["path"], json!("apps/web/node_modules"), "{e}");
     assert!(list[0]["entries"].as_u64().unwrap() > 0, "{e}");
@@ -617,7 +622,9 @@ fn install_rule_a_build_output_goes_in_the_removal_preview() {
     let plan = fx.plan(REMOVE);
     let e = entry(&plan, &goes);
     assert_eq!(e["action"], json!("remove"), "{e}");
-    let list = e["workspace_installs"].as_array().expect("workspace_installs");
+    let list = e["workspace_installs"]
+        .as_array()
+        .expect("workspace_installs");
     assert_eq!(list[0]["path"], json!(".next"), "{e}");
     let applied = fx.apply(REMOVE, &plan);
     assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
@@ -630,9 +637,15 @@ fn install_rule_a_build_output_goes_in_the_removal_preview() {
     let plan = fx.plan(REMOVE);
     let e = entry(&plan, &stays);
     assert_ne!(e["action"], json!("remove"), "{e}");
-    assert!(e["workspace_installs"].as_array().unwrap().is_empty(), "{e}");
+    assert!(
+        e["workspace_installs"].as_array().unwrap().is_empty(),
+        "{e}"
+    );
     let applied = fx.apply(REMOVE, &plan);
-    assert!(stays.join("apps/lib/.next/bundle.js").is_file(), "{applied}");
+    assert!(
+        stays.join("apps/lib/.next/bundle.js").is_file(),
+        "{applied}"
+    );
     assert!(fx.registered(&stays), "{applied}");
 }
 
@@ -645,7 +658,10 @@ fn install_rule_a_lock_hidden_by_assume_unchanged_keeps_the_preview() {
     let wt = fx.landed("assume-lock");
     install(&wt);
     fs::write(wt.join("package-lock.json"), "{\"changed\": true}\n").unwrap();
-    git(&wt, &["update-index", "--assume-unchanged", "package-lock.json"]);
+    git(
+        &wt,
+        &["update-index", "--assume-unchanged", "package-lock.json"],
+    );
     let plan = fx.plan(REMOVE);
     let e = entry(&plan, &wt);
     assert_ne!(e["action"], json!("remove"), "{e}");
@@ -669,7 +685,10 @@ fn install_rule_a_changed_workspace_folder_refuses_the_apply() {
     let wt = fx.landed("moving-workspace");
     write(&wt.join("apps/web/package.json"), "{}\n");
     write(&wt.join("apps/web/package-lock.json"), "{}\n");
-    git(&wt, &["add", "apps/web/package.json", "apps/web/package-lock.json"]);
+    git(
+        &wt,
+        &["add", "apps/web/package.json", "apps/web/package-lock.json"],
+    );
     git(&wt, &["commit", "-q", "-m", "web package"]);
     fx.take_into_integ(&wt);
     install(&wt.join("apps/web"));
@@ -678,7 +697,10 @@ fn install_rule_a_changed_workspace_folder_refuses_the_apply() {
     write(&wt.join("apps/web/node_modules/pkg/added.js"), "new\n");
     let applied = fx.apply(REMOVE, &plan);
     let first = &applied["result"]["results"][0];
-    println!("the changed workspace folder: {} ({})", first["status"], first["detail"]);
+    println!(
+        "the changed workspace folder: {} ({})",
+        first["status"], first["detail"]
+    );
     assert_ne!(first["status"], json!("removed"), "{applied}");
     assert!(fx.registered(&wt), "{applied}");
     assert!(
@@ -694,7 +716,11 @@ fn install_rule_a_changed_workspace_folder_refuses_the_apply() {
     assert_eq!(entry(&plan, &moving)["action"], json!("remove"), "{plan}");
     write(&moving.join(".next/extra.js"), "new\n");
     let applied = fx.apply(REMOVE, &plan);
-    assert_eq!(applied["ok"], json!(false), "the stale plan must refuse: {applied}");
+    assert_eq!(
+        applied["ok"],
+        json!(false),
+        "the stale plan must refuse: {applied}"
+    );
     assert!(fx.registered(&moving), "{applied}");
     assert!(moving.join(".next/bundle.js").is_file(), "{applied}");
     assert!(moving.join(".next/extra.js").is_file(), "{applied}");

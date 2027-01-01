@@ -1729,7 +1729,10 @@ mod shared_rules {
             )),
             "copy\n",
         );
-        write(&wt.join("docs/decisions-2026-11-08.md"), "- the lane's line\n");
+        write(
+            &wt.join("docs/decisions-2026-11-08.md"),
+            "- the lane's line\n",
+        );
         age_one(
             &wt.join(format!(
                 "target/check-affected-{head12}.run-1/summary-copy.txt"
@@ -1743,7 +1746,10 @@ mod shared_rules {
         let e = entry(&plan, &wt);
         assert_eq!(e["action"], json!("remove"), "{e}");
         let kinds = e["evidence_kinds"].as_array().expect("evidence_kinds");
-        assert!(kinds.contains(&json!("lane_notes")), "the .run-1 record: {e}");
+        assert!(
+            kinds.contains(&json!("lane_notes")),
+            "the .run-1 record: {e}"
+        );
         assert!(kinds.contains(&json!("docs_copy")), "the docs record: {e}");
 
         let applied = fx.apply(&plan, "empty");

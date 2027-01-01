@@ -1122,7 +1122,9 @@ fn install_candidates(wt: &Path) -> Option<Vec<String>> {
     let mut found = Vec::new();
     for rec in s.split('\0').filter(|r| r.len() > 3) {
         let (code, entry) = rec.split_at(3);
-        if code == "!! " && entry.ends_with('/') && entry != "node_modules/"
+        if code == "!! "
+            && entry.ends_with('/')
+            && entry != "node_modules/"
             && accepted_folder_name(entry)
         {
             found.push(entry.to_string());
@@ -1226,9 +1228,8 @@ pub(crate) fn ignored_split(
             for f in files {
                 let rel = f.strip_prefix(wt).ok()?.to_path_buf();
                 let shown = rel.to_string_lossy().replace('\\', "/");
-                let same_as_primary =
-                    fs::symlink_metadata(&f).is_ok_and(|m| m.is_file())
-                        && same_bytes(&f, &primary.join(&rel));
+                let same_as_primary = fs::symlink_metadata(&f).is_ok_and(|m| m.is_file())
+                    && same_bytes(&f, &primary.join(&rel));
                 if same_as_primary {
                     safe += 1;
                     safe_files.push(f);
@@ -1271,7 +1272,8 @@ pub(crate) fn ignored_split(
                     for f in &files {
                         let rel = f.strip_prefix(wt).ok()?.to_path_buf();
                         let shown = rel.to_string_lossy().replace('\\', "/");
-                        if credential_named(&shown) {
+                        // D-6 (B): the primary's same-bytes copy is no secret to name.
+                        if credential_named(&shown) && !same_bytes(f, &primary.join(&rel)) {
                             kept.push(shown.clone());
                             secret = Some(shown);
                             break;
@@ -1289,7 +1291,7 @@ pub(crate) fn ignored_split(
                     for f in inner {
                         let rel = f.strip_prefix(wt).ok()?.to_path_buf();
                         let shown = rel.to_string_lossy().replace('\\', "/");
-                        if credential_named(&shown) {
+                        if credential_named(&shown) && !same_bytes(&f, &primary.join(&rel)) {
                             kept.push(shown.clone());
                             secret = Some(shown);
                             break;
@@ -1563,10 +1565,7 @@ fn receipt_folder(dir: &Path, head12: &str, primary: &Path, tip: &str, later: bo
 /// regular file.
 fn docs_record(wt: &Path, rel: &str) -> bool {
     let mut cur = wt.to_path_buf();
-    let comps: Vec<&std::ffi::OsStr> = Path::new(rel)
-        .components()
-        .map(|c| c.as_os_str())
-        .collect();
+    let comps: Vec<&std::ffi::OsStr> = Path::new(rel).components().map(|c| c.as_os_str()).collect();
     for (at, comp) in comps.iter().enumerate() {
         cur.push(comp);
         let Ok(meta) = fs::symlink_metadata(&cur) else {
@@ -2005,7 +2004,10 @@ fn accepted_install(wt: &Path, folder: &str, deadline: Instant) -> InstallWalk {
     let tracked = if !build_output && folder == "node_modules" {
         git_out(wt, &["ls-files", "-z", "--", ":(icase)node_modules"])
     } else {
-        git_out(wt, &["ls-files", "-z", "--", &format!(":(literal){folder}")])
+        git_out(
+            wt,
+            &["ls-files", "-z", "--", &format!(":(literal){folder}")],
+        )
     };
     if !tracked.is_some_and(|s| s.is_empty()) || holds_mount(&top) {
         return InstallWalk::Refused;
@@ -2750,7 +2752,8 @@ pub fn plan_settled(
             // (SPEC-20261231-landing-cleanup-same-rules REQ-7).
             let walk_it =
                 install_backed && f.merged == Some(true) && f.tracked_dirty == Some(false);
-            let removal_walk = f.removable && f.merged == Some(true) && f.tracked_dirty == Some(false);
+            let removal_walk =
+                f.removable && f.merged == Some(true) && f.tracked_dirty == Some(false);
             if i == 0 {
                 // The primary is never removed; its ignored folders (other worktrees, build
                 // output) are not walked file by file.
@@ -2781,11 +2784,7 @@ pub fn plan_settled(
                     }
                     if !f.budget_spent {
                         for folder in install_candidates(&path).unwrap_or_default() {
-                            match accepted_install(
-                                &path,
-                                folder.trim_end_matches('/'),
-                                deadline,
-                            ) {
+                            match accepted_install(&path, folder.trim_end_matches('/'), deadline) {
                                 InstallWalk::Accepted(install) => {
                                     skip.push(folder.clone());
                                     f.installs
@@ -2884,8 +2883,7 @@ pub fn plan_settled(
                             .then(|| "node_modules/".to_string())
                             .into_iter()
                             .collect();
-                        match ignored_split(&path, &primary, &preserved, false, &skip)
-                        {
+                        match ignored_split(&path, &primary, &preserved, false, &skip) {
                             Some(split) => {
                                 ignored_safe = Some(split.safe);
                                 ignored_kept = split.kept;
@@ -3535,12 +3533,7 @@ fn recheck_install(
             let preview = action == "remove" && removal_preview;
             removal_file_refusal(wt, Some(primary), tip, reports, planned, preview, skip)
         })
-        .or_else(|| install_changed(
-            wt,
-            expected,
-            expected_installs,
-            removal_preview,
-        ))
+        .or_else(|| install_changed(wt, expected, expected_installs, removal_preview))
 }
 
 /// The install half of [`recheck_install`] (REQ-1 to REQ-3 and the two planned values): the
@@ -5404,7 +5397,8 @@ mod tests {
         fs::write(wt.join("CLAUDE.local.md"), "mine\n").unwrap();
         let worktrees = vec![primary.clone(), wt.clone()];
         let path = wt.to_string_lossy().to_string();
-        let entry = json!({"path": path, "action": "remove", "trim_paths": [], "location": "claude"});
+        let entry =
+            json!({"path": path, "action": "remove", "trim_paths": [], "location": "claude"});
         let act = |pace: &Pace| {
             act_on(
                 &entry,
@@ -5433,7 +5427,11 @@ mod tests {
             place_removal: Some(vec![(wt.clone(), "b".to_string())]),
             ..Pace::default()
         };
-        assert_eq!(act(&landing), Ok("removed"), "a proven worktree takes the table");
+        assert_eq!(
+            act(&landing),
+            Ok("removed"),
+            "a proven worktree takes the table"
+        );
         assert!(!wt.exists(), "the removal happened");
     }
 
@@ -6227,6 +6225,79 @@ mod tests {
             InstallWalk::Refused
         ));
         assert!(outside.join("pkg/index.js").is_file());
+    }
+
+    /// REQ-2, REQ-7: the removal's re-check right before the delete walks a workspace install
+    /// again even when the plan listed no top-level `node_modules`.
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_install_changed_after_the_plan_is_refused_right_before_the_delete() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(primary.join(".gitignore"), "node_modules\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let wt = base.join("wt");
+        gc_git(
+            &primary,
+            &["worktree", "add", "-q", "-b", "b", wt.to_str().unwrap()],
+        );
+        fs::create_dir_all(wt.join("apps/web/node_modules/pkg")).unwrap();
+        fs::write(wt.join("apps/web/package.json"), "{}\n").unwrap();
+        fs::write(wt.join("apps/web/package-lock.json"), "{}\n").unwrap();
+        gc_git(&wt, &["add", "apps/web"]);
+        gc_git(&wt, &["commit", "-q", "-m", "web package"]);
+        fs::write(wt.join("apps/web/node_modules/pkg/package.json"), "{}\n").unwrap();
+
+        let worktrees = vec![primary.clone(), wt.clone()];
+        let path = wt.to_string_lossy().to_string();
+        let act = |found: &Install| {
+            let entry = json!({
+                "path": path,
+                "location": "claude",
+                "action": "remove",
+                "workspace_installs": [{
+                    "path": "apps/web/node_modules",
+                    "entries": found.entries,
+                    "newest_mtime_ns": found.newest_ns,
+                }],
+            });
+            let pace = Pace {
+                remove_place: true,
+                ..Pace::default()
+            };
+            act_on(
+                &entry,
+                "remove",
+                &path,
+                &primary,
+                &primary,
+                &worktrees,
+                None,
+                Some("b"),
+                None,
+                &pace,
+            )
+        };
+        let walk = || match accepted_install(&wt, "apps/web/node_modules", soon()) {
+            InstallWalk::Accepted(found) => found,
+            other => panic!("not accepted: {other:?}"),
+        };
+        let planned = walk();
+        fs::write(wt.join("apps/web/node_modules/pkg/added.js"), "new\n").unwrap();
+        assert_eq!(
+            act(&planned),
+            Err("refused: node_modules_changed".to_string())
+        );
+        assert!(wt.join("apps/web/node_modules/pkg/added.js").is_file());
+        // The unchanged folder goes with the worktree.
+        let outcome = act(&walk());
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(!wt.exists());
     }
 
     /// REQ-1: without a tracked root lockfile the folder is no install, whether the file is

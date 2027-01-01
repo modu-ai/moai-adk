@@ -91,7 +91,7 @@ Every check is a Rust test in a temporary repository and a temporary HOME. None 
 - AC-3 (REQ-3): a worktree that passes AC-1 is kept with today's reason for each guard: tracked change, untracked file, unmerged head, process inside, open file, another card's reservation by path and by branch, nested worktree, lock, current directory · verify: `cargo nextest run --locked --offline --test worktree_landing_remove -E 'test(/^(rules_guard_|kept_)/)'`
 - AC-4 (REQ-1, REQ-2, REQ-7, REQ-12): the re-check takes the table for a proven worktree of a landing and for the removal preview only; it refuses for the default `Pace`, for a head outside the tip, for a record gained or lost after the plan and for a stray file that appeared after it; a workspace install that is a link or holds a tracked path is no accepted folder · verify: `cargo nextest run --locked --offline --lib -E 'test(/worktree_gc::tests::/)'`
 - AC-5 (REQ-4, REQ-5, REQ-6): in the removal preview and its apply a check result beside disposable files only is moved, not deleted, the `.run-<n>` folder and the `docs/` file are moved, and a taken destination name keeps the worktree and both files · verify: `cargo nextest run --locked --offline --test worktree_gc_moai_evidence -E 'test(/^shared_rules::/)'`
-- AC-6 (REQ-8): in a landing and in the removal preview a `.env` equal to the primary's goes with the worktree and the primary's file stays; a `.env` with other bytes, a `.env` the primary lacks, a linked `.env`, a `.env` in a notes folder and directly in `target/`, and a `.pem` in a disposable folder each keep the worktree with `secret_name` and the path; nothing reaches the reports folder and no answer or ledger row holds the file's content · verify: `cargo nextest run --locked --offline --test worktree_landing_remove --test worktree_remove_confirm -E 'test(/secret_name/)'`
+- AC-6 (REQ-8): in a landing and in the removal preview a `.env` equal to the primary's goes with the worktree and the primary's file stays; a `.env` with other bytes, a `.env` the primary lacks, a linked `.env`, a `.env` in a notes folder and directly in `target/`, and a `.pem` in a disposable folder each keep the worktree with `secret_name` and the path; nothing reaches the reports folder and no answer or ledger row holds the file's content · verify: `cargo nextest run --locked --offline --test worktree_landing_remove --test worktree_remove_confirm -E 'test(/secret_name/) | test(/_env_|_pem_/)'`
 - AC-7 (REQ-9): a request deferred for a live process stays pending while the process lives; after it ends, a `card land-queue` with nothing to land removes the worktree and the branch, runs no sweep, and a `--preflight` run before it writes no event · verify: `cargo nextest run --locked --offline --test card -E 'test(/land_queue_retries_/)'`
 - AC-8 (REQ-10): the queue answer counts kept worktrees for each reason, names the blocking path, leaves out a worktree git no longer lists and lists at most 20 rows with the full count · verify: `cargo nextest run --locked --offline --test card -E 'test(/land_queue_names_kept_/)'`
 - AC-9 (REQ-11): the step rows of a removed worktree, a deleted branch and a kept worktree carry the folder and count, the commit and the blocking paths, and `git branch <name> <commit>` brings the branch back; a blocking path that holds the text of a temporary reason does not make the step deferred · verify: `cargo nextest run --locked --offline --test worktree_landing_remove -E 'test(/^step_names_/)'`
@@ -186,7 +186,7 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 
 ## Result
 
-초안(2026-12-31, 구현 head는 `028a9bedd40e12d16136bdff17f645c6f805c6ef`). 이 head에서의 전체 재실행은 다른 프로젝트의 긴급 배포 검사 게이트가 열리는 대로이고, 아래에 not_run으로 남겨요. 최종 숫자는 READY 전에 이 섹션을 갱신해요.
+2027-01-01 기준 최종 검사 head는 `30d4e898644838fbdc8ada0c8b7f5c41b7616945`예요. 제품 코드(`src/`)는 `b7655d6b3737e3303f1f8edd533cbf397c9b89dc`와 같아요.
 
 이번 변경이 바꾼 것:
 
@@ -194,19 +194,18 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 - 영수증의 `.run-<n>` 복사본과 `docs/` 아래의 무시된 파일도 기록으로 옮겨요(REQ-6). `.moai/local/cache/spec-trailers.json`은 버릴 파일 규칙으로 더해요.
 - 자격 증명 이름의 파일은 원본 체크아웃과 바이트까지 같을 때만 지워지고, 다르면 워크트리가 `secret_name` 이유와 경로 하나로 남아요(REQ-8, D-6).
 - 작업 공간의 `node_modules`와 추적 중인 잠금 파일로 다시 설치할 수 있는 맨 위 `node_modules`, 그리고 옆에 추적 중인 `package.json`이 있는 `.next`·`.turbo`·`.astro`는 워크트리와 함께 가요(REQ-7, D-5·D-10). 폴더가 계획 뒤에 바뀌면 미리보기의 line digest가 달라져 적용이 거절돼요.
-- `card land-queue`는 아무것도 랜딩하지 않은 실행에서 미뤄진 정리 요청을 스윕 없이 한 번씩 다시 돌리고, 응답의 `cleanup` 블록이 이유별 개수와 최대 20행(카드·경로·이유·막은 경로)을 보여 줘요(REQ-9·REQ-10). `--preflight`는 읽기만 해요.
+- `card land-queue`는 아무것도 랜딩하지 않은 실행에서 미뤄진 정리 요청을 스윕 없이 한 번씩 다시 돌리고, 응답의 `cleanup` 블록이 이유별 개수와 최대 20행을 보여 줘요(REQ-9·REQ-10). `--preflight`는 읽기만 해요.
 - 정리 단계 행은 옮긴 기록 폴더와 개수, 지운 브랜치의 커밋, 남은 워크트리의 막은 경로를 이름으로 적어요(REQ-11).
 
-확인:
+확인(각 AC의 verify 명령에 `--test-threads=4 --no-fail-fast`를 더해 한 자리에서 실행):
 
-- AC-1~AC-6: not_run — 028a9bedd4 head의 전체 재실행 대기(이전 head da2a6a49cc의 부분 실행에서 rules_removed_ 3·kept 6·secret 6이 통과했어요).
-- AC-7: met — `land_queue_retries_a_pending_cleanup_and_names_the_kept_reason`(028a9bedd4에서 통과, sweep_runs 0과 preflight 무기록 포함).
-- AC-8: met — `land_queue_names_kept_worktrees_by_reason_with_capped_rows`(028a9bedd4에서 통과, 22개 중 20행 상한과 git이 나열하지 않는 워크트리 제외 포함).
-- AC-9: not_run — step_names_ 2개는 이전 head에서 통과, 이 head 재실행 대기.
-- AC-10: not_run — 이웃 타깃 전체 재실행 대기.
-- AC-11: met(1차) — `danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_real`(028a9bedd4에서 37.2초 통과, 실제 프로세스 표와 실제 `git worktree remove`, READBACK은 READY에 인용).
-- AC-12: not_run — 스캔 테스트 재실행 대기.
-- AC-13: not_run — 설치 뒤 리더 측정(기준을 --keep-open 3으로 열어 둠).
-- AC-14: not_run — install_rule_ 전체 재실행 대기(이전 head에서 changed_workspace·build_output·assume-unchanged·workspace 미리보기 통과).
+- AC-1 4/4, AC-2 7/7, AC-3 40/40, AC-4 40/40, AC-5 3/3, AC-7 1/1, AC-8 1/1, AC-9 2/2, AC-11 7/7, AC-14 23/23: met(`b7655d6b37`). 랜딩 제거 타깃 전체 88/88도 `30d4e89864`에서 통과했어요.
+- AC-6: met, 11/11. 처음의 verify 명령은 `secret_name` 필터라 랜딩 쪽 8개가 빠져서 `_env_`·`_pem_` 필터를 더했어요.
+- AC-10: **not_met**, 204/205(`b7655d6b37`). `card_cleanup_outbox_cli::ac2_a_relative_worktree_path_gives_the_same_answer_in_any_folder`가 실패해요. 픽스처 `commit_with`가 커밋 날짜를 고정하지 않아 두 임시 저장소의 tip SHA가 다르고, REQ-11이 그 SHA를 브랜치 detail에 적어요. 이 파일은 Scope 밖이라 고치지 않았고 결정을 카드에 올렸어요.
+- AC-12: met, 88/88(`30d4e89864`). 처음 실행에서 `state_folder_literal_scan`이 테스트의 상태 폴더 이름 3곳을 잡아 resolver를 쓰게 고쳤어요.
+- AC-13: not_run. 설치 뒤 리더 측정.
+- 카드 체크(`check affected --card`)와 clippy: not_run(사용자 결정 2027-01-01 17:56, 묶음마다 한 번).
 
-가드 뮤턴트: not_run — m1~m14와 m15(act_on의 수용 폴더 재확인 분기 되돌림, 잡는 테스트는 install_rule_a_changed_workspace_folder_refuses_the_apply) 대기.
+가드 뮤턴트: m1~m7은 이전 head에서 모두 빨강을 봤어요(노트 16252). m8~m12·m14는 `a3bc31b0e0`에서 빨강이었어요. m13·m15는 처음에 살아남아 테스트 2개를 더한 뒤 `b7655d6b37`에서 빨강이었어요. 각 뮤턴트는 `git show HEAD:`로 되돌렸고 작업 트리가 깨끗했어요.
+
+남은 일: 문서 카드(Plan 10), AC-10 결정, AC-13 측정.

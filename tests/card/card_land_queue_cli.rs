@@ -926,7 +926,7 @@ fn pending_cleanup(w: &World, name: &str) -> (std::path::PathBuf, String) {
         "UPDATE card SET state = 'done', closed_at = unixepoch() WHERE card_id = ?1",
         [id],
     )
-    .unwrap();    // Generation 2: the take of `review_card` already holds (card_id, generation 1).
+    .unwrap(); // Generation 2: the take of `review_card` already holds (card_id, generation 1).
     conn.execute(
         "INSERT INTO reservation (card_id, generation, holder, status, acquired_at, \
          lease_until, updated_at, worktree, branch) \
@@ -957,11 +957,7 @@ fn pending_cleanup(w: &World, name: &str) -> (std::path::PathBuf, String) {
 fn retried_entry<'a>(r: &'a Value, id: i64) -> &'a Value {
     r["cleanup"]["retried"]["requests"]
         .as_array()
-        .and_then(|list| {
-            list.iter()
-                .rev()
-                .find(|e| e["card_id"] == json!(id))
-        })
+        .and_then(|list| list.iter().rev().find(|e| e["card_id"] == json!(id)))
         .unwrap_or_else(|| panic!("no retry entry for C-{id}: {r}"))
 }
 
@@ -971,10 +967,7 @@ fn table_for(w: &World, lines: &str) {
     fs::write(&at, lines).unwrap();
     let mut env = w.extra_env.borrow_mut();
     env.retain(|(k, _)| *k != common::PROCESS_TABLE_SWITCH);
-    env.push((
-        common::PROCESS_TABLE_SWITCH,
-        at.into_os_string(),
-    ));
+    env.push((common::PROCESS_TABLE_SWITCH, at.into_os_string()));
 }
 
 fn no_table(w: &World) {
@@ -1007,7 +1000,10 @@ fn land_queue_retries_a_pending_cleanup_and_names_the_kept_reason() {
     let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
     println!("cleanup block: {}", r["cleanup"]);
     assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
-    assert!(wt.is_dir(), "the worktree went while the process lives: {r}");
+    assert!(
+        wt.is_dir(),
+        "the worktree went while the process lives: {r}"
+    );
     let counts = r["cleanup"]["counts"].as_object().expect("counts");
     assert_eq!(counts.get("process_in_use"), Some(&json!(1)), "{r}");
     assert_eq!(r["cleanup"]["retried"]["sweep_runs"], json!(0), "{r}");

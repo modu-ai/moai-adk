@@ -2796,10 +2796,13 @@ fn fill_leftovers(w: &World, k: &Kit) -> (String, Vec<(String, String)>) {
     // `exclude` merges into the common exclude file; the World's `ignore_target` would overwrite
     // it and drop the caller's rules (the danger fixture's node_modules and .next).
     exclude(w, "target/");
+    // The state folder's name comes from the resolver; a test never spells it.
+    let state = format!("{}/", moai_cli::state_root::rel(&w.project, ""));
+    let trailer_cache = moai_cli::state_root::rel(&w.project, "local/cache/spec-trailers.json");
     for name in [
         "CLAUDE.local.md",
         "docs/decisions-2026-11-08.md",
-        ".moai/",
+        state.as_str(),
         "stray.dat",
         ".env",
     ] {
@@ -2808,11 +2811,13 @@ fn fill_leftovers(w: &World, k: &Kit) -> (String, Vec<(String, String)>) {
     let head12 = w.head[..12].to_string();
     let base12 = git(&w.project, &["rev-parse", "--short=12", "HEAD^"]);
     put(
-        &k.wt.join(format!("target/check-affected-{head12}/summary.txt")),
+        &k.wt
+            .join(format!("target/check-affected-{head12}/summary.txt")),
         &receipt_line(&base12, &head12),
     );
     put(
-        &k.wt.join(format!("target/check-affected-{head12}/01-test.log")),
+        &k.wt
+            .join(format!("target/check-affected-{head12}/01-test.log")),
         "ok\n",
     );
     put(
@@ -2822,12 +2827,18 @@ fn fill_leftovers(w: &World, k: &Kit) -> (String, Vec<(String, String)>) {
         "copy\n",
     );
     for gate in SUBMIT_GATES {
-        put(&k.wt.join(format!("target/submit-{head12}/{gate}")), "gate\n");
+        put(
+            &k.wt.join(format!("target/submit-{head12}/{gate}")),
+            "gate\n",
+        );
     }
     put(&k.wt.join("target/notes-lane/note.md"), "note\n");
     put(&k.wt.join("target/loose-note.txt"), "loose\n");
-    put(&k.wt.join("docs/decisions-2026-11-08.md"), "- the lane's line\n");
-    put(&k.wt.join(".moai/local/cache/spec-trailers.json"), "{}\n");
+    put(
+        &k.wt.join("docs/decisions-2026-11-08.md"),
+        "- the lane's line\n",
+    );
+    put(&k.wt.join(&trailer_cache), "{}\n");
     put(&k.wt.join("CLAUDE.local.md"), "my notes\n");
     let records: Vec<(String, String)> = [
         format!("target/check-affected-{head12}/summary.txt"),
@@ -2866,12 +2877,17 @@ fn assert_leftovers_removed(
             "the record {rel} did not reach the reports folder with the same bytes: {got}"
         );
     }
-    assert!(!moved_to(w, &k.wt.file_name().unwrap().to_string_lossy(), "CLAUDE.local.md").exists());
+    assert!(!moved_to(
+        w,
+        &k.wt.file_name().unwrap().to_string_lossy(),
+        "CLAUDE.local.md"
+    )
+    .exists());
     assert!(
         !moved_to(
             w,
             &k.wt.file_name().unwrap().to_string_lossy(),
-            ".moai/local/cache/spec-trailers.json"
+            &moai_cli::state_root::rel(&w.project, "local/cache/spec-trailers.json")
         )
         .exists(),
         "a disposable file moved like a record: {got}"
@@ -3288,7 +3304,10 @@ fn kept_a_pem_in_a_disposable_folder_names_the_secret_path() {
     let w = World::new();
     let k = w.kit_card("secret-pem");
     fill_leftovers(&w, &k);
-    put(&k.wt.join("target/check-affected-x/server.pem"), "PEMBYTES=7\n");
+    put(
+        &k.wt.join("target/check-affected-x/server.pem"),
+        "PEMBYTES=7\n",
+    );
     let got = w.land(&k.card);
     assert_secret_kept(
         &w,
@@ -3320,14 +3339,20 @@ fn step_names_removed_names_the_records_folder_and_the_branch_commit() {
         detail.contains("worktree-evidence/steps-removed"),
         "the records folder is missing: {detail}"
     );
-    assert!(detail.contains(": 6"), "the record count is missing: {detail}");
+    assert!(
+        detail.contains(": 6"),
+        "the record count is missing: {detail}"
+    );
     let br_step = steps
         .iter()
         .find(|s| s["kind"] == json!("branch") && s["status"] == json!("deleted"))
         .unwrap_or_else(|| panic!("no deleted branch step: {got}"));
     let br_detail = br_step["detail"].as_str().unwrap_or_default();
     println!("deleted branch step: {br_detail}");
-    assert!(br_detail.contains(&tip), "the commit is missing: {br_detail}");
+    assert!(
+        br_detail.contains(&tip),
+        "the commit is missing: {br_detail}"
+    );
     git(&w.project, &["branch", &k.branch, &tip]);
     assert!(w.has_branch(&k.branch), "the commit did not bring it back");
 }
@@ -3417,11 +3442,7 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
     // destination already taken.
     let taken = w.kit_card("danger-taken");
     let (taken_head12, taken_records) = fill_leftovers(&w, &taken);
-    let taken_at = moved_to(
-        &w,
-        "danger-taken",
-        &taken_records[0].0,
-    );
+    let taken_at = moved_to(&w, "danger-taken", &taken_records[0].0);
     fs::create_dir_all(taken_at.parent().unwrap()).unwrap();
     fs::write(&taken_at, "an earlier record\n").unwrap();
     merge_wt(&w, &taken.wt);
@@ -3474,16 +3495,15 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
     w.assert_removed(&got, &star);
     println!(
         "READBACK star: removed; records at destination: {}; branch gone: {}",
-        star_records
-            .iter()
-            .all(|(rel, body)| {
-                fs::read_to_string(moved_to(&w, "danger-star", rel))
-                    .unwrap_or_default()
-                    == *body
-            }),
+        star_records.iter().all(|(rel, body)| {
+            fs::read_to_string(moved_to(&w, "danger-star", rel)).unwrap_or_default() == *body
+        }),
         !w.has_branch(&star.branch),
     );
-    assert!(star_outside.join("keep/mine.txt").is_file(), "the link target changed");
+    assert!(
+        star_outside.join("keep/mine.txt").is_file(),
+        "the link target changed"
+    );
     assert_eq!(
         fs::read_to_string(w.project.join(".env")).unwrap(),
         "A=1\n",
@@ -3519,8 +3539,14 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
         secret_text.contains("secret_name"),
         fs::read_to_string(secret.wt.join(".env")).unwrap_or_default() == "A=9\n"
     );
-    assert!(secret_text.contains("secret_name"), "{secret_text}: {got_secret}");
-    assert!(secret.wt.is_dir() && w.registered(&secret.wt), "{got_secret}");
+    assert!(
+        secret_text.contains("secret_name"),
+        "{secret_text}: {got_secret}"
+    );
+    assert!(
+        secret.wt.is_dir() && w.registered(&secret.wt),
+        "{got_secret}"
+    );
     assert_eq!(
         fs::read_to_string(secret.wt.join(".env")).unwrap(),
         "A=9\n",
@@ -3533,7 +3559,10 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
         "READBACK held file: reason_has_file_open_in_use={}",
         held_text.contains("file_open_in_use")
     );
-    assert!(held_text.contains("file_open_in_use"), "{held_text}: {got_held}");
+    assert!(
+        held_text.contains("file_open_in_use"),
+        "{held_text}: {got_held}"
+    );
     assert!(holder.wt.is_dir() && w.registered(&holder.wt), "{got_held}");
     drop(held_child);
 
@@ -3544,7 +3573,10 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
         cwd_text.contains("process_in_use")
     );
     assert!(cwd_text.contains("process_in_use"), "{cwd_text}: {got_cwd}");
-    assert!(cwd_child.wt.is_dir() && w.registered(&cwd_child.wt), "{got_cwd}");
+    assert!(
+        cwd_child.wt.is_dir() && w.registered(&cwd_child.wt),
+        "{got_cwd}"
+    );
     drop(sleeper_child);
 
     let got_nm = w.land(&linked_nm.card);
@@ -3557,7 +3589,10 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
             .unwrap_or(false),
         nm_outside.join("pkg/package.json").is_file(),
     );
-    assert!(linked_nm.wt.is_dir() && w.registered(&linked_nm.wt), "{got_nm}");
+    assert!(
+        linked_nm.wt.is_dir() && w.registered(&linked_nm.wt),
+        "{got_nm}"
+    );
     assert!(fs::symlink_metadata(linked_nm.wt.join("node_modules"))
         .unwrap()
         .file_type()
@@ -3574,7 +3609,10 @@ fn danger_a_worktree_with_every_leftover_and_accepted_folders_is_removed_for_rea
             .unwrap_or(false),
         next_outside.join("bundle.js").is_file(),
     );
-    assert!(linked_next.wt.is_dir() && w.registered(&linked_next.wt), "{got_next}");
+    assert!(
+        linked_next.wt.is_dir() && w.registered(&linked_next.wt),
+        "{got_next}"
+    );
     assert!(fs::symlink_metadata(linked_next.wt.join(".next"))
         .unwrap()
         .file_type()
@@ -3704,6 +3742,26 @@ fn install_rule_a_build_output_goes_with_a_tracked_package_json_beside_it() {
     w.assert_removed(&got, &k);
 }
 
+/// AC-14: a `.next` whose neighbouring `package.json` is on disk but not tracked is no accepted
+/// folder. The file is an ignored copy of the primary's, so nothing else keeps the worktree.
+#[test]
+fn install_rule_a_build_output_beside_an_untracked_package_json_keeps_the_worktree() {
+    let w = World::new();
+    exclude(&w, ".next");
+    exclude(&w, "apps/web/package.json");
+    let k = w.kit_card("doubt-untracked-package");
+    // A tracked file keeps `apps/web/` from being listed as one ignored folder.
+    track(&k.wt, &[("apps/web/src.js", "x\n")]);
+    fs::create_dir_all(w.project.join("apps/web")).unwrap();
+    fs::write(w.project.join("apps/web/package.json"), "{}\n").unwrap();
+    fs::write(k.wt.join("apps/web/package.json"), "{}\n").unwrap();
+    build_output(&k.wt.join("apps/web/.next"));
+    merge_wt(&w, &k.wt);
+    let got = w.land(&k.card);
+    w.assert_kept(&got, &k, "ignored_files_outside_build_output");
+    assert!(k.wt.join("apps/web/.next/bundle.js").is_file(), "{got}");
+}
+
 /// AC-14: an accepted folder is not accepted on doubt, and the worktree keeps the folder whole:
 /// a linked `node_modules`, no lock file, an untracked lock file, a lock file hidden by
 /// `assume-unchanged`, a tracked file inside and a stray file at its top.
@@ -3713,7 +3771,10 @@ fn install_rule_doubt_keeps_the_worktree_and_the_folder_whole() {
     exclude(&w, "node_modules");
     // A linked node_modules.
     let k = w.kit_card("doubt-linked");
-    track(&k.wt, &[("package.json", "{}\n"), ("package-lock.json", "{}\n")]);
+    track(
+        &k.wt,
+        &[("package.json", "{}\n"), ("package-lock.json", "{}\n")],
+    );
     let outside = w.outside("shared-modules");
     fs::create_dir_all(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, k.wt.join("node_modules")).unwrap();
@@ -3725,7 +3786,10 @@ fn install_rule_doubt_keeps_the_worktree_and_the_folder_whole() {
     merge_wt(&w, &k2.wt);
     // A tracked file inside the folder.
     let k4 = w.kit_card("doubt-tracked-inside");
-    track(&k4.wt, &[("package.json", "{}\n"), ("package-lock.json", "{}\n")]);
+    track(
+        &k4.wt,
+        &[("package.json", "{}\n"), ("package-lock.json", "{}\n")],
+    );
     install_at(&k4.wt);
     fs::write(k4.wt.join("node_modules/pkg/vendored.js"), "mine\n").unwrap();
     git(&k4.wt, &["add", "-f", "node_modules/pkg/vendored.js"]);
@@ -3733,7 +3797,10 @@ fn install_rule_doubt_keeps_the_worktree_and_the_folder_whole() {
     merge_wt(&w, &k4.wt);
     // A stray file at the top of the folder.
     let k5 = w.kit_card("doubt-stray-top");
-    track(&k5.wt, &[("package.json", "{}\n"), ("package-lock.json", "{}\n")]);
+    track(
+        &k5.wt,
+        &[("package.json", "{}\n"), ("package-lock.json", "{}\n")],
+    );
     install_at(&k5.wt);
     fs::write(k5.wt.join("node_modules/memo.md"), "mine\n").unwrap();
     merge_wt(&w, &k5.wt);
@@ -3777,10 +3844,16 @@ fn install_rule_a_lock_hidden_by_assume_unchanged_keeps_the_worktree() {
     let w = World::new();
     let k = w.kit_card("doubt-assume-unchanged");
     exclude(&w, "node_modules");
-    track(&k.wt, &[("package.json", "{}\n"), ("package-lock.json", "{}\n")]);
+    track(
+        &k.wt,
+        &[("package.json", "{}\n"), ("package-lock.json", "{}\n")],
+    );
     install_at(&k.wt);
     fs::write(k.wt.join("package-lock.json"), "{\"changed\": true}\n").unwrap();
-    git(&k.wt, &["update-index", "--assume-unchanged", "package-lock.json"]);
+    git(
+        &k.wt,
+        &["update-index", "--assume-unchanged", "package-lock.json"],
+    );
     merge_wt(&w, &k.wt);
     let got = w.land(&k.card);
     w.assert_kept(&got, &k, "ignored_files_outside_build_output");

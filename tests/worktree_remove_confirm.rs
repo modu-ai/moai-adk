@@ -2456,8 +2456,18 @@ fn secret_name_a_env_in_a_notes_folder_or_a_pem_in_a_disposable_folder_keeps() {
     assert_eq!(e["action"], json!("skip"), "{e}");
     assert!(reasons(e).contains(&"secret_name".to_string()), "{e}");
     let kept = e["ignored_kept"].as_array().expect("ignored_kept");
-    assert_eq!(kept, &vec![json!("target/check-affected-x/server.pem")], "{e}");
+    assert_eq!(
+        kept,
+        &vec![json!("target/check-affected-x/server.pem")],
+        "{e}"
+    );
     let applied = fx.apply(&plan, "empty");
-    assert!(notes.join("target/notes-lane/note.md").is_file(), "{applied}");
-    assert!(pem.join("target/check-affected-x/server.pem").is_file(), "{applied}");
+    assert!(
+        notes.join("target/notes-lane/note.md").is_file(),
+        "{applied}"
+    );
+    assert!(
+        pem.join("target/check-affected-x/server.pem").is_file(),
+        "{applied}"
+    );
 }
