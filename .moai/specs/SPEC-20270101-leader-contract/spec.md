@@ -1,9 +1,10 @@
 ---
 id: SPEC-20270101-leader-contract
 title: "1단계: 리더는 프로젝트 루트의 기준 브랜치에서만 일을 시작하고, 정해진 간격과 사건마다 우선순위를 다시 매겨요"
-status: draft
+status: approved
 revision: 3
 created: 2027-01-01
+approval: {by: user, at: 2027-01-01, basis: "2027-01-01 19:16 KST 사용자 선택, 리더 채팅", digest: "sha256:38d3224b5fb4a3a732c3167afc5c73dcacf4b9fc6f3f3eea4baad8fbe6e176b1"}
 ---
 
 # 1단계: 리더는 프로젝트 루트의 기준 브랜치에서만 일을 시작하고, 정해진 간격과 사건마다 우선순위를 다시 매겨요
