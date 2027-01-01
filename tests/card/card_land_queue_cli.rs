@@ -1135,6 +1135,43 @@ fn land_queue_names_kept_a_path_with_a_comma_whole() {
     );
 }
 
+/// REQ-10: an install folder that cannot be deleted keeps the worktree under a reason word. A
+/// folder without write permission stops the delete of what is in it.
+#[cfg(unix)]
+#[test]
+fn land_queue_names_kept_a_failed_install_delete() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    fs::write(w.project.join(".git/info/exclude"), ".next\n").unwrap();
+    let (wt, branch) = pending_cleanup(&w, "kept-install");
+    fs::write(wt.join("package.json"), "{}\n").unwrap();
+    git(&wt, &["add", "package.json"]);
+    git(&wt, &["commit", "-q", "-m", "a package"]);
+    git(
+        &w.project,
+        &[
+            "update-ref",
+            "refs/heads/integ",
+            &format!("refs/heads/{branch}"),
+        ],
+    );
+    let shut = wt.join(".next/shut");
+    fs::create_dir_all(&shut).unwrap();
+    fs::write(shut.join("page.js"), "x\n").unwrap();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    // Before the asserts, so that the temporary folder can be removed whatever they say.
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(wt.is_dir(), "{r}");
+    assert_eq!(r["cleanup"]["counts"], json!({"apply_failed": 1}), "{r}");
+    assert_eq!(
+        r["cleanup"]["rows"][0]["reasons"],
+        json!(["apply_failed"]),
+        "{r}"
+    );
+}
+
 /// REQ-10: a worktree the apply itself refuses is counted under a reason word. The plan sees a
 /// clean worktree; `git worktree remove` refuses one with an initialized submodule.
 #[test]

@@ -607,12 +607,15 @@ fn queue_targets(cleaned: &Value) -> Vec<Target> {
 }
 
 /// The reason word of an apply that did not remove, from its detail: the word of `refused:
-/// <word>`, `remove_refused` when git itself refused, and one word for every longer refusal.
-fn refusal_word(detail: &str) -> Option<String> {
+/// <word>`, `remove_refused` when git itself refused, one word for every longer refusal, and
+/// `apply_failed` for a step that could not be carried out (an install or a trim delete).
+fn refusal_word(detail: &str) -> String {
     if detail.starts_with("git worktree remove") {
-        return Some("remove_refused".into());
+        return "remove_refused".into();
     }
-    let why = detail.strip_prefix("refused: ")?;
+    let Some(why) = detail.strip_prefix("refused: ") else {
+        return "apply_failed".into();
+    };
     let word = if why.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
         why
     } else if why.starts_with("evidence move") {
@@ -620,7 +623,7 @@ fn refusal_word(detail: &str) -> Option<String> {
     } else {
         "apply_refused"
     };
-    Some(word.to_string())
+    word.to_string()
 }
 
 /// What the worktree cleanup did to each worktree the request names.
@@ -719,8 +722,9 @@ fn worktree_targets(project: &Path, cleaned: &Value, request: &Pending) -> Vec<T
                     target.status = if passes { "deferred" } else { "kept" };
                     target.reasons = reasons;
                     // SPEC-20261231-landing-cleanup-same-rules REQ-10: what the apply itself
-                    // refused is a reason too, or the queue would count the worktree under none.
-                    if let Some(word) = detail.as_deref().and_then(refusal_word) {
+                    // refused or failed at is a reason too, or the queue would count the
+                    // worktree under none.
+                    if let Some(word) = detail.as_deref().map(refusal_word) {
                         if !target.reasons.contains(&word) {
                             target.reasons.push(word);
                         }

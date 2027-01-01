@@ -3823,15 +3823,28 @@ fn hidden_change(wt: &Path) -> Option<&'static str> {
 /// The ledger and nesting facts the plan read, read again right before `apply` acts on `wt`
 /// (SPEC-20261123-worktree-slots REQ-8): a card claim made after the plan, a ledger that can no
 /// longer be read, or a worktree added inside `wt` since, each refuse. `worktrees` is the list
-/// `apply` read, canonical paths with the primary first. The claims are read from the ledger of
-/// `home` (`$HOME` when `None`), the same one the plan read.
+/// `apply` read, canonical paths with the primary first; git's list is read again for what was
+/// added after it, as during an install delete. The claims are read from the ledger of `home`
+/// (`$HOME` when `None`), the same one the plan read.
 fn recheck_claims_and_nesting(
     wt: &Path,
     top: &Path,
     worktrees: &[PathBuf],
     home: Option<&Path>,
 ) -> Option<&'static str> {
-    if worktrees.iter().any(|q| q != wt && q.starts_with(wt)) {
+    let Some(listing) = git_out(top, &["worktree", "list", "--porcelain"]) else {
+        return Some("status_unknown");
+    };
+    let now = parse_worktree_list(&listing)
+        .into_iter()
+        .filter(|e| !e.bare)
+        .map(|e| fs::canonicalize(&e.path).unwrap_or(e.path));
+    if worktrees
+        .iter()
+        .cloned()
+        .chain(now)
+        .any(|q| q != wt && q.starts_with(wt))
+    {
         return Some("nested_worktree");
     }
     let primary = worktrees.first().map_or(top, PathBuf::as_path);
@@ -6852,6 +6865,7 @@ mod tests {
             ("folder", "files_outside_build_output"),
             ("hidden", "tracked_changes"),
             ("stray", "files_outside_build_output"),
+            ("nested", "nested_worktree"),
         ] {
             let d = tempfile::tempdir().unwrap();
             let base = fs::canonicalize(d.path()).unwrap();
@@ -6893,6 +6907,13 @@ mod tests {
                 "hidden" => {
                     gc_git(&at, &["update-index", "--assume-unchanged", "a.txt"]);
                     fs::write(at.join("a.txt"), "changed\n").unwrap();
+                }
+                "nested" => {
+                    // Inside a cargo profile folder, which the file check does not read into.
+                    fs::create_dir_all(at.join("target/debug")).unwrap();
+                    fs::write(at.join("target/debug/.cargo-lock"), "").unwrap();
+                    let nested = ["worktree", "add", "-q", "--detach", "target/debug/nested"];
+                    gc_git(&at, &nested);
                 }
                 _ => {
                     fs::create_dir_all(at.join("target/audit-x")).unwrap();
