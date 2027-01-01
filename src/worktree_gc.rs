@@ -6098,10 +6098,17 @@ mod tests {
         }
         assert!(wt.is_dir() && inner.is_dir());
 
+        // git is asked again: a list that is behind does not hide a worktree added inside.
+        let without_inner = vec![primary.clone(), wt.clone()];
+        assert_eq!(
+            act("trim", &without_inner),
+            Err("refused: nested_worktree".to_string())
+        );
+        gc_git(&primary, &["worktree", "remove", inner.to_str().unwrap()]);
+
         let state = primary.join(crate::PROJECT_STATE_DIR);
         fs::create_dir_all(&state).unwrap();
         fs::write(state.join("project.yaml"), "not a profile").unwrap();
-        let without_inner = vec![primary.clone(), wt.clone()];
         assert_eq!(
             act("trim", &without_inner),
             Err("refused: claim_check_unavailable".to_string())
