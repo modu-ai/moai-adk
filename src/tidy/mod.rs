@@ -162,17 +162,22 @@ fn next_steps(scan: &inventory::Scan, measure: bool) -> Vec<&'static str> {
     let mut next = vec![
         "`moai tidy-plan <HOME>` names what may be archived or deleted; this check moves and removes nothing",
     ];
-    // A secret folder has no size by design, so it asks for no further step.
-    if scan
-        .entries
-        .iter()
-        .any(|e| !e.measured && e.class != "protected")
-    {
+    // A secret folder has no size by design, so it asks for no further step. Nor does a folder
+    // that is unmeasured only because such a folder lies below it.
+    let unmeasured = || {
+        scan.entries
+            .iter()
+            .filter(|e| !e.measured && e.class != "protected")
+    };
+    if unmeasured().any(|e| !e.skipped || e.over_limit || e.unreadable) {
         next.push(if measure {
             "a folder is still unmeasured: its reason says why; `--time-limit-secs` and `--entry-limit` raise the limits"
         } else {
             "`moai tidy-inventory <HOME> --measure` walks every folder to its full depth"
         });
+    }
+    if unmeasured().any(|e| e.skipped) {
+        next.push("a folder with a secret folder below stays unmeasured: that folder is never entered, so no limit or option changes this");
     }
     if scan
         .entries

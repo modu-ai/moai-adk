@@ -150,6 +150,8 @@ pub struct Entry {
     pub empty_dir: bool,
     /// A fact could not be read: the plan keeps the entry.
     pub unreadable: bool,
+    /// A secret folder below the entry was not entered (the inventory's walk).
+    pub skipped: bool,
     pub items: Vec<Item>,
     pub kind: Option<&'static str>,
     /// Set for the `reports` folder in the inventory's walk.
@@ -238,9 +240,11 @@ fn special_type_name(_: &fs::FileType) -> &'static str {
     "device"
 }
 
-struct Ctx {
+struct Ctx<'a> {
     left: usize,
     deadline: Instant,
+    /// Where the time comes from; a test gives its own.
+    clock: &'a dyn Fn() -> Instant,
     /// Whether the deadline stops this walk. A candidate kind's walk is stopped by the entry
     /// limit alone (SPEC-20261207-update-tidy-stable REQ-1): the items that decide the plan
     /// digest must not depend on the clock or the load of the machine. The inventory asked to
@@ -265,9 +269,9 @@ struct Ctx {
     findings: Option<Findings>,
 }
 
-impl Ctx {
+impl Ctx<'_> {
     fn spend(&mut self) -> bool {
-        let late = self.clocked && Instant::now() > self.deadline;
+        let late = self.clocked && (self.clock)() > self.deadline;
         if self.left == 0 || late {
             self.over = true;
             self.timed_out |= late;
@@ -282,6 +286,23 @@ fn merge(a: &mut Stats, b: Stats) {
     a.bytes += b.bytes;
     a.files += b.files;
     a.newest = a.newest.max(b.newest);
+}
+
+/// The paths of one folder's listing. A name the system could not give leaves a hole, so with
+/// `mark` (the inventory) the folder is not read whole. The plan's walk does not change with it.
+fn listed(
+    listing: impl Iterator<Item = std::io::Result<PathBuf>>,
+    mark: bool,
+    partial: &mut bool,
+) -> Vec<PathBuf> {
+    let mut kids = Vec::new();
+    for kid in listing {
+        match kid {
+            Ok(path) => kids.push(path),
+            Err(_) => *partial |= mark,
+        }
+    }
+    kids
 }
 
 /// Adds the subtree at `path` (already known as `md`) and returns its stats. `depth` is the
@@ -311,7 +332,8 @@ fn walk(path: &Path, md: &Metadata, depth: usize, ctx: &mut Ctx) -> Stats {
         } else {
             match fs::read_dir(path) {
                 Ok(rd) => {
-                    let mut kids: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                    let listing = rd.map(|e| e.map(|e| e.path()));
+                    let mut kids = listed(listing, ctx.guard_secrets, &mut ctx.partial);
                     kids.sort();
                     for kid in kids {
                         if !ctx.spend() {
@@ -364,11 +386,13 @@ struct Run<'a> {
     limits: Limits,
     view: View,
     log_limit: u64,
+    clock: &'a dyn Fn() -> Instant,
 }
 
 impl Run<'_> {
-    /// Walks one entry. The flag says the deadline stopped it.
-    fn entry(&self, target: &Target, deadline: Instant) -> (Entry, bool) {
+    /// Walks one entry. The flag says the deadline stopped it; the number is how many nodes
+    /// below the entry it visited.
+    fn entry(&self, target: &Target, deadline: Instant) -> (Entry, bool, usize) {
         let Target {
             name,
             path,
@@ -384,6 +408,7 @@ impl Run<'_> {
         let mut ctx = Ctx {
             left: self.limits.entries,
             deadline,
+            clock: self.clock,
             clocked: measure || !full_walk(name),
             over: false,
             timed_out: false,
@@ -452,11 +477,12 @@ impl Run<'_> {
             measured: !(ctx.over || ctx.partial || unreadable_top || ctx.cut || ctx.skipped),
             empty_dir,
             unreadable: unreadable_top || ctx.partial,
+            skipped: ctx.skipped,
             items: ctx.items,
             kind,
             findings: ctx.findings,
         };
-        (entry, ctx.timed_out)
+        (entry, ctx.timed_out, self.limits.entries - ctx.left)
     }
 }
 
@@ -473,8 +499,19 @@ pub fn scan(
     thresholds: &Thresholds,
     view: View,
 ) -> Result<Scan, String> {
+    scan_at(moai, limits, thresholds, view, &Instant::now)
+}
+
+/// [`scan`] with the clock its time limit is read from.
+fn scan_at(
+    moai: &Path,
+    limits: Limits,
+    thresholds: &Thresholds,
+    view: View,
+    clock: &dyn Fn() -> Instant,
+) -> Result<Scan, String> {
     let now = secs(Ok(SystemTime::now()));
-    let end = Instant::now() + Duration::from_secs(limits.seconds);
+    let end = clock() + Duration::from_secs(limits.seconds);
     let measure = view == View::Inventory { measure: true };
     let mut names: Vec<(String, PathBuf)> = fs::read_dir(moai)
         .map_err(|e| format!("cannot list `{}`: {}", moai.display(), e.kind()))?
@@ -518,6 +555,7 @@ pub fn scan(
                 measured: file_type != "dir",
                 empty_dir: false,
                 unreadable: false,
+                skipped: false,
                 items: Vec::new(),
                 kind: None,
                 findings: None,
@@ -540,27 +578,33 @@ pub fn scan(
         limits,
         view,
         log_limit: (thresholds.get("logs", "file_mib") * 1_048_576.0) as u64,
+        clock,
     };
     let mut late = Vec::new();
     for (done, target) in targets.iter().enumerate() {
         let deadline = if measure {
-            share(Instant::now(), end, targets.len() - done)
+            share(clock(), end, targets.len() - done)
         } else {
             end
         };
-        let (entry, timed_out) = run.entry(target, deadline);
+        let (entry, timed_out, seen) = run.entry(target, deadline);
         entries[target.at] = Some(entry);
         if measure && timed_out {
-            late.push(target);
+            late.push((target, seen));
         }
     }
     // The time the small folders did not use goes to the ones their first share cut.
-    for (done, target) in late.iter().enumerate() {
-        if Instant::now() >= end {
+    for (done, &(target, first)) in late.iter().enumerate() {
+        if clock() >= end {
             break;
         }
-        let deadline = share(Instant::now(), end, late.len() - done);
-        entries[target.at] = Some(run.entry(target, deadline).0);
+        let deadline = share(clock(), end, late.len() - done);
+        let (again, timed_out, seen) = run.entry(target, deadline);
+        // The time left can be less than the first share was: a second walk the clock stopped
+        // replaces the first only when it visited more.
+        if !timed_out || seen > first {
+            entries[target.at] = Some(again);
+        }
     }
     let entries: Vec<Entry> = entries.into_iter().flatten().collect();
     let kinds = rows(&entries, thresholds);
@@ -585,6 +629,7 @@ fn unreadable_entry(name: &str, reason: &str) -> Entry {
         measured: false,
         empty_dir: false,
         unreadable: true,
+        skipped: false,
         items: Vec::new(),
         kind: None,
         findings: None,
@@ -655,7 +700,8 @@ fn layout_json(name: &str) -> Value {
 }
 
 /// One row of the inventory. `bytes` is empty unless the entry was measured; what was read of an
-/// unmeasured one stands in `seen_bytes`, and `files` counts the files that were read.
+/// unmeasured one stands in `seen_bytes`, and `files` counts the files that were read. Its
+/// newest change is the newest of what was read, which `newest_seen_only` says.
 pub fn entry_json(e: &Entry) -> Value {
     let mut v = json!({
         "name": e.name,
@@ -673,6 +719,11 @@ pub fn entry_json(e: &Entry) -> Value {
         v["files"] = json!(e.stats.files);
         if !e.measured {
             v["seen_bytes"] = json!(e.stats.bytes);
+            v["newest_seen_only"] = json!(true);
+            v["reason"] = json!(format!(
+                "{}; its newest change is of what was read",
+                e.reason
+            ));
         }
     }
     v
@@ -690,8 +741,9 @@ pub fn kind_json(r: &KindRow, thresholds: &Thresholds) -> Value {
     })
 }
 
-/// The inventory's kind row: a folder that was not read whole has no size and no count. A
-/// threshold it passes on what was read stays passed.
+/// The inventory's kind row: a folder that was not read whole has no size, no count and no
+/// dates; what was read stands under `seen_`. A threshold it passes on what was read stays
+/// passed.
 pub fn inventory_kind_json(r: &KindRow, scan: &Scan, thresholds: &Thresholds) -> Value {
     let measured = scan
         .entries
@@ -702,6 +754,8 @@ pub fn inventory_kind_json(r: &KindRow, scan: &Scan, thresholds: &Thresholds) ->
     if !measured {
         v["seen_bytes"] = v["bytes"].take();
         v["seen_count"] = v["count"].take();
+        v["seen_oldest"] = v["oldest"].take();
+        v["seen_newest"] = v["newest"].take();
     }
     v
 }
@@ -726,7 +780,7 @@ mod tests {
             }
         }
         let start = Instant::now();
-        let ticks = Cell::new(0);
+        let ticks = Cell::new(0_u64);
         let clock = move || {
             let tick = ticks.get();
             ticks.set(tick + 1);

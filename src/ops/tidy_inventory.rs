@@ -11,11 +11,12 @@ use std::path::PathBuf;
 /// (reports, logs, evidence, worktrees, build, receipts) with its count, size and the thresholds
 /// it passes. Without `--measure`, worktrees, build and the other folders that are no candidate
 /// kind are read at their top level only: one with a folder inside has no size (`measured` is
-/// false, `bytes` is empty and `seen_bytes` is what was read). The files under `reports` that do
-/// not belong there (code, names that look like keys, large run logs, files outside a project
-/// folder) are counted with up to five example paths. A key, a credential, a secret folder (the
-/// key vault among them), a link or a special file is listed by its own directory data only and
-/// never entered, opened or followed. Writes nothing.
+/// false, `bytes` is empty and `seen_bytes` is what was read), and its dates are of what was
+/// read (`newest_seen_only`; its kind row has `seen_oldest` and `seen_newest`). The files under
+/// `reports` that do not belong there (code, names that look like keys, large run logs, files
+/// outside a project folder) are counted with up to five example paths. A key, a credential, a
+/// secret folder (the key vault among them), a link or a special file is listed by its own
+/// directory data only and never entered, opened or followed. Writes nothing.
 #[derive(clap::Args)]
 pub struct Args {
     /// User home root whose `.moai` folder is inspected.
