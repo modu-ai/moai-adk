@@ -8,6 +8,7 @@ mod common;
 
 use common::git::git;
 use common::home::TempHome;
+use moai_cli::leader_round::registration::check_place;
 use moai_cli::ledger;
 use serde_json::{json, Value};
 use std::fs;
@@ -252,6 +253,12 @@ fn launch_is_refused_from_a_worktree_another_branch_and_an_unreadable_folder() {
     };
     mode(0o000);
     check(&closed, "the checkout cannot be read");
+    // The round plan asks this check alone about another session's folder, with no second read
+    // behind it, so it refuses what it cannot read on its own.
+    for dir in [&unreadable, &closed] {
+        let why = check_place(dir).unwrap_err();
+        assert!(why.contains("the checkout cannot be read"), "{why}");
+    }
     mode(0o755);
     git(&f.project, &["switch", "-q", "-c", "other"]);
     check(&f.project, "not the integration branch NeXT");
