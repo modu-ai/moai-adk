@@ -42,7 +42,7 @@ Assume no conversation context beyond this block. Do not start other agents.
 - Do not commit, push, or open a pull request unless the task says so.
 - The core rules (`internal/core-rules`) hold at every step.
 - Never delete or weaken a test, an assertion or a SPEC that the task does not name; a test you cannot make pass is reported, not removed (`internal/change-claims`, `internal/quality`).
-- Development-support scripts: a script this task newly creates for the project (a check runner, a fixture generator) goes under `.moai/tools/`; a file that already exists stays where it is. Core rule 23 places the other kinds of file.
+- Development-support scripts: a script this task newly creates for the project (a check runner, a fixture generator) goes under `.moai/tools/`; a file that already exists stays where it is. For the other kinds of file, follow core rule 23.
 - Cleanup: delete nothing in `target/`. The build output you made in your own worktree stays there for the next check to reuse, and `worktree-gc` trims it after the card has landed or been given back (`internal/build-slots`, Cleanup). Keep logs and evidence folders until the parent has read your result. Your builds go to your worktree's own build folder (for cargo, `target/`); incremental compilation is already off there (`CARGO_INCREMENTAL=0`, `.cargo/config.toml`).
 
 ## Steps
