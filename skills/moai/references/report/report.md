@@ -69,7 +69,10 @@ explanation each section carries). Every mode renders at every tier.
 name of the repository's primary checkout — in a worktree too:
 `basename "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"`.
 Outside git it is the current folder's name. Create the folder with
-`mkdir -p` when it is missing.
+`mkdir -p` when it is missing. Only reports and their images go in it;
+core rule 23 says where other files go. The worktree cleanup keeps the records
+of a removed worktree under `~/.moai/reports/<project>/worktree-evidence/`,
+which is no place a session writes to.
 
 **File names.** `<YYYY-MM-DD>-<ascii-slug>.md` and `.html` with the same
 stem. The date comes from `date -u +%Y-%m-%d`. The slug is lowercase ASCII
