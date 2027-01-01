@@ -4,6 +4,7 @@ title: "보고서 폴더에는 보고서만 두고, 다른 파일을 둘 곳은 
 status: draft
 revision: 1
 created: 2027-01-01
+approval: {by: user, at: 2027-01-01, basis: "2027-01-01 사용자 선택, 리더 채팅", digest: "sha256:1dd607294ec711ea14e9ee1143e45a00d9c68dd8c12c834b0275b9b875e58a34"}
 ---
 
 # 보고서 폴더에는 보고서만 두고, 다른 파일을 둘 곳은 핵심 규칙 한 곳에 적어요
