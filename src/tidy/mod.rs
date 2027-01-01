@@ -66,6 +66,7 @@ pub const DEFAULT_ENTRY_LIMIT: usize = 200_000;
 pub const DEFAULT_TIME_LIMIT_SECS: u64 = 30;
 
 /// What the caller asked: thresholds, memory index paths and the walk limits.
+#[derive(Clone)]
 pub struct Options {
     pub thresholds: Thresholds,
     pub memory: Vec<PathBuf>,
@@ -73,6 +74,8 @@ pub struct Options {
     /// `tidy-inventory --measure`: walk every folder to its full depth. The plan, the apply and
     /// the update step do not read it.
     pub measure: bool,
+    /// What the walk is for; only [`run_inventory`] asks for another walk than the plan's.
+    view: View,
 }
 
 impl Options {
@@ -91,16 +94,12 @@ impl Options {
                 seconds: time_limit_secs,
             },
             measure: false,
+            view: View::Plan,
         })
     }
 }
 
-/// The walk the plan and the apply decide from.
 fn scan(home: &Path, opts: &Options) -> Result<inventory::Scan, String> {
-    walk(home, opts, View::Plan)
-}
-
-fn walk(home: &Path, opts: &Options, view: View) -> Result<inventory::Scan, String> {
     let moai = home.join(crate::home_root::MOAI_DIR);
     // The folder itself is read by its own directory data first: a link is refused, never followed.
     match std::fs::symlink_metadata(&moai) {
@@ -113,7 +112,7 @@ fn walk(home: &Path, opts: &Options, view: View) -> Result<inventory::Scan, Stri
         Ok(md) if md.is_dir() => {}
         _ => return Err(format!("no `.moai` folder under `{}`", home.display())),
     }
-    inventory::scan(&moai, opts.limits, &opts.thresholds, view)
+    inventory::scan(&moai, opts.limits, &opts.thresholds, opts.view)
 }
 
 /// The path and a directory handle of `<home>/.moai` itself; a link there is refused. The
@@ -136,10 +135,11 @@ fn open_moai(home: &Path) -> Result<(PathBuf, cap_std::fs::Dir), String> {
 
 /// The inventory of `<home>/.moai`.
 pub fn run_inventory(home: &Path, opts: &Options) -> Result<Value, String> {
-    let view = View::Inventory {
+    let mut asked = opts.clone();
+    asked.view = View::Inventory {
         measure: opts.measure,
     };
-    let scan = walk(home, opts, view)?;
+    let scan = scan(home, &asked)?;
     let reports_check = scan
         .entries
         .iter()
