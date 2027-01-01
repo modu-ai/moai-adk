@@ -165,6 +165,9 @@ mod finish_note {
 
     const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
     const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+    /// The lane that takes the cards: the leader (`S_A`) holds none (SPEC-20270101-leader-contract
+    /// REQ-6).
+    const S_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 
     struct World {
         home: TempHome,
@@ -225,12 +228,16 @@ mod finish_note {
         }
 
         fn card(&self, stdin: Option<&str>, args: &[&str]) -> Output {
+            self.card_as(S_A, stdin, args)
+        }
+
+        fn card_as(&self, session: &str, stdin: Option<&str>, args: &[&str]) -> Output {
             let mut all = vec!["card"];
             all.extend_from_slice(args);
             all.extend_from_slice(&["--project", &self.p]);
             let mut cmd = self.home.command(&all);
             cmd.env("LC_ALL", "C")
-                .env(SESSION_VAR, S_A)
+                .env(SESSION_VAR, session)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -242,7 +249,11 @@ mod finish_note {
         }
 
         fn ok(&self, stdin: Option<&str>, args: &[&str]) -> Value {
-            let out = self.card(stdin, args);
+            self.ok_as(S_A, stdin, args)
+        }
+
+        fn ok_as(&self, session: &str, stdin: Option<&str>, args: &[&str]) -> Value {
+            let out = self.card_as(session, stdin, args);
             assert_eq!(
                 out.status.code(),
                 Some(0),
@@ -266,9 +277,13 @@ mod finish_note {
             );
             let card = added["name"].as_str().unwrap().to_string();
             self.ok(None, &["ready", &card]);
-            self.ok(None, &["take", &card]);
-            let note = self.ok(Some("the finding\n"), &["note", &card, "--kind", "report"]);
-            self.ok(None, &["review", &card, "--generation", "1"]);
+            self.ok_as(S_B, None, &["take", &card]);
+            let note = self.ok_as(
+                S_B,
+                Some("the finding\n"),
+                &["note", &card, "--kind", "report"],
+            );
+            self.ok_as(S_B, None, &["review", &card, "--generation", "1"]);
             (
                 card,
                 note["note_id"].as_i64().unwrap(),

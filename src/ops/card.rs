@@ -3045,16 +3045,21 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             lease_secs,
             project,
             home,
-        } => moai_cli::card::offer::accept(
-            &project,
-            &resolve_home(home)?,
-            &card,
-            &moai_cli::card::offer::AcceptRequest {
-                accepter: &d::session_holder("accept", env)?,
-                generation,
-                lease_secs,
-            },
-        ),
+        } => {
+            let accepter = d::session_holder("accept", env)?;
+            // SPEC-20270101-leader-contract REQ-6: the confirmed leader accepts no card.
+            d::refuse_leader(&project, "accept", &accepter)?;
+            moai_cli::card::offer::accept(
+                &project,
+                &resolve_home(home)?,
+                &card,
+                &moai_cli::card::offer::AcceptRequest {
+                    accepter: &accepter,
+                    generation,
+                    lease_secs,
+                },
+            )
+        }
         Action::Next {
             project,
             project_flag,

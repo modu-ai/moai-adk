@@ -288,7 +288,11 @@ fn save_state(project: &Path, state: &TickState) -> Result<()> {
 pub fn interval(project: &Path) -> Result<(u64, &'static str)> {
     match crate::read_profile(project) {
         Ok((p, _)) => Ok(match p.leader {
-            Some(l) => (l.pr_check_interval_secs, "profile"),
+            // A block that names only the round interval leaves this one at its default.
+            Some(l) => match l.pr_check_interval_secs {
+                Some(secs) => (secs, "profile"),
+                None => (DEFAULT_INTERVAL_SECS, "default"),
+            },
             None => (DEFAULT_INTERVAL_SECS, "default"),
         }),
         Err(e) if e == "project profile missing" => Ok((DEFAULT_INTERVAL_SECS, "default")),

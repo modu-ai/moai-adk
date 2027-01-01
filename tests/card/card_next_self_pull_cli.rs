@@ -47,6 +47,7 @@ fn world(wip_limit: Option<u32>) -> World {
     fs::write(project.join("a.txt"), "a\n").unwrap();
     git_in(&project, &["add", "-A"]);
     git_in(&project, &["commit", "-q", "-m", "first"]);
+    git_in(&project, &["switch", "-q", "-c", "integ"]);
     let cfg = moai_cli::state_root::path(&project, "project.yaml");
     fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     fs::write(&cfg, profile(wip_limit)).unwrap();
@@ -344,7 +345,13 @@ fn hold_and_prerequisite_still_refuse_take_and_next_skips_them() {
     assert!(message.contains(&first), "{message}");
 }
 
-/// Two lanes (limit 4 in all) and the leader: the session `sid(9)` holds the card P and offers
+/// The session that holds the offered card: a lane, since the leader holds none
+/// (SPEC-20270101-leader-contract REQ-6).
+fn offerer() -> String {
+    sid(8)
+}
+
+/// Two lanes (limit 4 in all) and the leader; `offerer()` holds the card P and offers
 /// it to `sid(1)`; R is a ready card of better priority. Returns the world, P and R, after
 /// checking that `card next` of `sid(1)` names the offer.
 #[track_caller]
@@ -353,9 +360,9 @@ fn offered_world() -> (World, String, String) {
     w.lane("agent-1", &sid(1));
     w.lane("agent-2", &sid(2));
     let p = w.ready_card("src/p/");
-    result(&w.take(&sid(9), &p));
+    result(&w.take(&offerer(), &p));
     let r = w.ready_card_with("src/r/", "p0");
-    result(&w.offer(&sid(9), &p, &["--to", &sid(1)]));
+    result(&w.offer(&offerer(), &p, &["--to", &sid(1)]));
     let (next, next_is) = pointed(&w, &sid(1));
     assert_eq!((next, next_is), (json!(p), json!("offered")));
     (w, p, r)
@@ -370,10 +377,10 @@ fn an_offer_to_this_lane_is_named_before_ready_and_accept_makes_it_mine() {
     w.lane("agent-1", &sid(1));
     w.lane("agent-2", &sid(2));
     let p = w.ready_card("src/p/");
-    result(&w.take(&sid(9), &p));
+    result(&w.take(&offerer(), &p));
     let r = w.ready_card_with("src/r/", "p0");
     assert_eq!(pointed(&w, &sid(1)), (json!(r), json!("ready")));
-    result(&w.offer(&sid(9), &p, &["--to", &sid(1)]));
+    result(&w.offer(&offerer(), &p, &["--to", &sid(1)]));
     let events = w.events();
 
     let got = result(&w.next(&sid(1)));
@@ -387,7 +394,7 @@ fn an_offer_to_this_lane_is_named_before_ready_and_accept_makes_it_mine() {
     assert_eq!(row["name"], json!(p), "{got}");
     assert_eq!(row["card_id"], json!(card_id(&p)), "{got}");
     assert_eq!(row["generation"], json!(1), "{got}");
-    assert_eq!(row["holder"], json!(sid(9)), "{got}");
+    assert_eq!(row["holder"], json!(offerer()), "{got}");
     assert!(row["valid_until"].is_i64(), "{got}");
     for key in [
         "status",
@@ -426,7 +433,7 @@ fn assert_back_to_ready(w: &World, r: &str) {
 #[test]
 fn a_cancelled_offer_is_not_named() {
     let (w, p, r) = offered_world();
-    result(&w.offer(&sid(9), &p, &["--cancel"]));
+    result(&w.offer(&offerer(), &p, &["--cancel"]));
     assert_back_to_ready(&w, &r);
 }
 
@@ -451,7 +458,7 @@ fn an_expired_offer_is_not_named() {
 #[test]
 fn a_newer_offer_to_another_session_replaces_it() {
     let (w, p, r) = offered_world();
-    result(&w.offer(&sid(9), &p, &["--to", &sid(2)]));
+    result(&w.offer(&offerer(), &p, &["--to", &sid(2)]));
     assert_back_to_ready(&w, &r);
     let got = result(&w.next(&sid(2)));
     assert_eq!(got["next"], json!(p), "{got}");
@@ -477,7 +484,7 @@ fn an_offer_of_a_holder_whose_lease_ended_is_not_named() {
 fn an_offer_of_an_old_generation_is_not_named() {
     let (w, p, r) = offered_world();
     result(&w.card(
-        Some(&sid(9)),
+        Some(&offerer()),
         &["handoff", &p, "--generation", "1", "--to", &sid(3)],
     ));
     assert_back_to_ready(&w, &r);
@@ -488,7 +495,7 @@ fn an_offer_of_an_old_generation_is_not_named() {
 #[test]
 fn an_offer_of_a_review_card_is_listed_but_not_named() {
     let (w, p, r) = offered_world();
-    w.review(&sid(9), &p);
+    w.review(&offerer(), &p);
     let got = result(&w.next(&sid(1)));
     let offered = got["offered"]
         .as_array()
@@ -508,8 +515,8 @@ fn an_offer_is_named_even_at_the_limit() {
     let a = w.working(&sid(1), 1).remove(0);
     w.review(&sid(1), &a);
     let p = w.ready_card("src/p/");
-    result(&w.take(&sid(9), &p));
-    result(&w.offer(&sid(9), &p, &["--to", &sid(1)]));
+    result(&w.take(&offerer(), &p));
+    result(&w.offer(&offerer(), &p, &["--to", &sid(1)]));
 
     let got = result(&w.next(&sid(1)));
     assert_eq!(got["wip"]["at_limit"], json!(true), "{got}");
