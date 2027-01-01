@@ -8,6 +8,8 @@
 # One Linux job and one Windows job build what the gate builds (`cargo build --locked --bin moai`,
 # the test binaries and clippy) under the key `moai-gate-${{ runner.os }}`, so the saved cache holds
 # the compiled dependencies the gate would otherwise compile again. No test runs here.
+# SPEC-20270101-ci-cache-warm-skip: on an exact cache hit nothing would be saved, so every compile
+# job skips its three compile steps.
 # SPEC-20261217-ci-speed: the code the gates build lives on `NeXT`, not on `main`, so a daily
 # schedule and a manual dispatch (`gh workflow run cache-warm.yml --ref main`) check out the tip of
 # `NeXT` and save under the `main` scope (a scheduled run always runs on the default branch). The
@@ -92,12 +94,14 @@ jobs:
           shared-key: moai-gate-${{ runner.os }}
       - name: Build moai
         id: build
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo build --locked --bin moai
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
       - name: Build test binaries
         id: tests
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo test --locked --no-run --all-targets
@@ -105,6 +109,7 @@ jobs:
       # No `-D warnings`: a lint must never stop the cache from being saved.
       - name: Clippy
         id: clippy
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo clippy --locked --all-targets
@@ -121,6 +126,9 @@ jobs:
             echo "## cache warm / ${RUNNER_OS}"
             echo
             echo "- cache restored exactly: \`${CACHE_HIT:-none}\`"
+            if [ "$CACHE_HIT" = "true" ]; then
+              echo "- compile skipped: exact cache hit"
+            fi
             echo "- build step seconds: \`${BUILD_S:-none}\` · test binaries: \`${TESTS_S:-none}\` · clippy: \`${CLIPPY_S:-none}\`"
             echo "- the key saved by this run is listed by the \`summary\` job"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -172,12 +180,14 @@ jobs:
           shared-key: moai-gate-${{ runner.os }}
       - name: Build moai
         id: build
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo build --locked --bin moai
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
       - name: Build test binaries
         id: tests
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo test --locked --no-run --all-targets
@@ -185,6 +195,7 @@ jobs:
       # No `-D warnings`: a lint must never stop the cache from being saved.
       - name: Clippy
         id: clippy
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo clippy --locked --all-targets
@@ -201,6 +212,9 @@ jobs:
             echo "## cache warm / ${RUNNER_OS}"
             echo
             echo "- cache restored exactly: \`${CACHE_HIT:-none}\`"
+            if [ "$CACHE_HIT" = "true" ]; then
+              echo "- compile skipped: exact cache hit"
+            fi
             echo "- build step seconds: \`${BUILD_S:-none}\` · test binaries: \`${TESTS_S:-none}\` · clippy: \`${CLIPPY_S:-none}\`"
             echo "- the key saved by this run is listed by the \`summary\` job"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -255,12 +269,14 @@ jobs:
           shared-key: moai-gate-${{ runner.os }}
       - name: Build moai
         id: build
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo build --locked --bin moai
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
       - name: Build test binaries
         id: tests
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo test --locked --no-run --all-targets
@@ -268,6 +284,7 @@ jobs:
       # No `-D warnings`: a lint must never stop the cache from being saved.
       - name: Clippy
         id: clippy
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           start="$(date +%s)"
           cargo clippy --locked --all-targets
@@ -284,6 +301,9 @@ jobs:
             echo "## cache warm / ${RUNNER_OS}"
             echo
             echo "- cache restored exactly: \`${CACHE_HIT:-none}\`"
+            if [ "$CACHE_HIT" = "true" ]; then
+              echo "- compile skipped: exact cache hit"
+            fi
             echo "- build step seconds: \`${BUILD_S:-none}\` · test binaries: \`${TESTS_S:-none}\` · clippy: \`${CLIPPY_S:-none}\`"
             echo "- the key saved by this run is listed by the \`summary\` job"
           } >> "$GITHUB_STEP_SUMMARY"
