@@ -108,3 +108,54 @@ D-1과 D-2는 사용자가 골라요. 답이 비어 있으면 기본값이에요
 | D-2 | 워크트리 정리가 `target/<name>/`을 소스 파일까지 보고서 폴더로 옮기는 일 | **A 예외로 적고 코드는 그대로, 임시 파일은 READY 전에 지우게 해요(기본값)** / B 옮기는 종류를 기록으로 좁히는 SPEC을 따로 써요 | A에서도 지우지 않은 임시 스크립트와 로그는 보고서 폴더로 옮겨져요. B는 파일을 옮기고 지우는 경로를 바꿔서 위험 경로 확인이 따로 필요해요 |
 
 ## Result
+
+### 바꾼 것
+
+- 고른 값: D-1 A, D-2 A (카드 노트 16283). 워크트리 정리 코드는 바꾸지 않았어요.
+- 핵심 규칙 23번은 지금의 세 문장을 그대로 두고 다섯 가지 위치, 보고서에 적는 것, 넘기기 전에 지우는 것을 더했어요. 파일은 6593바이트에서 6654바이트가 됐고 상한 6656은 그대로예요.
+- `report.md`, `agents/impl.md`, `self-check.md`, `build-slots.md`가 23번을 가리켜요. `build-slots.md`에는 자기가 만든 임시 파일의 예외를 더했어요.
+- `tests/file_places_text.rs`를 새로 만들고, `tests/report_rules_core.rs`의 `COMPLETION`을 새 23번 전체 문장으로 옮겼어요. 전체 일치 확인은 그대로예요.
+- `tests/areas.toml`의 `spec` 영역에 `file`을 더했어요.
+
+### SPEC과 다르게 한 것
+
+- `source-manifest.json`은 바꾸지 않았어요. manifest에는 파일별 해시가 없고, `skills/moai/` 아래에 더하거나 지우거나 이름을 바꾼 파일이 없어요.
+- 워크트리 정리의 보관 위치는 코드(`src/worktree_gc.rs`의 `evidence_reports_dir`, `evidence_moves`)대로 `~/.moai/reports/<project>/worktree-evidence/`로 적었어요. REQ-4의 `reports/worktree-evidence/`는 줄인 표기예요.
+- 23번의 키 명령은 `moai key-set <provider> --prompt`로 적었어요. `tests/project_decide_model.rs`가 스킬 글의 `moai key-set`에 `--prompt`를 요구해요.
+
+### 줄인 문장 (뜻은 그대로)
+
+| 곳 | 앞 | 뒤 |
+| --- | --- | --- |
+| 머리말 | before the first step of any route or agent task | before any route or agent task |
+| 머리말 | Numbering is fixed so a reference such as "core rule 7" stays stable; a rule that moves keeps its number. | Rule numbers are fixed; a moved rule keeps its number. |
+| 1 | before non-trivial work write your assumptions down; when the request is unclear or two requirements conflict, name that and sort the question as `SKILL.md` says instead of picking a reading yourself. | write them down before non-trivial work; when the request is unclear or requirements conflict, say so and sort the question as `SKILL.md` says, not by picking a reading. |
+| 2 | A concrete problem with an approach is named with its cost and an alternative; an informed choice to keep the approach is followed. | Name a concrete problem with an approach, its cost and an alternative; follow an informed choice to keep it. |
+| 4 | no drive-by refactors, no deleting code or comments you do not understand, no unrequested features; match the file's existing style. | no drive-by refactors or unrequested features, no deleting code or comments you do not understand; match the file's style. |
+| 5 | before the work, state the done-condition as a testable sentence ("done when X gives Y"), and check it at the end. | state a testable done-condition before the work ("done when X gives Y") and check it at the end. |
+| 6 | a failing operation is tried at most three times, then reported with what was tried and the options. | try a failing operation at most three times, then report what was tried and the options. |
+| 7 | in native phrasing rather than English mapped word for word | in native phrasing, not word-for-word English |
+| 9 | never internal agent-to-agent markup. | never agent-to-agent markup. |
+| 10 | A text-match inference is a hypothesis … and the premise of a recommendation, are not findings yet. | A text match is a hypothesis … or a recommendation's premise, is no finding yet. |
+| 11 | A refused or unavailable command is named with its substitute among the gaps; the substitute is never presented as the measurement. | Name a refused or unavailable command and its substitute among the gaps; never present the substitute as the measurement. |
+| 12 | Cite a tool's result only from a build of the tree being measured, or name the build's commit beside the tree's. | Cite a tool result only from a build of the measured tree, or name that build's commit beside the tree's. |
+| 13 | A baseline that must predate a change is committed on its own before the change. | Commit a baseline that must predate a change on its own, before it. |
+| 14 | (the command and its output as printed) | (the command and its printed output) |
+| 15 | An abort or exit code 0 does not prove nothing changed: compare the tree before and after, and say "no changes" only when they match; otherwise list what was applied and what was not. A read-only mode never repairs, and a check that cannot show it is read-only is not run there. | An abort or exit 0 does not prove nothing changed: compare the tree before and after; say "no changes" only when they match, else list what was and was not applied. A read-only mode never repairs or runs a check it cannot show is read-only. |
+| 16 | A delegated task that does not come back is recorded (what was delegated, that it did not return, why) before it is delegated again. | Record a delegated task that does not come back (what, why) before delegating it again. |
+| 18 | wherever it can be mistaken for real data. | where it could pass for real data. |
+| 22 | A problem of the same kind seen a second time is not worked around again: add one line to the project's follow-up list (`docs/later.md` where the project has one) that names the change at the source (the tool, its rule or its test). | A recurring problem is not worked around again: add a line to the project's follow-up list (`docs/later.md` where it has one) naming the change at the source (tool, rule or test). |
+| 25 | Code navigation uses only the host's official LSP plugins … A language server comes from the language's own tool route that the plugin's README lists (rustup, npm, pip or pipx, go install, gem, dotnet tool), never with Homebrew; a server whose README lists no such route is the user's choice. When the plugin or its server is missing, show the install commands as a selection (a `guarded` setting) before installing, and go on after the install and `/reload-plugins`; if the user declines or the install fails, use search and read tools and say in the report that no LSP was used. | Navigate code only with the official LSP plugins … Install a language server by the route the plugin's README lists, never with Homebrew; with no such route, the user chooses. If the plugin or server is missing, show the install commands as a selection (a `guarded` setting) first and go on after `/reload-plugins`; if declined or failed, use search and read tools and report that no LSP was used. |
+| 절 제목 | Language and output, Evidence and reports, Sources and scope, File edits | Language, Evidence, Scope, Edits |
+
+25번에서는 설치 경로의 예(rustup, npm, pip or pipx, go install, gem, dotnet tool)가 빠졌어요. 리뷰가 이 줄을 먼저 봐 주세요.
+
+### 확인
+
+- `wc -c` 핵심 규칙: 6654. `moai package-inspect skills/moai`: `ok: true`. `git diff --check`: 출력 없음. `cargo fmt --all`: 실행함.
+- 테스트가 요구하는 핵심 규칙 문구 41개를 `grep -F`로 대조해서 모두 있었고, `COMPLETION`은 23번 줄과 `cmp`가 같았어요. 이건 테스트를 대신한 확인이에요.
+- `not_run`: AC-1~4의 `cargo nextest` 명령, RED 확인, 뮤턴트. 이 Mac은 디스크가 모자라 빌드가 거절돼요. GitHub 카드 검사 결과는 카드 노트에 적어요.
+
+### 범위 밖에서 본 것
+
+- `agents/impl.md`의 Cleanup 줄("delete nothing in `target/`")과 23번의 "넘기기 전에 자기 임시 파일을 지워요"는 읽기에 따라 어긋나요. 이 SPEC은 그 줄을 바꾸지 않았어요.
