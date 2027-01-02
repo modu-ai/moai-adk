@@ -712,6 +712,10 @@ pub struct Planned {
     evidence_never: bool,
     declared: String,
     reads: Reads,
+    /// Each reference that widened the inputs, as `file:line -> target`.
+    references: Vec<String>,
+    /// The first input the reference search could not read.
+    unread: Option<String>,
     inputs: Vec<(String, String, String)>,
     fingerprint: String,
     /// The exit of this run, once the instance ran.
@@ -766,6 +770,7 @@ impl Session {
         opts: RunOpts,
     ) -> Result<Session, String> {
         let tree = read_tree(root, head)?;
+        let sources = Sources::read(root, head, &tree);
         let mut tools = BTreeMap::new();
         let mut unreadable_tool = None;
         for tool in &contract.structure.tools {
@@ -804,7 +809,7 @@ impl Session {
                     .collect(),
             };
             for package in spread {
-                let planned = session.instance(s, check, package, &tree)?;
+                let planned = session.instance(s, check, package, &tree, &sources)?;
                 session.planned.push(planned);
             }
         }
@@ -820,8 +825,13 @@ impl Session {
         check: &DeclaredCheck,
         package: Option<&Package>,
         tree: &Tree,
+        sources: &Result<Sources, String>,
     ) -> Result<Planned, String> {
-        let reads = Reads::of(s, check, package);
+        let mut reads = Reads::of(s, check, package);
+        let (references, unread) = match sources {
+            Ok(sources) => follow(s, tree, sources, &mut reads),
+            Err(why) => (Vec::new(), Some(why.clone())),
+        };
         let inputs: Vec<(String, String, String)> = tree
             .iter()
             .filter(|(path, _)| reads.holds(path))
@@ -851,6 +861,8 @@ impl Session {
             evidence_never: check.evidence == Some(Evidence::Never),
             declared,
             reads,
+            references,
+            unread,
             inputs,
             fingerprint: hex_digest(&text),
             exit: None,
@@ -874,6 +886,9 @@ impl Session {
         }
         if let Some(tool) = &self.unreadable_tool {
             return Decision::Run(format!("tool version unreadable: {tool}"));
+        }
+        if let Some(path) = &p.unread {
+            return Decision::Run(format!("cannot read {path}"));
         }
         match self.dirty(i) {
             Ok(None) => {}
@@ -948,6 +963,7 @@ impl Session {
         let moved = git_bytes(&self.root, &["rev-parse", "HEAD"])?;
         Ok(!self.planned[i].quick
             && self.unreadable_tool.is_none()
+            && self.planned[i].unread.is_none()
             && String::from_utf8_lossy(&moved).trim() == self.head
             && self.dirty(i)?.is_none())
     }
@@ -1006,6 +1022,9 @@ impl Session {
                         entry["reason"] = json!(reason);
                     }
                 }
+                if !p.references.is_empty() {
+                    entry["references"] = json!(p.references);
+                }
                 entry
             })
             .collect()
@@ -1038,5 +1057,326 @@ impl Session {
                 },
             })
             .collect()
+    }
+}
+
+/// What the reference search reads from the candidate commit (REQ-19, REQ-20).
+struct Sources {
+    /// The lines that hold `../`, by path.
+    lines: BTreeMap<String, Vec<(u64, String)>>,
+    /// The target of each symbolic link that could be read.
+    links: BTreeMap<String, String>,
+    /// The paths whose object is not in the repository.
+    absent: BTreeSet<String>,
+}
+
+const LINK_MODE: &str = "120000";
+const SUBMODULE_MODE: &str = "160000";
+
+/// `git` with `input` on its stdin: the exit code and stdout.
+fn git_fed(root: &Path, args: &[&str], input: Vec<u8>) -> Result<(Option<i32>, Vec<u8>), String> {
+    let mut cmd = Command::new(crate::program::resolve("git"));
+    crate::identity::scrub_git_env(&mut cmd);
+    let mut child = cmd
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| "git did not run".to_string())?;
+    let mut stdin = child.stdin.take().ok_or("git has no stdin")?;
+    // Written beside the read, so neither side waits on a full pipe.
+    let writer = std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
+    let out = child
+        .wait_with_output()
+        .map_err(|_| "git did not finish".to_string())?;
+    // A command that reads no input may end before the write does.
+    let _ = writer.join();
+    Ok((out.status.code(), out.stdout))
+}
+
+impl Sources {
+    fn read(root: &Path, head: &str, tree: &Tree) -> Result<Sources, String> {
+        let oids: String = tree
+            .values()
+            .filter(|(mode, _)| mode != SUBMODULE_MODE)
+            .map(|(_, oid)| format!("{oid}\n"))
+            .collect();
+        let (code, out) = git_fed(root, &["cat-file", "--batch-check"], oids.into_bytes())?;
+        if code != Some(0) {
+            return Err("git cat-file failed".into());
+        }
+        // `git grep` ends with 0 over an absent object, so absence is asked for here.
+        let gone: BTreeSet<String> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| l.strip_suffix(" missing"))
+            .map(str::to_string)
+            .collect();
+        let mut absent: BTreeSet<String> = tree
+            .iter()
+            .filter(|(_, (_, oid))| gone.contains(oid))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let mut links = BTreeMap::new();
+        for (path, (mode, oid)) in tree {
+            if mode != LINK_MODE || absent.contains(path) {
+                continue;
+            }
+            match git_bytes(root, &["cat-file", "blob", oid]).map(String::from_utf8) {
+                Ok(Ok(target)) => {
+                    links.insert(path.clone(), target);
+                }
+                _ => {
+                    absent.insert(path.clone());
+                }
+            }
+        }
+        let (code, out) = git_fed(
+            root,
+            &[
+                "grep",
+                "-z",
+                "-n",
+                "-I",
+                "-F",
+                "--full-name",
+                "--no-color",
+                "--no-column",
+                "--no-recurse-submodules",
+                "-e",
+                "../",
+                head,
+            ],
+            Vec::new(),
+        )?;
+        // 1 is "no line matches".
+        if !matches!(code, Some(0 | 1)) {
+            return Err("git grep failed".into());
+        }
+        let mut lines: BTreeMap<String, Vec<(u64, String)>> = BTreeMap::new();
+        let mut rest = out.as_slice();
+        while !rest.is_empty() {
+            let mut field = |end: u8| -> Result<String, String> {
+                let at = rest
+                    .iter()
+                    .position(|b| *b == end)
+                    .ok_or("unreadable grep row")?;
+                let text = String::from_utf8_lossy(&rest[..at]).into_owned();
+                rest = &rest[at + 1..];
+                Ok(text)
+            };
+            let (name, number, text) = (field(0)?, field(0)?, field(b'\n')?);
+            let path = name
+                .strip_prefix(head)
+                .and_then(|n| n.strip_prefix(':'))
+                .ok_or("unreadable grep row")?;
+            let number = number.parse().map_err(|_| "unreadable grep row")?;
+            lines
+                .entry(path.to_string())
+                .or_default()
+                .push((number, text));
+        }
+        Ok(Sources {
+            lines,
+            links,
+            absent,
+        })
+    }
+}
+
+/// The tracked files `target` stands for: itself, or every file under it.
+fn tracked_under<'a>(tree: &'a Tree, target: &str) -> Vec<&'a str> {
+    if target == "." {
+        return tree.keys().map(String::as_str).collect();
+    }
+    if let Some((path, _)) = tree.get_key_value(target) {
+        return vec![path.as_str()];
+    }
+    let folder = format!("{target}/");
+    tree.range(folder.clone()..)
+        .take_while(|(path, _)| path.starts_with(&folder))
+        .map(|(path, _)| path.as_str())
+        .collect()
+}
+
+/// `relative` as read from `folder`; `None` when it leaves the repository.
+fn resolve_from(folder: &str, relative: &str) -> Option<String> {
+    let mut parts: Vec<&str> = folder
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    })
+}
+
+/// The relative paths a line names: each run of path characters that holds `../`, and each
+/// quoted text that does, which may hold a space.
+fn relative_paths(line: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let words = line
+        .split(|c: char| !(c.is_alphanumeric() || "._-/@+~".contains(c)))
+        .chain(
+            ['"', '\'', '`']
+                .into_iter()
+                .flat_map(|q| line.split(q).skip(1).step_by(2)),
+        );
+    for word in words.filter(|w| w.contains("../")) {
+        // A leading `/` is what is left of `${dir}/../x`.
+        let word = word.trim_start_matches('/');
+        found.insert(word.to_string());
+        let last = word.rsplit('/').next().unwrap_or("");
+        if word.ends_with('.') && last != ".." && last != "." {
+            found.insert(word.trim_end_matches('.').to_string());
+        }
+    }
+    found
+}
+
+/// The folder of `path`, `.` at the root.
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or(".", |(folder, _)| folder)
+}
+
+/// The paths `file` names by a relative reference, with the line of each. `None` when `file`
+/// cannot be read.
+fn targets(
+    s: &Structure,
+    tree: &Tree,
+    sources: &Sources,
+    file: &str,
+) -> Option<Vec<(u64, String)>> {
+    if sources.absent.contains(file) {
+        return None;
+    }
+    if tree.get(file).is_some_and(|(mode, _)| mode == LINK_MODE) {
+        // A link that leaves the commit names bytes no fingerprint holds.
+        let target = sources.links.get(file)?;
+        let target = resolve_from(parent(file), target).filter(|_| !target.starts_with('/'))?;
+        let target = through_links(tree, &target);
+        return (!tracked_under(tree, &target).is_empty()).then(|| vec![(1, target)]);
+    }
+    let package = s
+        .packages
+        .iter()
+        .map(|p| trimmed(&p.path))
+        .filter(|folder| under(file, folder))
+        .max_by_key(|folder| if *folder == "." { 0 } else { folder.len() });
+    let mut found = Vec::new();
+    for (number, text) in sources.lines.get(file).into_iter().flatten() {
+        for relative in relative_paths(text) {
+            for folder in std::iter::once(parent(file)).chain(package) {
+                if let Some(target) = resolve_from(folder, &relative) {
+                    found.push((*number, through_links(tree, &target)));
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+/// `target`, or the tracked link a folder of it is.
+fn through_links(tree: &Tree, target: &str) -> String {
+    if tree.contains_key(target) {
+        return target.to_string();
+    }
+    let mut prefix = target;
+    loop {
+        if tree.get(prefix).is_some_and(|(mode, _)| mode == LINK_MODE) {
+            return prefix.to_string();
+        }
+        match prefix.rsplit_once('/') {
+            Some((up, _)) => prefix = up,
+            None => return target.to_string(),
+        }
+    }
+}
+
+/// Widens `reads` by what its files name outside them, until nothing new appears. Returns each
+/// such reference as `file:line -> target`, and the first path that could not be read.
+fn follow(
+    s: &Structure,
+    tree: &Tree,
+    sources: &Sources,
+    reads: &mut Reads,
+) -> (Vec<String>, Option<String>) {
+    let mut queue: Vec<&str> = tree
+        .keys()
+        .map(String::as_str)
+        .filter(|p| reads.holds(p))
+        .collect();
+    let mut seen: BTreeSet<&str> = queue.iter().copied().collect();
+    let mut references = BTreeSet::new();
+    let mut unreadable = BTreeSet::new();
+    while let Some(file) = queue.pop() {
+        let Some(found) = targets(s, tree, sources, file) else {
+            unreadable.insert(file.to_string());
+            continue;
+        };
+        for (number, target) in found {
+            let new: Vec<&str> = tracked_under(tree, &target)
+                .into_iter()
+                .filter(|p| !reads.holds(p))
+                .collect();
+            if new.is_empty() {
+                continue;
+            }
+            references.insert(format!("{file}:{number} -> {target}"));
+            reads.widen(s, &target, &new);
+            for path in tree.keys().map(String::as_str) {
+                if reads.holds(path) && seen.insert(path) {
+                    queue.push(path);
+                }
+            }
+        }
+    }
+    (
+        references.into_iter().collect(),
+        unreadable.into_iter().next(),
+    )
+}
+
+impl Reads {
+    /// Adds the referenced `target` and, for each of its files `new`, the package that owns it
+    /// with everything that package depends on. The root package owns nothing here.
+    fn widen(&mut self, s: &Structure, target: &str, new: &[&str]) {
+        self.named.push(target.to_string());
+        let mut wanted: Vec<&Package> = new
+            .iter()
+            .filter_map(|path| {
+                s.packages
+                    .iter()
+                    .filter(|p| p.path != "." && under(path, &p.path))
+                    .max_by_key(|p| p.path.len())
+            })
+            .collect();
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        while let Some(p) = wanted.pop() {
+            if !seen.insert(p.id.as_str()) {
+                continue;
+            }
+            if p.path != "." {
+                self.folders.push(p.path.clone());
+            }
+            self.named.extend(p.also_reads.iter().cloned());
+            wanted.extend(
+                p.depends_on
+                    .iter()
+                    .filter_map(|d| s.packages.iter().find(|p| p.id == *d)),
+            );
+        }
     }
 }
