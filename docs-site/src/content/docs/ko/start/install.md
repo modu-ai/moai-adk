@@ -3,7 +3,7 @@ title: 설치
 description: moai 바이너리를 얻는다 — 설치 스크립트 명령 하나, 또는 소스에서 빌드 — 이어서 설치를 확인하고 상태가 놓이는 곳을 본다.
 sidebar:
   order: 1
-source_blob: "38b5e9a6ae0052c97a178b0069fd145697343c8d"
+source_blob: "6b2117ef5e3e7750743c3c108cd5208d1be9e5d2"
 ---
 
 MoAI는 `moai`라는 이름의 명령 하나를 설치한다. Claude Code 설치도 필요하다. MoAI는 세션을 Claude Code에서 시작하며, Claude Code는 직접 설치하고 로그인한다. z.ai GLM은 같은 런처(`moai glm`)로 돌린다.
@@ -45,7 +45,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-첫 줄은 `moai <version> (rust)` 형태다. 예: `moai 4.2650.0-dev+110 (rust)`. 버전은 HeadVer를 따른다. `4`는 세대이고, `{yearweek}`는 빌드 UTC 날짜의 ISO 주를 네 자리로 쓴 값이다. 개발 빌드는 `4.<yearweek>.<serial>-dev+<build>`(`<serial>`은 그 주의 다음 릴리스 번호이고 아직 없으면 0), 릴리스는 `4.<yearweek>.<n>`이고, `n`은 헤드와 주마다 `.0`부터 센다. 끝의 `(rust)`가 이 세대를 Go 판과 구별한다. Go 판은 같은 이름의 명령을 설치한다.
+첫 줄은 `moai <version> (rust)` 형태다. 예: `moai 4.2650.0-dev.110 (rust)`. 버전은 HeadVer를 따른다. `4`는 세대이고, `{yearweek}`는 빌드 UTC 날짜의 ISO 주를 네 자리로 쓴 값이다. 개발 빌드는 `4.<yearweek>.<serial>-dev.<build>`(`<serial>`은 그 주의 다음 릴리스 번호이고 아직 없으면 0), 릴리스는 `4.<yearweek>.<n>`이고, `n`은 헤드와 주마다 `.0`부터 센다. 끝의 `(rust)`가 이 세대를 Go 판과 구별한다. Go 판은 같은 이름의 명령을 설치한다.
 
 `moai install-inspect`는 설치된 MoAI 바이너리를 나열한다. 이 머신의 어느 자리에 어느 버전이 있는지.
 

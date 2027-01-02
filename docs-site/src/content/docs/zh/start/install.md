@@ -3,7 +3,7 @@ title: 安装
 description: 拿到 `moai` 二进制文件 — 一条安装脚本命令，或从源码构建 — 然后确认安装，并了解状态存放在哪里。
 sidebar:
   order: 1
-source_blob: "38b5e9a6ae0052c97a178b0069fd145697343c8d"
+source_blob: "6b2117ef5e3e7750743c3c108cd5208d1be9e5d2"
 ---
 
 MoAI 只安装一个命令，名为 `moai`。你还需要一份 Claude Code 安装：MoAI 的会话在 Claude Code 中启动，Claude Code 由你自己安装并登录。z.ai GLM 通过同一个启动器运行（`moai glm`）。
@@ -45,7 +45,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-第一行形如 `moai <version> (rust)` — 例如 `moai 4.2650.0-dev+110 (rust)`。版本遵循 HeadVer：`4` 是代际，`{yearweek}` 是构建日期（UTC）的 ISO 周，四位数字；开发构建是 `4.<yearweek>.<serial>-dev+<build>`（`<serial>` 是该周的下一个发行版编号，尚无则为 0），发行版是 `4.<yearweek>.<n>`，`n` 对每个 head 和每一周从 `.0` 开始。末尾的 `(rust)` 用来把这一代与 Go 版区分开 — Go 版安装的是一个同名的命令。
+第一行形如 `moai <version> (rust)` — 例如 `moai 4.2650.0-dev.110 (rust)`。版本遵循 HeadVer：`4` 是代际，`{yearweek}` 是构建日期（UTC）的 ISO 周，四位数字；开发构建是 `4.<yearweek>.<serial>-dev.<build>`（`<serial>` 是该周的下一个发行版编号，尚无则为 0），发行版是 `4.<yearweek>.<n>`，`n` 对每个 head 和每一周从 `.0` 开始。末尾的 `(rust)` 用来把这一代与 Go 版区分开 — Go 版安装的是一个同名的命令。
 
 `moai install-inspect` 列出已安装的 MoAI 二进制文件：这台机器上哪个版本在哪里。
 

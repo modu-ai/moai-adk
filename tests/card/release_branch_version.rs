@@ -414,7 +414,7 @@ fn claude_md_states_the_build_week_rule_in_flow_8_and_the_headver_section() {
         assert!(flow.contains(want), "Flow 8 does not say {want:?}: {flow}");
     }
     for want in [
-        "`{head}.{yearweek}.{serial}-dev+{build}`",
+        "`{head}.{yearweek}.{serial}-dev.{build}`",
         "`release/v{head}.{yearweek}.{n}`",
         "ISO week of the push's UTC date",
         "starts at `.0`",
@@ -434,7 +434,8 @@ fn claude_md_states_the_build_week_rule_in_flow_8_and_the_headver_section() {
         );
     }
     // The old form with a fixed 0 and the counter that never restarts are no longer the rule.
-    assert!(!section.contains("`{head}.{yearweek}.0-dev+{build}`"));
+    assert!(!section.contains("`{head}.{yearweek}.0-dev.{build}`"));
+    assert!(!section.contains("-dev+"));
     assert!(!section.contains("never restarts"));
     assert!(!text.to_lowercase().contains("next monday"));
 }

@@ -116,9 +116,9 @@ NeXT-Flow は開発者ひとりのためのフローです。それぞれ分離�
 | 状態フォルダー | `.moai/`（新規プロジェクト。以前のビルドで始めたプロジェクトは `.moai-cli/` のまま）、`~/.moai/`（ユーザー用。Go 世代のファイルがあるか、移動が途中で止まったか、使えない状態のときは書き込みを拒否します） | `.moai/`、`~/.moai/` |
 | ホストからの呼び出し | Claude Code で `/moai <request>`。`moai glm` は同じセッションを z.ai GLM で開始します | Claude Code の `/moai` コマンド |
 
-2 つの世代は互いを更新しません。どちらも `.moai` という名前のフォルダーを使うことがあるため、v4 はそこを変更する前に中のマーカーファイルを読み、どちらのものかを判別します。コマンド名はどちらも `moai` で、`moai --version` で見分けられます。v4 の 1 行目は `(rust)` で終わり、HeadVer のビルド番号が入ります。開発ビルドなら、たとえば `moai 4.2650.0-dev+110 (rust)` のようになります。
+2 つの世代は互いを更新しません。どちらも `.moai` という名前のフォルダーを使うことがあるため、v4 はそこを変更する前に中のマーカーファイルを読み、どちらのものかを判別します。コマンド名はどちらも `moai` で、`moai --version` で見分けられます。v4 の 1 行目は `(rust)` で終わり、HeadVer のビルド番号が入ります。開発ビルドなら、たとえば `moai 4.2650.0-dev.110 (rust)` のようになります。
 
-バージョンは [HeadVer](https://github.com/line/headver) に従います。`4` は世代、`<yearweek>` はビルド日の ISO 週です（`2650` は 2026 年の第 50 週）。開発ビルドは `4.<yearweek>.<serial>-dev+<build>` で、`<serial>` はその週の次のリリース番号（まだなければ 0）です。同じ週のリリースは `.0` から番号を付け、それぞれ `release/v4.<yearweek>.<n>` ブランチから作られます。Cargo パッケージのバージョンは `4.0.0` で、`moai --version` の 2 行目に表示されます。
+バージョンは [HeadVer](https://github.com/line/headver) に従います。`4` は世代、`<yearweek>` はビルド日の ISO 週です（`2650` は 2026 年の第 50 週）。開発ビルドは `4.<yearweek>.<serial>-dev.<build>` で、`<serial>` はその週の次のリリース番号（まだなければ 0）です。同じ週のリリースは `.0` から番号を付け、それぞれ `release/v4.<yearweek>.<n>` ブランチから作られます。Cargo パッケージのバージョンは `4.0.0` で、`moai --version` の 2 行目に表示されます。
 
 **対応プラットフォーム:** Apple silicon の macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）、Windows x86_64（`x86_64-pc-windows-msvc`）です。Intel macOS と Linux arm64 は対応しておらず、インストールスクリプトは "Unsupported platform" というメッセージを出して停止します。Linux バイナリは glibc 2.17 以降で動作し、Windows のインストーラーには Windows PowerShell 5.1 以降が必要です。リリースは 3 つのプラットフォームすべてでテストとビルドを行います。対象とするホストは Claude Code です。これは目標であって、サポートの保証ではありません。
 

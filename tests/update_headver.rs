@@ -431,17 +431,14 @@ fn going_back_to_an_older_build_needs_allow_older() {
 }
 
 /// This build's `(head, yearweek, serial)` from `BUILD_VERSION`: a development build is
-/// `{head}.{yearweek}.{serial}-dev+{build}` (SPEC-20261212-dev-build-version), where the serial is
+/// `{head}.{yearweek}.{serial}-dev.{build}` (SPEC-20261212-dev-build-version), where the serial is
 /// the next release number of the week the build was made in (0 when it was made without
 /// `MOAI_DEV_SERIAL`). The tests below hold for any serial (SPEC-20261212-review-followups REQ-4).
 fn build_parts() -> (u32, u32, u32) {
     let numbers = moai_cli::BUILD_VERSION
-        .split_once('+')
+        .split_once("-dev")
         .map_or(moai_cli::BUILD_VERSION, |(numbers, _)| numbers);
-    let mut parts = numbers
-        .trim_end_matches("-dev")
-        .split('.')
-        .map(|p| p.parse::<u32>().unwrap());
+    let mut parts = numbers.split('.').map(|p| p.parse::<u32>().unwrap());
     (
         parts.next().unwrap(),
         parts.next().unwrap(),
@@ -451,7 +448,7 @@ fn build_parts() -> (u32, u32, u32) {
 
 /// SPEC-20261208-headver-build-week REQ-8: head, yearweek and third number order a development
 /// build and a release, and a development build of serial `s` is below the release `s` of its
-/// own head and week and above the releases below `s`, whatever its build number after the `+`.
+/// own head and week and above the releases below `s`, whatever its build number after `-dev.`.
 /// A release of an earlier week reads as older: this build updates over it without
 /// `--allow-older`. The install record holds the version text only, so `update` cannot tell the
 /// two kinds apart.

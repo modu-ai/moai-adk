@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// Hand out the next install build number
 ///
-/// A development build is `{head}.{yearweek}.{serial}-dev+{build}`: `{serial}` is the next release
+/// A development build is `{head}.{yearweek}.{serial}-dev.{build}`: `{serial}` is the next release
 /// number of the week, read from the tags `moai-adk-v{head}.{yearweek}.*` of the remote `origin`
 /// (one above the highest, 0 when there is none), and `{build}` counts from 1 for each version.
 /// `next` records one new `{build}` for the version and prints it with the serial: always above

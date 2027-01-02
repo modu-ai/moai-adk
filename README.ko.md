@@ -116,9 +116,9 @@ NeXT-Flow는 개발자 한 사람의 흐름입니다. 에이전트 세션이 각
 | 상태 폴더 | `.moai/`(새 프로젝트. 이전 빌드로 시작한 프로젝트는 `.moai-cli/`를 그대로 씀), `~/.moai/`(사용자. Go 세대 파일이 들어 있거나 이동이 중간에 멈췄거나 쓸 수 없는 상태면 쓰기를 거절함) | `.moai/`, `~/.moai/` |
 | 호스트 진입 | Claude Code의 `/moai <요청>`. `moai glm`은 같은 세션을 z.ai GLM에서 시작 | Claude Code의 `/moai` 명령 |
 
-두 세대는 서로를 업데이트하지 않습니다. 둘 다 `.moai`라는 이름의 폴더를 쓸 수 있으므로, v4는 그 안의 무엇을 바꾸기 전에 마커 파일을 읽어 누구의 폴더인지 가립니다. 두 명령 모두 이름이 `moai`이므로 `moai --version`으로 구별합니다. v4의 첫 줄은 `(rust)`로 끝나고 HeadVer 빌드를 함께 보여 주는데, 개발 빌드는 예를 들어 `moai 4.2650.0-dev+110 (rust)`입니다.
+두 세대는 서로를 업데이트하지 않습니다. 둘 다 `.moai`라는 이름의 폴더를 쓸 수 있으므로, v4는 그 안의 무엇을 바꾸기 전에 마커 파일을 읽어 누구의 폴더인지 가립니다. 두 명령 모두 이름이 `moai`이므로 `moai --version`으로 구별합니다. v4의 첫 줄은 `(rust)`로 끝나고 HeadVer 빌드를 함께 보여 주는데, 개발 빌드는 예를 들어 `moai 4.2650.0-dev.110 (rust)`입니다.
 
-버전은 [HeadVer](https://github.com/line/headver)를 따릅니다. `4`는 세대이고 `<yearweek>`는 빌드한 날의 ISO 주차입니다(`2650`은 2026년 50주차). 개발 빌드는 `4.<yearweek>.<serial>-dev+<빌드 번호>`이고 `<serial>`은 그 주의 다음 릴리스 번호(아직 없으면 0)이며, 한 주의 릴리스는 `.0`부터 번호를 붙이며 각각 `release/v4.<yearweek>.<n>` 브랜치에서 만듭니다. Cargo 패키지 버전은 `4.0.0`이고 `moai --version`의 둘째 줄에 나옵니다.
+버전은 [HeadVer](https://github.com/line/headver)를 따릅니다. `4`는 세대이고 `<yearweek>`는 빌드한 날의 ISO 주차입니다(`2650`은 2026년 50주차). 개발 빌드는 `4.<yearweek>.<serial>-dev.<빌드 번호>`이고 `<serial>`은 그 주의 다음 릴리스 번호(아직 없으면 0)이며, 한 주의 릴리스는 `.0`부터 번호를 붙이며 각각 `release/v4.<yearweek>.<n>` 브랜치에서 만듭니다. Cargo 패키지 버전은 `4.0.0`이고 `moai --version`의 둘째 줄에 나옵니다.
 
 **지원 플랫폼:** Apple silicon의 macOS(`aarch64-apple-darwin`), Linux x86_64(`x86_64-unknown-linux-gnu`), Windows x86_64(`x86_64-pc-windows-msvc`). Intel macOS와 Linux arm64는 지원하지 않으며, 설치 스크립트는 "Unsupported platform" 메시지를 내고 멈춥니다. Linux 바이너리는 glibc 2.17 이상에서 돌고, Windows 설치에는 Windows PowerShell 5.1 이상이 필요합니다. 릴리스는 세 플랫폼 모두에서 테스트하고 빌드합니다. 대상 호스트는 Claude Code이며, 이는 목표이지 지원 보증이 아닙니다.
 

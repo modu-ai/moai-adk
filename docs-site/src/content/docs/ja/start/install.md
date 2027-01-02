@@ -3,7 +3,7 @@ title: インストール
 description: "`moai` バイナリを手に入れます — インストーラースクリプトのコマンドひとつ、またはソースからのビルド — 続いて、インストールの確認と状態の置き場所。"
 sidebar:
   order: 1
-source_blob: "38b5e9a6ae0052c97a178b0069fd145697343c8d"
+source_blob: "6b2117ef5e3e7750743c3c108cd5208d1be9e5d2"
 ---
 
 MoAI がインストールするコマンドはひとつ、名前は `moai` です。Claude Code のインストールも必要です。MoAI はセッションを Claude Code の中で始めます。Claude Code は自分でインストールし、サインインします。z.ai GLM は同じランチャー(`moai glm`)で動きます。
@@ -45,7 +45,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-最初の行は `moai <version> (rust)` の形です — 例:`moai 4.2650.0-dev+110 (rust)`。バージョンは HeadVer に従います。`4` が世代、`{yearweek}` はビルドの UTC 日付の ISO 週を 4 桁で表したものです。開発ビルドは `4.<yearweek>.<serial>-dev+<build>`（`<serial>` はその週の次のリリース番号で、まだなければ 0）、リリースは `4.<yearweek>.<n>` で、`n` はヘッドと週ごとに `.0` から始まります。末尾の `(rust)` が、この世代を Go 版と区別します。Go 版は同じ名前のコマンドをインストールします。
+最初の行は `moai <version> (rust)` の形です — 例:`moai 4.2650.0-dev.110 (rust)`。バージョンは HeadVer に従います。`4` が世代、`{yearweek}` はビルドの UTC 日付の ISO 週を 4 桁で表したものです。開発ビルドは `4.<yearweek>.<serial>-dev.<build>`（`<serial>` はその週の次のリリース番号で、まだなければ 0）、リリースは `4.<yearweek>.<n>` で、`n` はヘッドと週ごとに `.0` から始まります。末尾の `(rust)` が、この世代を Go 版と区別します。Go 版は同じ名前のコマンドをインストールします。
 
 `moai install-inspect` はインストール済みの MoAI バイナリを一覧表示します。このマシンのどこにどのバージョンがあるかを。
 
