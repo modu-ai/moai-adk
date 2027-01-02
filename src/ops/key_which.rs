@@ -27,7 +27,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     moai_cli::key_vault::check_named_provider(&args.provider)?;
     // A launch that would stop is an answer here, not a failure of this command.
     let (source, blocked) = match moai_cli::session::glm_key_source() {
-        Ok(source) => (Some(source), None),
+        // A bundle has no one source: the launch picks at start (REQ-16).
+        Ok(source) => (source, None),
         Err(b) => (None, Some(b)),
     };
     // REQ-9 (SPEC-20261202-key-cli-usability): when the variable is the source, the launcher
@@ -37,7 +38,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     // the edge reads HOME itself and passes it down, like every `_from` entry point).
     // Nothing stored, a refused read and an unreadable HOME all answer null, and the pick is
     // a source name and a bound name only, never a value.
-    let without_variable = match source.as_ref() {
+    let mut without_variable = match source.as_ref() {
         Some(moai_cli::session::KeySource::Env) => {
             let pick = match moai_cli::key_vault::home() {
                 Ok(home) => {
@@ -73,8 +74,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         None
     };
     // REQ-16, REQ-17 (SPEC-20261226-glm-key-random-share): a bound bundle shows the
-    // candidates with their live counts and the scheme beside the named source, read without
-    // recording anything. A single-name binding keeps today's shape.
+    // candidates with their live counts and the scheme in place of one named source, read
+    // without recording anything. A single-name binding keeps today's shape.
     let bundle_display = if blocked.is_none() {
         moai_cli::key_vault::home().ok().and_then(|home| {
             let process_home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -116,6 +117,10 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     if let Some(peek) = bundle_display {
         answer["candidates"] = peek["candidates"].clone();
         answer["scheme"] = peek["scheme"].clone();
+        // Under the variable the bypassed pick of a bundle is no one name either.
+        if without_variable.is_some() {
+            without_variable = Some(json!({"source": null, "name": null}));
+        }
     }
     // Only a bypassed pick or a warning adds its field, so a healthy answer keeps today's
     // shape byte for byte.

@@ -1024,14 +1024,13 @@ fn peek_dry_run_and_key_which_never_advance_the_turn() {
 
     let (code, v, text) = dry(h.path(), &[]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(v["key_source"], "vault:named:glm:a", "{text}");
+    assert_dry_names_no_one(&v);
     assert_turn(h.path(), None, "the dry run wrote no turn record");
     assert!(!turn_lock(h.path()).exists(), "the dry run took no lock");
 
     let (code, v, text) = op(h.path(), &["key-which", "glm"]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(v["result"]["source"], "vault:named:glm:a", "{v}");
-    assert_eq!(v["result"]["name"], "a", "{v}");
+    assert_which_names_no_one(&v);
     assert_turn(h.path(), None, "key-which wrote no turn record");
 
     let (code, _, text, record) =
@@ -1046,15 +1045,12 @@ fn peek_dry_run_and_key_which_never_advance_the_turn() {
 
     let (code, v, text) = dry(h.path(), &[]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(
-        v["key_source"], "vault:named:glm:a",
-        "the display names the first tied name whatever a launch recorded: {text}"
-    );
+    assert_dry_names_no_one(&v);
     assert_turn(h.path(), None, "the dry run after the launch");
 
     let (code, v, text) = op(h.path(), &["key-which", "glm"]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(v["result"]["name"], "a", "{v}");
+    assert_which_names_no_one(&v);
     assert_turn(h.path(), None, "key-which after the launch");
     sweep_home(h.path(), "peek");
 }
@@ -1205,10 +1201,7 @@ fn bind_clear_removes_the_binding_and_the_turn_record() {
     bind(h.path(), "a,b");
     let (code, v, text) = op(h.path(), &["key-which", "glm"]);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(
-        v["result"]["name"], "a",
-        "a bundle recorded again answers as before: {v}"
-    );
+    assert_which_names_no_one(&v);
     sweep_home(h.path(), "clear");
 }
 
@@ -1225,6 +1218,10 @@ fn status_a_bundle_names_the_list_without_recording() {
     let (code, v, text) = op(h.path(), &["key-status", "glm"]);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(v["result"]["names"], json!(["a", "b"]), "{v}");
+    assert!(
+        v["result"].get("name").is_none(),
+        "a bundle names no one key: {v}"
+    );
     assert_turn(h.path(), None, "key-status touched no turn record");
     assert!(
         !turn_lock(h.path()).exists(),
@@ -1312,12 +1309,11 @@ fn sweep_no_synthetic_value_appears_outside_the_pinned_variable() {
 
     let mut text = text;
     // The launcher's dry-run answer is the composed JSON, not the operation envelope, so it is
-    // read through `dry`: it holds no `ok`, and its `key_source` names the pick it recorded
-    // nothing about (the launch above has ended, its record unlocked, so every name reads
-    // zero live and the display names the first tied name).
+    // read through `dry`: it holds no `ok`, and on a bundle it lists the candidates and names
+    // no one key.
     let (code, v, t) = dry(h.path(), &[]);
     assert_eq!(code, Some(0), "{t}");
-    assert_eq!(v["key_source"], "vault:named:glm:a", "{t}");
+    assert_dry_names_no_one(&v);
     text.push_str(&t);
     for args in [
         vec!["key-status", "glm"],
@@ -1684,6 +1680,28 @@ fn sweep_next_pick_removes_a_lockless_leftover_and_keeps_a_locked_record() {
     sweep_home(h.path(), "sweep leftover");
 }
 
+/// SPEC-20261226-glm-key-random-share REQ-9: a record folder that is a link is not swept, so a
+/// launch leaves what it points to.
+#[test]
+fn sweep_leaves_what_a_linked_record_folder_points_to() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let outside = tempfile::tempdir().unwrap();
+    let loose = outside.path().join("loose.live");
+    fs::write(&loose, "not a record\n").unwrap();
+    fs::create_dir_all(live_dir(h.path())).unwrap();
+    std::os::unix::fs::symlink(outside.path(), live_dir(h.path()).join("a")).unwrap();
+
+    let (_, text, _) = run_host("glm", h.path(), &[]);
+    assert!(
+        loose.exists(),
+        "the launch left what the link points to: {text}"
+    );
+}
+
 /// SPEC-20261226-glm-key-random-share AC-4 (REQ-12): a plain roleless `moai glm` launch names
 /// the four limit variables in `env_keys`, and the fake host receives them with 4, 4, 1 and
 /// 1800000. Before session.rs calls the machinery nothing is injected.
@@ -1802,6 +1820,76 @@ fn inject_claude_launch_carries_none_of_the_four() {
     sweep_home(h.path(), "inject cc");
 }
 
+/// A dry run of a bundle names no one key (REQ-16): no `key_source`, the candidates instead.
+fn assert_dry_names_no_one(v: &Value) {
+    assert!(v.get("key_source").is_none(), "no one key is named: {v}");
+    assert!(
+        !candidates_of(&v["candidates"]).is_empty(),
+        "the candidates are listed: {v}"
+    );
+}
+
+/// `key-which` of a bundle names no one key (REQ-16): `source` and `name` are null.
+fn assert_which_names_no_one(v: &Value) {
+    assert!(v["result"]["source"].is_null(), "no one source: {v}");
+    assert!(v["result"]["name"].is_null(), "no one name: {v}");
+    assert!(!candidates(v).is_empty(), "the candidates are listed: {v}");
+}
+
+/// SPEC-20261226-glm-key-random-share REQ-16: the displays of a bundle do not depend on one
+/// representative key: with the first bound entry unreadable, a dry run and `key-which` still
+/// answer the candidates.
+#[test]
+fn peek_a_broken_first_candidate_does_not_stop_the_displays() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+    let (code, v, text) = op(h.path(), &["key-status", "glm", "--name", "a"]);
+    assert_eq!(code, Some(0), "{text}");
+    let entry = PathBuf::from(v["result"]["path"].as_str().expect("the entry path"));
+    fs::write(&entry, "not an entry\n").unwrap();
+
+    let (code, v, text) = dry(h.path(), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_dry_names_no_one(&v);
+
+    let (code, v, text) = op(h.path(), &["key-which", "glm"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(v["result"]["blocked"].is_null(), "{v}");
+    assert_which_names_no_one(&v);
+    sweep_home(h.path(), "broken first candidate");
+}
+
+/// REQ-16, REQ-18: with the variable set, `key-which` of a bundle names no bound key as the
+/// pick the variable bypasses.
+#[test]
+fn peek_key_which_under_the_variable_names_no_bundle_key() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let out = bin_in(project(), h.path())
+        .args(["key-which", "glm"])
+        .env("ANTHROPIC_AUTH_TOKEN", synthetic("env"))
+        .output()
+        .unwrap();
+    let text = both(&out);
+    assert_no_value(&text, "key-which under the variable");
+    assert!(
+        !text.contains(&synthetic("env")),
+        "the variable's value is never shown"
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).expect("the answer is JSON");
+    assert_eq!(v["result"]["source"], "env:ANTHROPIC_AUTH_TOKEN", "{v}");
+    assert!(v["result"]["name"].is_null(), "{v}");
+    assert!(v["result"]["without_variable"]["name"].is_null(), "{v}");
+    assert!(v["result"]["without_variable"]["source"].is_null(), "{v}");
+    assert!(!candidates(&v).is_empty(), "{v}");
+    sweep_home(h.path(), "key-which under the variable");
+}
+
 /// SPEC-20261226-glm-key-random-share AC-5 (REQ-16, REQ-17): a dry run answers the candidates
 /// with their live counts and the picking scheme, and creates no live folder, no pick lock
 /// and no turn state.
@@ -1827,6 +1915,7 @@ fn peek_dry_run_shows_candidates_counts_scheme_and_touches_nothing() {
         v["scheme"].as_str().is_some_and(|s| !s.is_empty()),
         "the dry run names the scheme: {v}"
     );
+    assert_dry_names_no_one(&v);
     assert!(
         !live_dir(h.path()).exists(),
         "the dry run created no live folder"
@@ -1864,6 +1953,7 @@ fn peek_key_which_shows_candidates_without_recording() {
         seen.iter().all(|(_, live)| *live == 0),
         "no session is live: {v}"
     );
+    assert_which_names_no_one(&v);
     assert!(
         !live_dir(h.path()).exists(),
         "key-which created no live folder"

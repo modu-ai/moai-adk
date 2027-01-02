@@ -1582,7 +1582,21 @@ fn take_turn_lock_timed(
     windows: bool,
     window: std::time::Duration,
     ceiling: std::time::Duration,
+    create: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::result::Result<(), Blocked> {
+    take_turn_lock_hooked(path, subject, windows, window, ceiling, create, || ())
+}
+
+/// [`take_turn_lock_timed`] with a step that runs right after a lock is judged stale and before
+/// anything is removed, so a test can act at that point.
+fn take_turn_lock_hooked(
+    path: &Path,
+    subject: &str,
+    windows: bool,
+    window: std::time::Duration,
+    ceiling: std::time::Duration,
     mut create: impl FnMut(&Path) -> std::io::Result<()>,
+    mut judged_stale: impl FnMut(),
 ) -> std::result::Result<(), Blocked> {
     let busy = |why: &str| {
         Blocked::new(
@@ -1610,9 +1624,11 @@ fn take_turn_lock_timed(
             // Held by another launch, or left behind by one that died.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if !stale_removed && turn_lock_is_stale(path) {
-                    let _ = fs::remove_file(path);
-                    stale_removed = true;
-                    continue;
+                    judged_stale();
+                    stale_removed = remove_stale_lock(path, windows, window);
+                    if stale_removed {
+                        continue;
+                    }
                 }
                 if let Some(identity) = turn_lock_identity(path) {
                     if seen != Some(identity) {
@@ -1651,6 +1667,27 @@ fn take_turn_lock_timed(
         }
         std::thread::sleep(std::time::Duration::from_millis(TURN_LOCK_RETRY_MS));
     }
+}
+
+/// Removes the lock at `path` that was judged stale, while holding `<lock>.recover` — a second
+/// create-new file — and only after judging it again under it, so a lock another launch made in
+/// between is never removed (REQ-7). True when the stale lock was removed. A `.recover` file a
+/// dead launch left behind ages out by the same rule and is taken on a later attempt.
+// @cc:careful never remove a stale lock without the guard and the second judgement: two launches
+// that both saw it stale would remove each other's fresh lock and both enter.
+fn remove_stale_lock(path: &Path, windows: bool, window: std::time::Duration) -> bool {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".recover");
+    let guard = PathBuf::from(name);
+    if create_private_new(&guard).is_err() {
+        if turn_lock_is_stale(&guard) {
+            let _ = fs::remove_file(&guard);
+        }
+        return false;
+    }
+    let removed = turn_lock_is_stale(path) && fs::remove_file(path).is_ok();
+    remove_turn_lock_with(&guard, windows, window, |p| fs::remove_file(p));
+    removed
 }
 
 /// Removes the launcher's own lock at `path` — the pick lock after its critical section. On
@@ -1786,12 +1823,22 @@ fn live_record_held(path: &Path) -> bool {
     }
 }
 
+/// The folder of `key`'s live records under the live root `root`, only when the root and that
+/// folder are both real folders: what a link points to is neither counted nor removed (REQ-9).
+fn real_key_dir(root: &Path, key: &str) -> Option<PathBuf> {
+    let dir = root.join(key);
+    [root, dir.as_path()]
+        .iter()
+        .all(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+        .then_some(dir)
+}
+
 /// The live count of `key` (REQ-4): the records in the key's folder whose exclusive lock a
 /// shared probe finds held, read from the shared HOME folder so every project on this machine
 /// counts together. A key with no folder, an unreadable record or a record of a session
 /// started before this change reads zero (REQ-6).
 fn count_live(home: &Path, key: &str) -> u64 {
-    let Ok(entries) = fs::read_dir(live_dir(home).join(key)) else {
+    let Some(Ok(entries)) = real_key_dir(&live_dir(home), key).map(fs::read_dir) else {
         return 0;
     };
     entries
@@ -1806,8 +1853,9 @@ fn count_live(home: &Path, key: &str) -> u64 {
 /// session and stays; a record that is not a regular file is neither counted nor removed; a
 /// record that cannot be judged is left untouched.
 fn sweep_live(home: &Path, keys: &[&str]) {
+    let root = live_dir(home);
     for key in keys {
-        let Ok(entries) = fs::read_dir(live_dir(home).join(key)) else {
+        let Some(Ok(entries)) = real_key_dir(&root, key).map(fs::read_dir) else {
             continue;
         };
         for path in entries.flatten().map(|e| e.path()) {
@@ -1889,16 +1937,23 @@ fn ensure_live_dir(home: &Path, dir: &Path) -> std::result::Result<(), Blocked> 
 /// its `.live` name only once it is held: no launch and no probe meets an unlocked `.live`
 /// record, with or without the pick lock (REQ-3, REQ-7, REQ-8).
 pub fn record_live(home: &Path, folder: &str, name: &str) -> std::result::Result<Claim, Blocked> {
-    record_live_with(home, folder, name, || ())
+    record_live_with(home, folder, name, write_record_body, || ())
 }
 
-/// [`record_live`] with a step that runs right before the record takes its lock, so a test can
-/// act at that point, the way [`take_turn_lock_timed`] takes its `create`. What the step
-/// returns is held until this function ends.
+/// Writes the body of a live record.
+fn write_record_body(mut record: &fs::File, body: &str) -> std::io::Result<()> {
+    record.write_all(body.as_bytes())
+}
+
+/// [`record_live`] with the step that writes the record's body and one that runs right before
+/// the record takes its lock, so a test can act at those points, the way
+/// [`take_turn_lock_timed`] takes its `create`. What the second step returns is held until
+/// this function ends.
 fn record_live_with<T>(
     home: &Path,
     folder: &str,
     name: &str,
+    write: impl FnOnce(&fs::File, &str) -> std::io::Result<()>,
     before_lock: impl FnOnce() -> T,
 ) -> std::result::Result<Claim, Blocked> {
     crate::home_write::check(home).map_err(|refused| {
@@ -1909,7 +1964,10 @@ fn record_live_with<T>(
         )
     })?;
     check_state_folder(home, true)?;
-    let dir = live_dir(home).join(name);
+    // The live root first: a key folder looked up through a linked root reads as a real one.
+    let root = live_dir(home);
+    ensure_live_dir(home, &root)?;
+    let dir = root.join(name);
     ensure_live_dir(home, &dir)?;
     let path = live_record_path(home, name, &new_record_name());
     let pending = path.with_extension("pending");
@@ -1920,18 +1978,24 @@ fn record_live_with<T>(
             "check the permissions of your home state folder",
         )
     })?;
-    // The body is information only (the lock decides): a failed write leaves the record held.
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let mut record = &file;
-    let _ = record.write_all(
-        format!(
-            "key={name}\nproject={folder}\npid={}\ntime={secs}\n",
-            std::process::id()
-        )
-        .as_bytes(),
+    let body = format!(
+        "key={name}\nproject={folder}\npid={}\ntime={secs}\n",
+        std::process::id()
     );
+    // A record without its body is not kept (REQ-3): the launch's own file is removed and the
+    // launch refused.
+    if write(&file, &body).is_err() {
+        drop(file);
+        let _ = fs::remove_file(&pending);
+        return Err(Blocked::new(
+            "key_live_unwritable",
+            format!("{} cannot be written", pending.display()),
+            "check the free space and the permissions of your home state folder",
+        ));
+    }
     let _held = before_lock();
     // The name is this process's own, so no other holder is expected; a lock that cannot be
     // judged, or a record that cannot be published, refuses the launch rather than counting
@@ -3789,7 +3853,9 @@ mod tests {
     fn a_sweep_during_a_record_s_creation_leaves_the_record_counted() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        let claim = record_live_with(home, "proj-fold", "alpha", || sweep_live(home, &["alpha"]));
+        let claim = record_live_with(home, "proj-fold", "alpha", write_record_body, || {
+            sweep_live(home, &["alpha"])
+        });
         let _claim = claim.unwrap();
         assert_eq!(
             count_live(home, "alpha"),
@@ -3806,7 +3872,7 @@ mod tests {
     fn a_probe_during_a_record_s_creation_does_not_refuse_the_launch() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        let claim = record_live_with(home, "proj-fold", "alpha", || {
+        let claim = record_live_with(home, "proj-fold", "alpha", write_record_body, || {
             fs::read_dir(live_dir(home).join("alpha"))
                 .unwrap()
                 .flatten()
@@ -3820,6 +3886,115 @@ mod tests {
         });
         let _claim = claim.expect("a probe does not refuse the launch");
         assert_eq!(count_live(home, "alpha"), 1, "the record is counted");
+    }
+
+    /// A record folder that is a link is neither read nor emptied: the sweep leaves what it
+    /// points to and the count reads zero (REQ-9).
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_record_folder_is_neither_swept_nor_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let outside = tempfile::tempdir().unwrap();
+        let loose = outside.path().join("loose.live");
+        fs::write(&loose, "not a record\n").unwrap();
+        fs::create_dir_all(live_dir(home)).unwrap();
+        std::os::unix::fs::symlink(outside.path(), live_dir(home).join("alpha")).unwrap();
+        sweep_live(home, &["alpha"]);
+        assert!(loose.exists(), "the sweep leaves what the link points to");
+
+        let held = fs::File::create(outside.path().join("held.live")).unwrap();
+        held.try_lock().unwrap();
+        assert_eq!(
+            count_live(home, "alpha"),
+            0,
+            "the linked folder is not read"
+        );
+    }
+
+    /// The live root being a link is refused by the record step and read by neither the sweep
+    /// nor the count (REQ-9).
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_live_root_is_refused_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(outside.path().join("alpha")).unwrap();
+        let loose = outside.path().join("alpha").join("loose.live");
+        fs::write(&loose, "not a record\n").unwrap();
+        fs::create_dir_all(live_dir(home).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), live_dir(home)).unwrap();
+        sweep_live(home, &["alpha"]);
+        assert!(loose.exists(), "the sweep leaves what the link points to");
+        let refused = record_live(home, "proj-fold", "alpha").expect_err("a linked root");
+        assert_eq!(refused.code, "key_file_unsafe", "{}", refused.reason);
+        let left: Vec<_> = fs::read_dir(outside.path().join("alpha"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            left.len(),
+            1,
+            "nothing was written through the link: {left:?}"
+        );
+    }
+
+    /// REQ-3: a body that cannot be written refuses the launch and leaves no half-written
+    /// record behind.
+    #[test]
+    fn a_record_whose_body_cannot_be_written_refuses_and_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let refused = record_live_with(
+            home,
+            "proj-fold",
+            "alpha",
+            |_, _| Err(std::io::Error::from(std::io::ErrorKind::StorageFull)),
+            || (),
+        )
+        .expect_err("a record without its body");
+        assert_eq!(refused.code, "key_live_unwritable", "{}", refused.reason);
+        let left: Vec<_> = fs::read_dir(live_dir(home).join("alpha"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty(), "no record is left: {left:?}");
+    }
+
+    /// REQ-7: two launches that both judge one pick lock stale do not both enter: the lock the
+    /// other one made in between stays, and this take answers busy.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_pick_lock_another_launch_replaced_is_not_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let lock = pick_lock_path(home);
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        create_private_new(&lock).unwrap();
+        backdate(&lock, TURN_LOCK_STALE_MS as i64 / 1000 + 5);
+        let mut replaced = false;
+        let answer = take_turn_lock_hooked(
+            &lock,
+            "the pick lock of the project folder fold",
+            false,
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(1000),
+            |path| create_private_new(path).map(|_| ()),
+            || {
+                if !replaced {
+                    replaced = true;
+                    fs::remove_file(&lock).unwrap();
+                    create_private_new(&lock).unwrap();
+                }
+            },
+        );
+        assert!(replaced, "the stale lock was judged");
+        assert!(lock.exists(), "the other launch's new lock stays");
+        let refused = answer.expect_err("the other launch holds the lock");
+        assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
     }
 
     /// REQ-3: a published record is counted while its claim is held. Not unix-only: the record

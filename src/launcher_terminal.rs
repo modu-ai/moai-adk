@@ -163,6 +163,19 @@ pub fn preview_text(v: &Value) -> String {
     }
     if let Some(source) = v["key_source"].as_str() {
         out.push_str(&format!("  key      read from {source} (never shown)\n"));
+    } else if let Some(list) = v["candidates"].as_array() {
+        // A bundle dry run names no one key: each name with its live count is one word of
+        // the wrap, so a line never splits a name from its count.
+        let mut parts = vec!["one of".to_string()];
+        parts.extend(list.iter().filter_map(|c| {
+            Some(format!(
+                "{} ({} live),",
+                c["name"].as_str()?,
+                c["live"].as_u64()?
+            ))
+        }));
+        parts.push("picked at launch (never shown)".to_string());
+        out.push_str(&wrap(&parts, "  key      ", "           ", ""));
     }
     let notes = words("notes");
     if !notes.is_empty() {
@@ -262,6 +275,21 @@ mod tests {
         assert!(!text.contains('{') && !text.contains('"'), "{text}");
         assert!(text.contains("claude --name lane-1"), "{text}");
         assert!(text.contains("settings one inline object"), "{text}");
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+    }
+
+    /// A bundle's preview lists its keys and names no one key as the one read.
+    #[test]
+    fn the_preview_of_a_bundle_lists_the_keys_and_picks_none() {
+        let mut v = dry_run();
+        v.as_object_mut().unwrap().remove("key_source");
+        v["candidates"] = json!([{"name": "work", "live": 2}, {"name": "spare", "live": 0}]);
+        let text = preview_text(&v);
+        assert!(
+            text.contains("one of work (2 live), spare (0 live)"),
+            "{text}"
+        );
+        assert!(!text.contains("read from"), "{text}");
         assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
     }
 

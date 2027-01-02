@@ -3,7 +3,7 @@ title: 키와 모델
 description: GLM 키를 볼트에 저장하고, 프로젝트를 키 또는 묶음에 연결하고, 실행이 가져가는 키를 확인하고, 429에 대처하고, 폴더를 옮긴 뒤 다시 기록합니다.
 sidebar:
   order: 2
-source_blob: "173e0647ecebeadf04e343179b40953fcda05238"
+source_blob: "bec0010ef1c18f453099d83ceb4a51c45b9970d9"
 ---
 
 `moai glm`은 z.ai GLM에서 Claude Code 세션을 실행하며, GLM 세션마다 키가 필요합니다. 키 때문에 막혔다면 이 페이지의 몇 가지 명령어로 해제됩니다. 키를 저장하고(`key-set`), 프로젝트를 키에 연결하고(`key-use`), 실행이 가져가는 키를 확인하고(`key-which`), 저장된 것을 확인하거나 나열합니다(`key-status`, `key-list`). 폴더를 옮긴 경우의 해결책은 아래에 있습니다. z.ai에 가입한다면 [레퍼럴 링크](https://z.ai/subscribe?ic=1NDV03BGWU)를 쓸 수 있고, 그 레퍼럴 크레딧은 moai-adk 오픈소스 개발의 재원이 됩니다. z.ai에는 무료 모델(GLM-4.7-Flash, GLM-4.5-Flash)도 있습니다. [z.ai 요금제](https://docs.z.ai/guides/overview/pricing)를 참고하세요.
@@ -20,7 +20,7 @@ GLM 키는 이 머신의 moai 전용 키 볼트(`~/.moai/vault`)에 있습니다
 
 ## 실행이 쓰는 키
 
-`moai key-which glm`은 현재 폴더에서 시작한 `moai glm` 실행이 어디서 키를 가져오는지 알려 줍니다. 묶음이면 후보와 켜진 수, 고르는 방식을 보여 줍니다. `moai glm --key <name>`은 이번 실행만 나눔을 덮어 씁니다. 정확히 그 이름의 키를 쓰고 다른 실행과 마찬가지로 그 키의 live 기록을 잡습니다(`--key`를 붙인 `moai cc` 실행은 거절됩니다. 이름 붙은 키는 GLM 전용 기능입니다). 실행이 키를 가리키는 순서는 다음과 같습니다.
+`moai key-which glm`은 현재 폴더에서 시작한 `moai glm` 실행이 어디서 키를 가져오는지 알려 줍니다. 묶음이면 후보와 켜진 수, 고르는 방식을 보여 줍니다. `moai glm --key <name>`은 이번 실행만 나눔을 덮어 씁니다. 정확히 그 이름의 키를 쓰고 다른 실행과 마찬가지로 그 키의 live 기록을 잡습니다(`--key`를 붙인 `moai cc` 실행은 거절됩니다. 이름 붙은 키는 GLM 전용 기능입니다). 실행이 키를 가리키는 순서는 다음과 같습니다(환경 변수는 `--key`보다도 앞섭니다).
 
 1. 환경 변수 `ANTHROPIC_AUTH_TOKEN` — 설정되어 있으면 실행이 그 값을 쓰고 볼트는 읽지 않으며, `key-which glm`은 이 변수가 건너뛴 볼트의 선택도 함께 알려 줍니다
 2. 프로젝트에 연결한 이름(`moai key-use glm`)
@@ -31,9 +31,9 @@ GLM 키는 이 머신의 moai 전용 키 볼트(`~/.moai/vault`)에 있습니다
 
 ## 실행이 429로 막혔을 때
 
-GLM은 HTTP 429에 안쪽 코드를 붙여 답하고, 그 코드가 처방을 고릅니다. `[1302]`는 잠깐 몰린 요청입니다. 그 시각에 같은 키를 다른 세션이나 요청이 쓰고 있을 뿐 크레딧은 문제가 아니므로, `moai glm`으로 켠 세션은 재시도 감시가 몰림이 가시기를 기다렸다 다시 시도합니다(기다림은 30분이 상한입니다). `[1308]`·`[1310]`은 그 키의 사용량을 다 쓴 것입니다. 5시간 또는 주간·월간 한도이며, 다시 시도로는 풀리지 않고 기다림의 상한이 요청을 끝내면 세션이 안내를 보여 줍니다. 소진된 키를 빼고 다시 묶은 뒤(`moai key-use glm a,c,d`) 세션을 다시 띄우세요. `moai glm -a -r <session id> --name agent-<name> --key <other name>`이 같은 대화를 새 키에서 계속합니다. z.ai의 피크 시간대는 월–금 14:00–18:00 UTC+8이고 초기화 시각도 이 시계를 따릅니다. [z.ai 개발자 문서](https://docs.z.ai/devpack/overview)와 [FAQ](https://docs.z.ai/devpack/faq)에 나옵니다.
+GLM은 HTTP 429에 안쪽 코드를 붙여 답하고, 그 코드가 처방을 고릅니다. `[1302]`는 잠깐 몰린 요청입니다. 그 시각에 같은 키를 다른 세션이나 요청이 쓰고 있을 뿐 크레딧은 문제가 아니므로, `moai glm`으로 켠 세션은 재시도 감시가 몰림이 가시기를 기다렸다 다시 시도합니다(기다림의 기본 상한은 30분입니다). `[1308]`·`[1310]`은 그 키의 사용량을 다 쓴 것입니다. 5시간 또는 주간·월간 한도이며, 다시 시도로는 풀리지 않고 기다림의 상한이 요청을 끝내면 세션이 안내를 보여 줍니다. 소진된 키를 빼고 다시 묶은 뒤(`moai key-use glm a,c,d`) 세션을 다시 띄우세요. `moai glm -a -r <session id> --name agent-<name> --key <other name>`이 같은 대화를 새 키에서 계속합니다. z.ai의 피크 시간대는 월–금 14:00–18:00 UTC+8이고 초기화 시각도 이 시계를 따릅니다. [z.ai 개발자 문서](https://docs.z.ai/devpack/overview)와 [FAQ](https://docs.z.ai/devpack/faq)에 나옵니다.
 
-`moai glm` 세션은 동시에 도는 서브에이전트와 워크플로 에이전트를 각각 4개로 제한합니다(`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`). 실행한 셸에 이미 값이 있으면 그 값을 그대로 씁니다. 설정 파일의 `env` 블록에 적은 값은 런처가 넣는 값보다 우선합니다.
+`moai glm` 세션은 동시에 도는 서브에이전트와 워크플로 에이전트를 각각 4개로 제한합니다(`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`). 재시도 감시와 30분 대기 상한도 기본값입니다(`CLAUDE_CODE_RETRY_WATCHDOG`, `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS`). 네 변수 모두 실행한 셸에 비어 있지 않은 값이 있으면 그 값을 그대로 쓰고 실행할 때 변수 이름을 알려 줍니다. 빈 값은 설정하지 않은 것으로 봅니다. 설정 파일의 `env` 블록에 적은 값은 런처가 넣는 값보다 우선합니다.
 
 ## 폴더를 옮겼을 때의 경고
 

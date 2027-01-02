@@ -2,10 +2,10 @@
 id: SPEC-20261226-glm-key-random-share
 title: "GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요"
 status: approved
-revision: 2
+revision: 3
 created: 2026-12-26
-branch: spec/glm-key-random-share-20261226
-approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더 채팅: 도움말 문장 수정 허용 (USER-DECISION 노트 16181; digest는 승인 대상 문서의 moai spec show approval_digest를 작성 레인이 직접 읽은 값과 같아요)", digest: "sha256:70d97506ec026b5acc0032b8cce6bfec46396776241d43842e24b9ce71d049b2"}
+branch: spec/glm-key-random-share-r3-20261226
+approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더 채팅", digest: "sha256:be9d686b9c0fe3ebaa5f28d6b9f3516fe49075bbbb2203080bb4212828da6b2b"}
 ---
 
 # GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요
@@ -51,7 +51,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-15: The shipped docs shall tell the reader that a value set in a settings file's `env` block wins over the launcher's injected values, because the host writes each `env` entry into the process environment replacing the value inherited from the shell.
 - REQ-16: A dry run, the compose display, `key-which` and `key-status glm` shall show the candidates with their live counts and the picking scheme instead of one next name.
 - REQ-17 (REQ-16): A dry run, the compose display, `key-which` and `key-status glm` shall create no live record, remove none and touch no turn state.
-- REQ-18: A launch with `--key <name>` shall use exactly that named key and hold that name's live record like any other launch · failure: none — a launch whose key comes from the environment variable or an unnamed vault entry records no live record, because no name is known to it.
+- REQ-18: A launch with `--key <name>` shall use exactly that named key and hold that name's live record like any other launch, unless a usable `ANTHROPIC_AUTH_TOKEN` is set in the environment: that value comes first, and `--key` does not replace it · failure: none — a launch whose key comes from the environment variable or an unnamed vault entry records no live record, because no name is known to it.
 - REQ-19: No key value shall appear in any output, log, live-record body, vault answer or test assertion.
 - REQ-20: A value shall reach the vault only through stdin or `--prompt`, as before.
 - REQ-21: The pick distribution, the live records, the counting, the sweep, the pick lock, the `--key` override, the env injection and the value bans shall be pinned by Rust tests that run the built binary with a temporary HOME and an injected seed, and never the user's real vault.
@@ -160,15 +160,15 @@ Notes on the scope, outside the path lines: live 기록과 픽 잠금은 이름�
 
 확인:
 
-- AC-1: met — `cargo nextest run --locked --offline --test key_rotation_cli share_`: share_ 4/4.
+- AC-1: met — `cargo nextest run --locked --offline --test key_rotation_cli share_`: share_ 4/4. (AC-1~AC-6의 개수는 2027-01-02 C-1214, head `5bad263185` 기준이에요.)
 - AC-2: met — live_ 7/7.
-- AC-3: met — share_ sweep_ 6/6.
-- AC-4: met — inject_ 4/4와 `launcher_key_vault` 9/9.
-- AC-5: met — peek_ status_ 7/7.
+- AC-3: met — share_ sweep_ 7/7.
+- AC-4: met — inject_ 4/4(head `5bad263185`)와 `launcher_key_vault` 9/9(구조 정리 커밋 `727fddf3dd` 전의 같은 코드).
+- AC-5: met — peek_ status_ 9/9. 묶음의 dry run, `key-which`, `key-status glm`은 이름 하나를 내지 않고 후보만 보여 줘요.
 - AC-6: met — override_ bind_ 10/10.
 - AC-7: met — 합성 값 `moai-test-ac7-value-alpha`는 host가 받는 env 한곳(`target/leader/ac7/out/host.log`)에만 나오고, 임시 HOME 트리(`target/leader/ac7/home/`)의 grep 일치는 0이에요(2026-12-28 이 세션에서 재확인).
-- AC-8: met — 전체 세트 101 run: 101 passed, 3 skipped.
-- AC-9: not_run — READY의 카드 셋 영수증(`moai check affected --card`)은 리더의 다음 단계예요. 위험 경로 하네스 자체는 `target/leader/ac7/`에서 돌았어요(가짜 host `bin/claude`, 임시 HOME, `out/host.log`).
+- AC-8: met — 전체 세트 101 run: 101 passed, 3 skipped. C-1214 뒤에는 `key_rotation_cli` 40건(head `5bad263185`), `key_names_cli` 16건, `launcher_key_vault` 9건을 다시 돌려 통과했고, 나머지 대상은 C-1214의 카드 검사 결과를 따라요.
+- AC-9: not_run (C-1214의 카드 검사 전) — 판정은 C-1214의 READY 노트에 있는 카드 검사 결과로 해요. 위험 경로 하네스는 `target/leader/ac7/`에서 돌았고(가짜 host `bin/claude`, 임시 HOME, `out/host.log`), C-1214의 삭제 경로(링크한 기록 폴더, 오래된 선택 잠금 정리, 쓰기에 실패한 기록)는 임시 HOME 테스트와 guard-mutant로 돌렸어요.
 - AC-10: met (2027-01-02 다시 판정) — 2026-12-28의 met은 틀렸어요: 설정 파일 우선 문장이 README와 키 페이지에 없었고, 도움말에는 REQ-22의 안내 세 가지가 없었어요. 지금은 채우고 항목별로 읽어 확인했어요. 설정 파일 우선 문장은 en "A value set in a settings file's `env` block wins over the values the launcher injects." (`README.md:49`, `setup/keys-and-models.md:35`) / ko "설정 파일의 `env` 블록에 적은 값은 런처가 넣는 값보다 우선합니다." (`README.ko.md:47`, `ko/setup/keys-and-models.md:36`) / ja "設定ファイルの `env` ブロックに書いた値は、ランチャーが設定する値より優先されます。" (`README.ja.md:47`, `ja/setup/keys-and-models.md:36`) / zh "设置文件 `env` 块里写的值优先于启动器注入的值。" (`README.zh.md:47`, `zh/setup/keys-and-models.md:36`)예요. 업데이트 전 세션을 다시 띄우라는 안내, 429 두 종류, 나눔과 켜진 수는 여덟 문서에 있고, `--key` 도움말(`src/main.rs:159`, `tests/fixtures/help/all.txt:325`)은 설정 파일 우선·업데이트 전 세션·429 두 종류·나눔을 말해요. 나눔 문장은 언어별로: en "every new launch picks uniformly at random among the names whose live count on this machine is the fewest" / ko "새 실행마다 이 머신에서 켜진 세션이 가장 적은 이름들 가운데 무작위로 하나를 고릅니다" / ja "新しい起動のたびに、このマシンで起動中のセッション数が最も少ない名前の中から無作為に 1 つを選びます" / zh "每次新启动都会在本机运行中的会话数最少的那些名称里随机挑选一个".
 
 가드 뮤턴트: 새 가드 테스트의 guard-mutant 13줄이 전부 exit 100으로 뮤턴트를 잡고, 대조 실행은 모두 초록이에요. 예: `the_pick_lock_refuses_a_fresh_holder_and_recovers_a_stale_one`.
@@ -206,3 +206,21 @@ AC-8에서 고친 기존 기대(SPEC-20261209-glm-key-rotation의 기대) 10개:
 - 먼저 실패 확인: 테스트 커밋 `f9deb78205a1`의 GitHub 카드 검사(run 53222305823)에서 `a_sweep_during_a_record_s_creation_leaves_the_record_counted`와 `a_probe_during_a_record_s_creation_does_not_refuse_the_launch`가 실패하고 `a_published_record_counts_while_its_claim_is_held`는 통과했어요(612개 중 2개 실패). 수정 뒤의 검사 결과는 C-1211의 READY 노트에 있어요.
 - 남는 것: 기록을 만들고 이름을 바꾸기 전에 프로세스가 죽으면 `.pending` 파일이 남아요. 세지도 치우지도 않는 작은 파일이에요.
 - 문서: README 네 언어에 `ANTHROPIC_AUTH_TOKEN`이 묶음 선택과 `--key`보다 먼저라는 문장, worktrees 네 언어에 머지된 브랜치 삭제, verify ko·ja에 `"max": "auto"` 조건을 더했어요.
+
+### 2027-01-02 키 기록·선택 잠금·표시 수정 (C-1214)
+
+바꾼 것:
+
+- 기록 루트나 키 폴더가 진짜 폴더가 아니면 그 안을 세지도 지우지도 않고, 링크한 루트에는 기록하지 않아요(REQ-9).
+- 오래된 선택 잠금(순서 잠금 규칙을 같이 쓰는 잠금 포함)은 `<잠금>.recover` 보호 파일을 잡은 실행만, 잡은 뒤 다시 오래됐다고 확인하고 지워요. 그래서 다른 실행이 방금 만든 잠금은 남아요(REQ-7). 보호 파일도 같은 규칙으로 오래되면 치워서 복구가 계속 막히지 않아요. 남는 좁은 틈: 두 번 연속 비정상 종료한 뒤 두 실행이 동시에 복구하면 겹칠 수 있어요.
+- live 기록 내용을 쓰지 못하면 `.pending` 파일을 지우고 `key_live_unwritable`로 멈춰요(REQ-3).
+- 묶음의 dry run, 터미널 미리보기, `key-which`, `key-status glm`은 이름 하나(`key_source`·`source`·`name`)를 내지 않고 후보와 켜진 수만 보여 줘요. 첫 키를 읽지 못해도 조회는 성공해요(REQ-16). `--key`와 단일 이름 연결은 이전 그대로예요.
+- 도움말, README 네 언어, 세션·키 문서 네 언어: 재시도 감시·30분 상한·동시 실행 4는 기본값이고 셸이나 설정 파일 값이 먼저예요, 환경 토큰이 `--key`보다 먼저예요, `glm`은 실행할 때마다 auto-compact 창을 1000000으로 둬요. 문장은 en "a non-empty value already in the shell is kept, and a value in a settings file's `env` block wins over both" (`tests/fixtures/help/all.txt:335`), README en "(bounded at 30 minutes by default; a value already set in your shell or a settings file is used instead)" / ko "(기다림의 기본 상한은 30분이고, 셸이나 설정 파일에 정한 값이 있으면 그 값을 씁니다)" / ja "（待ち時間の上限は既定で 30 分で、シェルや設定ファイルに指定した値があればそれを使います）" / zh "（等待上限默认 30 分钟；shell 或设置文件里已设的值优先沿用）"예요.
+
+확인(모두 `--offline --locked --test-threads=4`, heavy slot):
+
+- 먼저 실패 확인: 테스트 커밋 `9e097da9fe`의 새 테스트 5개가 모두 실패했고, 표시 테스트 커밋 `1c036a069c`의 새 단언 8개가 실패했어요(69개 중 61개 통과).
+- head `5bad263185`: `key_vault`·`launcher_terminal` 라이브러리 테스트, `key_rotation_cli`, `help_layout`, `home_write_scan`을 합쳐 154/154 통과.
+- guard-mutant 5건이 모두 exit 100: 실제 폴더 확인 제거(`a_linked_record_folder_is_neither_swept_nor_counted`, `sweep_leaves_what_a_linked_record_folder_points_to`), 루트 확인 제거(`a_linked_live_root_is_refused_and_left_alone`), 쓰기 실패 때 지우기 제거(`a_record_whose_body_cannot_be_written_refuses_and_leaves_no_file`), 잠금 다시 확인 제거(`a_stale_pick_lock_another_launch_replaced_is_not_removed`).
+- `not_run`: Windows 실행, docs-site 빌드와 링크 검사.
+- NeXT `5b80eed001`과의 `git merge-tree`는 `docs-site/src/content/docs/{,ko/,ja/,zh/}setup/sessions.md` 4개만 충돌해요(NeXT가 옆 줄을 바꿨어요).
