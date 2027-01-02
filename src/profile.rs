@@ -66,6 +66,7 @@ const PROFILE_KEYS: &[(&str, bool)] = &[
     ("remote_copy", true),
     ("test_paths", true),
     ("ci", true),
+    ("structure", true),
     ("checks", true),
     ("shared_files", true),
     ("forbidden_paths", true),
@@ -215,11 +216,17 @@ pub struct Profile {
     /// interview recorded none; a profile written before this key reads unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ci: Option<crate::project_ci::CiAnswers>,
+    /// The project's packages and what its checks read
+    /// (SPEC-20261231-project-check-contract), see [`crate::check_contract::Structure`]. Absent
+    /// means the project has no check contract; a profile written before this key reads
+    /// unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure: Option<crate::check_contract::Structure>,
     /// The check commands the project declares, in the order they run: the one list the
     /// generated workflow and the project's local check both read. Absent means none were
     /// declared; a profile written before this key reads unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checks: Option<Vec<crate::project_ci::CheckEntry>>,
+    pub checks: Option<Vec<crate::project_ci::DeclaredCheck>>,
     /// Files many cards edit by a line (SPEC-20261124-shared-files-profile): relative paths or
     /// globs, at most [`SHARED_FILES_MAX`]. `card take` and `card scope` do not reserve them
     /// whole and point at `card line-lease` instead. Absent means none were declared; a profile
@@ -911,7 +918,7 @@ pub fn input_refusal(input: &Value) -> String {
         .as_object()
         .filter(|map| map.keys().all(|k| managed_keys().any(|m| m == k.as_str())))
         .and_then(|map| {
-            managed_keys().find(|&key| {
+            let key = managed_keys().find(|&key| {
                 let mut probe = smallest.clone();
                 match map.get(key) {
                     Some(value) => probe[key] = value.clone(),
@@ -920,7 +927,11 @@ pub fn input_refusal(input: &Value) -> String {
                     }
                 }
                 Profile::deserialize(&probe).is_err()
-            })
+            })?;
+            let finer = map
+                .get(key)
+                .and_then(|v| crate::check_contract::misshapen(key, v));
+            Some(finer.unwrap_or(key))
         })
         .map_or_else(
             || "invalid or nonportable profile; no values were logged".into(),
@@ -1077,8 +1088,13 @@ fn validate(p: &Profile) -> Result<()> {
         crate::project_ci::validate_answers(answers)?;
     }
     if let Some(checks) = &p.checks {
-        crate::project_ci::validate_checks(checks)?;
+        crate::project_ci::validate_checks(&crate::project_ci::entries(checks))?;
     }
+    crate::check_contract::validate(
+        p.structure.as_ref(),
+        p.checks.as_deref().unwrap_or_default(),
+    )
+    .map_err(refused)?;
     if let Some(files) = &p.shared_files {
         validate_shared_files(files)?;
     }
@@ -2191,6 +2207,15 @@ pub fn read_profile_in(active: &[&str], root: &Path) -> Result<(Profile, Vec<u8>
         .filter(|(k, _)| managed_keys().any(|m| m == k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    // A value of the check contract with the wrong shape is refused by the name of its field.
+    for key in ["structure", "checks"] {
+        if let Some(name) = map
+            .get(key)
+            .and_then(|v| crate::check_contract::misshapen(key, v))
+        {
+            return Err(refused(name));
+        }
+    }
     let mut profile: Profile =
         serde_json::from_value(Value::Object(filtered)).map_err(|_| "invalid profile")?;
     crate::retired_hosts::retire_hosts(&mut profile.hosts, active);
@@ -2239,6 +2264,7 @@ mod tests {
             remote_copy: None,
             test_paths: None,
             ci: None,
+            structure: None,
             checks: None,
             shared_files: None,
             forbidden_paths: None,
@@ -2351,9 +2377,17 @@ mod tests {
                 dependabot: None,
                 strict: "report".into(),
             }),
-            checks: Some(vec![crate::project_ci::CheckEntry {
+            structure: Some(crate::check_contract::Structure {
+                layout: crate::check_contract::Layout::Single,
+                packages: Vec::new(),
+                shared: Vec::new(),
+                no_effect: Vec::new(),
+                tools: Vec::new(),
+            }),
+            checks: Some(vec![crate::project_ci::DeclaredCheck {
                 id: "test".into(),
                 command: "cargo test".into(),
+                ..Default::default()
             }]),
             shared_files: Some(vec!["src/lib.rs".into()]),
             forbidden_paths: Some(ForbiddenPaths {
@@ -2399,6 +2433,7 @@ mod tests {
                 "remote_copy",
                 "test_paths",
                 "ci",
+                "structure",
                 "checks",
                 "shared_files",
                 "forbidden_paths",

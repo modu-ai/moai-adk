@@ -8,7 +8,7 @@
 //! safety rules is refused, never emitted (REQ-5). The work-flow mapping is the one table
 //! [`FLOWS`], so a renamed flow changes one row.
 
-use crate::project_ci::{CheckEntry, CiAnswers};
+use crate::project_ci::{CiAnswers, DeclaredCheck};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -34,7 +34,7 @@ pub struct Input<'a> {
     /// The profile's integration branch; `main` when none was named.
     pub integration_branch: Option<&'a str>,
     pub answers: &'a CiAnswers,
-    pub checks: &'a [CheckEntry],
+    pub checks: &'a [DeclaredCheck],
     /// The detected languages of the project, for the dependency cache.
     pub languages: &'a [String],
     /// The language of the comment block at the top of each file.
@@ -141,7 +141,7 @@ struct Stack {
     keys: &'static [&'static str],
 }
 
-fn stack_for(language: &str, checks: &[CheckEntry]) -> Option<Stack> {
+fn stack_for(language: &str, checks: &[DeclaredCheck]) -> Option<Stack> {
     let uses = |word: &str| {
         checks
             .iter()
@@ -208,7 +208,7 @@ fn stack_for(language: &str, checks: &[CheckEntry]) -> Option<Stack> {
 }
 
 /// The one cache step of a job: every detected stack in one step, one key.
-fn cache_step(languages: &[String], checks: &[CheckEntry]) -> String {
+fn cache_step(languages: &[String], checks: &[DeclaredCheck]) -> String {
     let mut stacks: Vec<Stack> = Vec::new();
     for language in languages {
         if let Some(stack) = stack_for(language, checks) {
@@ -322,7 +322,7 @@ fn setup_step(languages: &[String]) -> String {
     out
 }
 
-fn steps_for(languages: &[String], checks: &[CheckEntry], only_build: bool) -> String {
+fn steps_for(languages: &[String], checks: &[DeclaredCheck], only_build: bool) -> String {
     let mut out = format!("    steps:\n{}", checkout_step());
     out.push_str(&setup_step(languages));
     out.push_str(&cache_step(languages, checks));
@@ -343,7 +343,7 @@ fn quoted(list: &[String]) -> String {
 /// Builds the files for an input. Every returned file has passed [`lint`].
 pub fn generate(input: &Input) -> Result<Generated> {
     crate::project_ci::validate_answers(input.answers)?;
-    crate::project_ci::validate_checks(input.checks)
+    crate::project_ci::validate_checks(&crate::project_ci::entries(input.checks))
         .map_err(|_| "no valid declared checks; nothing was planned".to_string())?;
     let integration = input.integration_branch.unwrap_or(DEFAULT_BRANCH);
     if !crate::profile::branch_name(integration) {
@@ -676,16 +676,17 @@ mod tests {
         }
     }
 
-    fn checks() -> Vec<CheckEntry> {
+    fn checks() -> Vec<DeclaredCheck> {
         [
             ("lint", "cargo clippy --all-targets -- -D warnings"),
             ("build", "cargo build"),
             ("test", "cargo test"),
         ]
         .iter()
-        .map(|(id, command)| CheckEntry {
+        .map(|(id, command)| DeclaredCheck {
             id: (*id).into(),
             command: (*command).into(),
+            ..Default::default()
         })
         .collect()
     }
@@ -694,7 +695,7 @@ mod tests {
         vec!["rust".into()]
     }
 
-    fn make(flow: Option<&str>, a: &CiAnswers, c: &[CheckEntry], langs: &[String]) -> Generated {
+    fn make(flow: Option<&str>, a: &CiAnswers, c: &[DeclaredCheck], langs: &[String]) -> Generated {
         generate(&Input {
             flow,
             integration_branch: Some("trunk"),
@@ -876,7 +877,7 @@ mod tests {
             many.notes
         );
         // No declared build check: no extra system job, and the notes say why.
-        let no_build: Vec<CheckEntry> = c.iter().filter(|c| c.id != "build").cloned().collect();
+        let no_build: Vec<DeclaredCheck> = c.iter().filter(|c| c.id != "build").cloned().collect();
         let none = make(Some("github-flow"), &a, &no_build, &l);
         assert!(!file(&none, "moai-check.yml").contains("build-windows"));
         assert!(
@@ -912,13 +913,15 @@ mod tests {
                     };
                     a.dependabot = Some(true);
                     let c = vec![
-                        CheckEntry {
+                        DeclaredCheck {
                             id: "build".into(),
                             command: (*build).into(),
+                            ..Default::default()
                         },
-                        CheckEntry {
+                        DeclaredCheck {
                             id: "test".into(),
                             command: "true".into(),
+                            ..Default::default()
                         },
                     ];
                     let l: Vec<String> = langs.iter().map(|s| s.to_string()).collect();
@@ -1253,9 +1256,10 @@ mod tests {
     /// error here too, and the text is the same on every run.
     #[test]
     fn the_input_is_checked_again_and_the_output_is_stable() {
-        let bad = vec![CheckEntry {
+        let bad = vec![DeclaredCheck {
             id: "t".into(),
             command: "echo ${{ x }}".into(),
+            ..Default::default()
         }];
         assert!(generate(&Input {
             flow: Some("github-flow"),
@@ -1280,7 +1284,7 @@ mod tests {
                 "{branch:?}"
             );
         }
-        let none: Vec<CheckEntry> = Vec::new();
+        let none: Vec<DeclaredCheck> = Vec::new();
         assert!(
             generate(&Input {
                 flow: Some("github-flow"),

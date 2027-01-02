@@ -8,6 +8,7 @@
 //! of the project's local check, so it keeps its declared order and each command is one line a
 //! person confirmed. The limits are stated values chosen for the product, not measured ones.
 
+use crate::check_contract::{Each, Evidence, Stage};
 use serde::{Deserialize, Serialize};
 
 type Result<T> = std::result::Result<T, String>;
@@ -65,6 +66,43 @@ pub struct CiAnswers {
 pub struct CheckEntry {
     pub id: String,
     pub command: String,
+}
+
+/// One entry of the profile's `checks` as it is written: the [`CheckEntry`] every runner takes
+/// and, for a project that declares a `structure`, what the check reads and when it is needed
+/// (SPEC-20261231-project-check-contract REQ-1).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredCheck {
+    pub id: String,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub each: Option<Each>,
+    /// Package ids or paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Vec<String>>,
+    /// Absent means [`Stage::Change`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Evidence>,
+    /// The narrower command of a lane's card check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick: Option<String>,
+}
+
+impl DeclaredCheck {
+    pub fn entry(&self) -> CheckEntry {
+        CheckEntry {
+            id: self.id.clone(),
+            command: self.command.clone(),
+        }
+    }
+}
+
+/// The [`CheckEntry`] of each declared check, in the declared order.
+pub fn entries(checks: &[DeclaredCheck]) -> Vec<CheckEntry> {
+    checks.iter().map(DeclaredCheck::entry).collect()
 }
 
 const REFUSED_ANSWERS: &str = "invalid ci answers; no values were logged";

@@ -2575,6 +2575,7 @@ fn read_stack(root: &Path, base: &str, head: &str) -> (Stack, Option<&'static st
         Ok((profile, _)) => profile
             .checks
             .filter(|c| !c.is_empty())
+            .map(|c| crate::project_ci::entries(&c))
             .ok_or_else(|| "the profile declares no `checks`".to_string()),
         Err(e) if e == crate::profile::PROFILE_MISSING => {
             Err("the project has no profile".to_string())

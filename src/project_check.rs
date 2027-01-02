@@ -44,7 +44,7 @@ impl Default for Options {
 pub fn declared(root: &Path) -> Result<Vec<CheckEntry>> {
     let (profile, _) = crate::profile::read_profile(root)?;
     match profile.checks {
-        Some(checks) if !checks.is_empty() => Ok(checks),
+        Some(checks) if !checks.is_empty() => Ok(crate::project_ci::entries(&checks)),
         _ => Err(
             "no declared checks in the project profile, so there is nothing to run; confirm the detected check commands first"
                 .into(),

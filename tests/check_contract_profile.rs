@@ -102,7 +102,20 @@ fn each_malformed_field_is_refused_by_its_name() {
             s["packages"][0]["path"] = json!("/srv/web")
         }),
         ("structure.packages.path", |s, _| {
-            s["packages"][1]["path"] = json!("apps/web")
+            s["packages"][0]["path"] = json!("apps/*")
+        }),
+        ("structure.packages", |s, _| {
+            let one = s["packages"][1].clone();
+            s["packages"] = (0..257)
+                .map(|n| {
+                    let mut p = one.clone();
+                    p["id"] = json!(format!("p{n}"));
+                    p
+                })
+                .collect();
+        }),
+        ("structure.shared", |s, _| {
+            s["shared"] = json!(["a".repeat(513)])
         }),
         ("structure.packages.kind", |s, _| {
             s["packages"][0]["kind"] = json!("lib")
