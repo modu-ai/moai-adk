@@ -697,6 +697,9 @@ pub(crate) fn kept_because(survey: &Survey, path: &str) -> Option<String> {
     if matches!(item.class, "go_same" | "go_changed") && item.tracked {
         return Some("git tracks it (`git rm` removes it when you no longer want it)".into());
     }
+    if item.suggested_action == "owned_elsewhere" {
+        return Some("this step never moves that file".into());
+    }
     if matches!(item.class, "go_same" | "go_changed") && item.suggested_action == "keep" {
         let files: Vec<&str> = survey.unread.iter().map(|u| u.file.as_str()).collect();
         let why = if files.is_empty() {
