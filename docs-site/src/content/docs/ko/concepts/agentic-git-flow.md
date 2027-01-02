@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: Work in parallel. Land once. 원칙과 역할, 브랜치, 카드 하나의 흐름, 릴리스가 머신을 떠나는 방법.
 sidebar:
   order: 2
-source_blob: "73fc4287a4a52588c439f7e22b88efe699693021"
+source_blob: "222d6fc17d3b6177556a29e36778c97795debb8e"
 ---
 
 Work in parallel. Land once. MoAI의 흐름은 **Agentic Git Flow**이고, 제품 파일 안에서는 *NeXT-Flow*라고 부른다(`skills/moai/references/flows/next-flow.md`). **NeXT**(New · engineering · eXperience · Together)는 **통합 브랜치**의 기본 이름이기도 하다 — 끝난 모든 변경이 합류하는 유일한 로컬 브랜치이고, 이름은 프로젝트가 `.moai/project.yaml`에 정한다.
@@ -90,7 +90,7 @@ NeXT-Flow 자체에서 작업은 릴리스 전까지 내 컴퓨터에 머문다.
 ## 자주 묻는 질문
 
 **일하는 동안 팁이 움직였다. 이제 어떻게 하나?**
-일하는 동안에는 아무것도. 베이스에서 계속 간다. 머지하지 않고, 리베이스하지 않는다. 랜딩에서는 랜딩 명령이 `stale_base`로 거부하고 아무것도 바꾸지 않는다. 그러면 랜딩하는 세션이 자기 워크트리에서 헤드를 팁 위로 머지한다 — 팁이 첫 부모 — 그리고 그 머지를 랜딩한다. 움직인 팁이 필요로 하는 조인은 이 머지 하나뿐이다.
+일하는 동안에는 아무것도. 베이스에서 계속 간다. 머지하지 않고, 리베이스하지 않는다. 랜딩에서는 랜딩 명령이 `stale_base`로 거부하고 아무것도 바꾸지 않는다. 그러면 `moai card land-queue`가 헤드를 팁 위로 합치고 — 팁이 첫 부모 — 그 머지를 랜딩한다. 충돌하면 통합 담당 레인이 자기 워크트리에서 풀고, 리더는 그 결과를 리뷰를 거친 뒤 랜딩한다. 움직인 팁이 필요로 하는 조인은 이 머지 하나뿐이다.
 
 **누가 통합 브랜치를 움직일 수 있나?**
 손으로는 아무도. 리더 세션이 부른 랜딩 명령(`moai card land`, `land-batch`, `land-queue`)만이 `NeXT`를 움직인다. 기본 모드인 `enforce`에서는 보호 훅이 다른 모든 변경을 거부한다. 그것을 겨냥한 푸시나 리셋까지.

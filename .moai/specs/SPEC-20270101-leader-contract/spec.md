@@ -141,6 +141,14 @@ NeXT `e08854c491`에서 읽었어요. 재현은 하지 않았어요.
 | AC-6 | not_run | 실제 화면에서 확인하지 않았어요. 보조 증빙만 있어요: 빌드한 바이너리로 임시 프로젝트에서 `moai cc -l --dry-run`을 실행하니 카드 워크트리는 exit 1(실패한 조건과 복구 절차 출력), 기본 체크아웃은 exit 0이었어요 |
 | AC-7 | not_run | 실제 화면의 R1~R4를 관찰하지 않았어요 |
 
+- AC-1: met — `cargo nextest run --locked --offline --test leader_place_cli launch` exit 0, 3/3 (`b6cd714eca`). `08c449bed4`의 GitHub 카드 검사(실행 53198846689, Linux)에서도 3/3 통과.
+- AC-2: met — `... --test leader_place_cli register` exit 0, 2/2 (`c821831a6d`). 실행 53198846689에서도 2/2 통과.
+- AC-3: met — `... --test leader_place_cli recovery` exit 0, 3/3 (`afb5a5ddd1`의 테스트). 실행 53198846689에서도 3/3 통과.
+- AC-4: met — `... --test leader_place_cli plan` exit 0, 1/1 (`c821831a6d`). 실행 53198846689에서도 1/1 통과.
+- AC-5: met — `cargo nextest run --locked --offline --test leader_contract_text guidance` exit 0, 4/4 (`c821831a6d`). 실행 53198846689에서도 4/4 통과.
+- AC-6: not_run — 실제 화면에서 확인하지 않았어요. 임시 프로젝트의 `moai cc -l --dry-run` 결과(카드 워크트리 exit 1, 기본 체크아웃 exit 0)는 보조 증빙이에요.
+- AC-7: not_run — 실제 화면의 R1~R4를 관찰하지 않았어요.
+
 `afb5a5ddd1`에서 `--test leader_place_cli` 전체 9/9 exit 0, `cargo fmt --all -- --check` exit 0, `moai spec check` 오류 0·경고 0이에요. clippy(`-D warnings`)는 `b6cd714eca`에서 `--lib --bins --tests` exit 0, `afb5a5ddd1`에서 `--test leader_place_cli` exit 0이에요.
 
 ### 넓은 테스트
@@ -169,7 +177,7 @@ NeXT `e08854c491`에서 읽었어요. 재현은 하지 않았어요.
 
 ### 남은 것과 어긋남
 
-- not_run: `tests/card_cleanup_outbox_cli.rs`, `tests/worktree_landing_remove.rs`. C-1204가 같은 파일을 바꾸고 다시 리뷰 중이라 묶음에서 합칠 때 준비 과정을 고쳐요. `moai check affected`(묶음의 카드 검사), AC-6, AC-7도 not_run이에요.
+- `tests/card_cleanup_outbox_cli.rs`와 `tests/worktree_landing_remove.rs`는 `08c449bed4`에서 리더 등록 준비만 고쳤고(단언 그대로), 실행 53198846689에서 37/37, 55/55 통과했어요. 같은 실행의 카드 검사는 result=PASS예요. not_run: AC-6, AC-7, windows_clippy, Windows·macOS.
 - `CLAUDE.md`의 "pins a card to a lane" 문장: 이 문장과 어긋남, 사용자 결정 대기. `skills/moai/workflows/leader.md` 3단계의 "pin (`card offer --to`)"도 같아요. REQ-6에서 리더는 카드를 가질 수 없어 핀을 할 수 없어요.
 - REQ-6은 `take`와 `accept`만 막아요. `card handoff`·`adopt`·`reclaim`으로 리더가 카드를 받으면 다음 등록 갱신이 REQ-2로 거절돼요.
 - `leader.round_interval_secs`를 적은 프로필은 이 키를 모르는 이전 바이너리가 거절해요(`deny_unknown_fields`를 코드로 확인, 실행하지 않음).

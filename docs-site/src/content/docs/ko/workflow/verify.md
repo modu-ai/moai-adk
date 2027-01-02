@@ -3,7 +3,7 @@ title: 검증
 description: 전체 스위트가 아니라, 이 변경이 깰 수 있는 검사만 돌리고 체크 결과를 쥡니다.
 sidebar:
   order: 5
-source_blob: "b88a709abb1a9bc26ded4dc431fcb11f580da33e"
+source_blob: "03a1819d8f539374d9ba312fd90ed83096188204"
 ---
 
 변경 뒤에 서서 전체 스위트를 도는 것은 느리고, "전부 통과"는 엉뚱한 질문에 답합니다. 질문은 **이 범위가 무엇을 깰 수 있는가**입니다. 한 명령이 딱 그것만 골라 돌립니다:
@@ -32,7 +32,7 @@ moai check affected <base>..<head>
 
 ## --card 변형
 
-`moai check affected --card <base>..<head>`는 그 범위가 바꾸거나 이름 대는 대상으로 좁힙니다 — 요약 줄이 `selection=card`라고 말합니다 — 그리고 제출이 이 실행의 체크 결과를 실어 갑니다. 선언한 검사는 좁히지 않고 모두 돕니다. 맨 명령은 전체 세트를 돌리고, 카드마다가 아니라 랜딩 배치당 한 번입니다. `--lane` 실행은 더 좁은 부분집합이고 READY 노트의 체크 결과가 아닙니다. 요약은 빌드 폴더의 `check-affected-<head12>` 아래 `summary.txt`로 쓰입니다.
+`moai check affected --card <base>..<head>`는 그 범위가 바꾸거나 이름 대는 대상과, 저장소의 스캔 목록이 이 변경에 이어 둔 테스트 — 바뀐 파일이나 추가된 줄에 든 단어에 이어 둔 것(`tools/repo_scans.json`의 `card_links`, 있는 저장소만) — 로 좁힙니다. 요약 줄이 `selection=card`라고 말하고, 제출이 이 실행의 체크 결과를 실어 갑니다. 선언한 검사는 좁히지 않고 모두 돕니다. 맨 명령은 전체 세트를 돌리고, 카드마다가 아니라 랜딩 배치당 한 번입니다. `--lane` 실행은 더 좁은 부분집합이고 READY 노트의 체크 결과가 아닙니다. 요약은 빌드 폴더의 `check-affected-<head12>` 아래 `summary.txt`로 쓰입니다.
 
 선언한 검사가 없는 Rust 저장소에서는 문서만 더 고쳤다면 다시 돌리지 않아도 됩니다. 카드 체크를 이미 통과한 헤드 뒤의 변경이 모두 루트 `README*`이거나 `docs/` 아래 파일이고 그 파일을 읽는 테스트나 스캔이 없으면, `moai check affected --card <통과한 head>..<head>`는 아무 단계도 돌리지 않고 `docs_receipt_of=<통과한 head>`가 붙은 `PASS` 줄을 씁니다. 링크와 보호 경로는 해당하지 않으며, 그 밖에는 평소처럼 검사를 돌립니다.
 

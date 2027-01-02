@@ -3,7 +3,7 @@ title: 评审与合并
 description: READY 笔记之后发生的事 — 对确切头部的独立评审、判定、落地，以及唯一的发布 pull request。
 sidebar:
   order: 6
-source_blob: "383177f3d146d4615dc2bfb4a6e1c13f1dd75be5"
+source_blob: "d8fa1e6017ff31da0cd9bb26bfc5659cd8b2d6c7"
 ---
 
 没有任何东西因为一句话就落地。通道提交 tier 2 变更之后，会发生三件事，每一件都出自和上一件不同的会话（tier 0 或 1 的变更可以直接进入第三步，见下面的“评审层级”）：
@@ -36,7 +36,7 @@ READY 笔记声明的层级，不会低于其变更路径的下限。`moai bundl
 
 `moai card land <card> --head <40hex> --by leader` 以一次 compare-and-swap 移动项目的本地集成分支（在 `.moai/project.yaml` 里设定，默认 `NeXT`）— 只有分支仍指向命令上次读取的位置时它才会移动 — 并在同一次调用里关闭卡片。tier 2 的头需要针对这个确切头部的独立 PASS；还没有判定的 tier 0 或 1 的头，凭自己通过的卡片检查和未发现测试被弱化的扫描就能落地。其他情况一律拒绝（`no_pass`、`receipt_missing` 或 `weakened_test`）。`--preflight` 把所有拒绝跑到第一次写入为止，什么都不移动。
 
-被移走的顶端只在落地时回答一次：命令答 `stale_base` 且什么都不改，落地者在自己的工作树里把这个头合并到顶端之上（tip 作第一父），再落地那个合并。`moai card land-batch C-n=<head> … --by leader` 对 2 到 8 个符合条件的头的合并结果做一次检查后一起落地；无法并入或单独失败的头会被剔除，其余照常落地。`moai card land-queue --by leader` 连挑选也替你做：它从评审中的卡片里挑出符合条件的头，按 2 到 8 个一组，用上面的批量方式落地。只有一个符合条件的头时会等另一个凑对，`--preflight` 只做判断。保护钩子 — git 的 `reference-transaction` 钩子，以 `moai card guard` 运行 — 在默认的 `enforce` 下拒绝对集成分支的一切其他改动，所以没人能用手、重置或推送去移动它。与别的工具共用这个分支的项目，可以用 `moai card guard-mode` 启用 `warn` 或 `allow`（[守卫模式](/zh/setup/host-settings/)）。
+被移走的顶端只在落地时回答一次：命令答 `stale_base` 且什么都不改。能无冲突合并到顶端之上的头，由 `moai card land-queue` 自己合并（tip 作第一父）。如果合并冲突（`needs_resolution`），leader 不进入任何工作树：由它指定的负责集成的通道在自己的工作树里解决并回复 tree id，leader 运行 `moai card rejoin <card> --head <40hex> --by leader --resolve-tree <tree>`，该合并在评审者给出判定后落地。`moai card land-batch C-n=<head> … --by leader` 对 2 到 8 个符合条件的头的合并结果做一次检查后一起落地；无法并入或单独失败的头会被剔除，其余照常落地。`moai card land-queue --by leader` 连挑选也替你做：它从评审中的卡片里挑出符合条件的头，按 2 到 8 个一组，用上面的批量方式落地。只有一个符合条件的头时会等另一个凑对，`--preflight` 只做判断。保护钩子 — git 的 `reference-transaction` 钩子，以 `moai card guard` 运行 — 在默认的 `enforce` 下拒绝对集成分支的一切其他改动，所以没人能用手、重置或推送去移动它。与别的工具共用这个分支的项目，可以用 `moai card guard-mode` 启用 `warn` 或 `allow`（[守卫模式](/zh/setup/host-settings/)）。
 
 在移动分支之前，落地会先检查即将加进去的内容；批量落地只运行各个头的卡片检查还没覆盖到的部分，有时什么都不用跑。但[项目声明的检查](/zh/workflow/verify/)除外：不管卡片检查覆盖了什么，批量落地都会在任何头落地之前，在合并后的提交上运行这些检查。当项目的 `origin` 在 github.com 上且项目里有 `.github/workflows/land-gate.yml` 时，这项检查在 GitHub 上运行：`moai` 把要落地的提交推到 `candidate/land-<join12>-on-<tip12>`，工作流在 Linux 和 Windows 上检查，运行结束后删除该分支。结果为红则中止落地（批量落地会剔除失败的头，其余照常落地）。这个工作流文件不由 `moai` 生成：没有该文件、没有 github.com 的 `origin`，或者 GitHub 没有回应时，检查改在本机运行。设置 `work_flow.land_gate: local` 可以让它始终在本机运行。
 

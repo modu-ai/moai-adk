@@ -31,7 +31,7 @@ Each declared check is one step, `check:<id>`, in the declared order, and runs o
 
 ## The --card variant
 
-`moai check affected --card <base>..<head>` narrows the set to the targets the range changes or names — its summary line says `selection=card` — and a submission carries this run's receipt. Declared checks are never narrowed: they all run. The bare command runs the full set, once for a batch of landings, not once per card. A `--lane` run is a narrower subset and is no receipt for a READY note. The summary is written to `summary.txt` under `check-affected-<head12>` in the build folder.
+`moai check affected --card <base>..<head>` narrows the set to the targets the range changes or names, plus the tests the repository's scan list links to the change — to a changed file or to a word an added line carries (`card_links` in `tools/repo_scans.json`, where the repository has one) — its summary line says `selection=card` — and a submission carries this run's receipt. Declared checks are never narrowed: they all run. The bare command runs the full set, once for a batch of landings, not once per card. A `--lane` run is a narrower subset and is no receipt for a READY note. The summary is written to `summary.txt` under `check-affected-<head12>` in the build folder.
 
 A documents-only follow-up in a Rust repository with no declared checks needs no second run. When everything since a head that already passed the card check is a root `README*` or a file under `docs/`, and no test or scan reads it, `moai check affected --card <checked head>..<head>` runs no step and writes a `PASS` line carrying `docs_receipt_of=<checked head>`. Links and protected paths do not count, and anything else runs the check as usual.
 

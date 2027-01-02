@@ -3,7 +3,7 @@ title: 验证
 description: 不跑整个测试套件，只跑这次变更可能弄坏的那些检查，并把检查结果留在手上。
 sidebar:
   order: 5
-source_blob: "b88a709abb1a9bc26ded4dc431fcb11f580da33e"
+source_blob: "03a1819d8f539374d9ba312fd90ed83096188204"
 ---
 
 变更之后把整个套件跑一遍很慢，而且"全部通过"回答的是错误的问题。问题是：**这个范围会弄坏什么**。一条命令只挑出它来跑：
@@ -32,7 +32,7 @@ moai check affected <base>..<head>
 
 ## --card 变体
 
-`moai check affected --card <base>..<head>` 把集合缩到这个范围会改动或点名的目标 — 摘要行会写 `selection=card` — 而提交带的就是这次运行的检查结果。声明的检查从不缩减，全部都跑。裸命令跑全量集合，不是每张卡片一次，而是每次落地批次一次。`--lane` 运行是更窄的子集，不能当作 READY 笔记的检查结果。摘要写在构建文件夹 `check-affected-<head12>` 之下的 `summary.txt`。
+`moai check affected --card <base>..<head>` 把集合缩到这个范围会改动或点名的目标，再加上仓库扫描清单为这次改动关联的测试 — 关联到改动的文件或新增行中的某个词（`tools/repo_scans.json` 中的 `card_links`，仅限有该文件的仓库）— 摘要行会写 `selection=card`，提交带的就是这次运行的检查结果。声明的检查从不缩减，全部都跑。裸命令跑全量集合，不是每张卡片一次，而是每次落地批次一次。`--lane` 运行是更窄的子集，不能当作 READY 笔记的检查结果。摘要写在构建文件夹 `check-affected-<head12>` 之下的 `summary.txt`。
 
 在没有声明检查的 Rust 仓库里，之后只改文档时不需要重跑。如果自某个已通过卡片检查的 head 以来，改动全部是根目录的 `README*` 或 `docs/` 下的文件，且没有测试或扫描读取它们，`moai check affected --card <已通过的 head>..<head>` 不跑任何步骤，直接写一行带 `docs_receipt_of=<已通过的 head>` 的 `PASS`。链接和受保护的路径不算在内，其他情况照常运行检查。
 
