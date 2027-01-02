@@ -829,7 +829,20 @@ impl Session {
     ) -> Result<Planned, String> {
         let mut reads = Reads::of(s, check, package);
         let (references, unread) = match sources {
-            Ok(sources) => follow(s, tree, sources, &mut reads),
+            Ok(sources) => {
+                let folder = package.map_or(".", |p| trimmed(&p.path));
+                let mut from = vec![folder];
+                from.extend(
+                    s.packages
+                        .iter()
+                        .filter(|p| check.inputs.iter().flatten().any(|i| *i == p.id))
+                        .map(|p| trimmed(&p.path)),
+                );
+                let commands: Vec<&str> = std::iter::once(check.command.as_str())
+                    .chain(check.quick.as_deref())
+                    .collect();
+                follow(s, tree, sources, &mut reads, &commands, &from)
+            }
             Err(why) => (Vec::new(), Some(why.clone())),
         };
         let inputs: Vec<(String, String, String)> = tree
@@ -1013,6 +1026,11 @@ impl Session {
                         entry["at"] = json!(r.at);
                         entry["log"] = json!(r.log);
                     }
+                    // A command that is not there gave no verdict of its own (REQ-9).
+                    (Decision::Run(_), Some(127)) => {
+                        entry["outcome"] = json!("not_run");
+                        entry["reason"] = json!("command not found");
+                    }
                     (Decision::Run(reason), exit) => {
                         entry["outcome"] = json!(match exit {
                             Some(0) => "ran",
@@ -1139,7 +1157,7 @@ impl Sources {
                 "grep",
                 "-z",
                 "-n",
-                "-I",
+                "-a",
                 "-F",
                 "--full-name",
                 "--no-color",
@@ -1201,8 +1219,10 @@ fn tracked_under<'a>(tree: &'a Tree, target: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// `relative` as read from `folder`; `None` when it leaves the repository.
-fn resolve_from(folder: &str, relative: &str) -> Option<String> {
+/// `relative` as read from `folder`; `Ok(None)` when it leaves the repository. A `..` that steps
+/// back out of a symbolic link goes where the link points, not where the text says, so it is an
+/// `Err`.
+fn resolve_from(tree: &Tree, folder: &str, relative: &str) -> Result<Option<String>, ()> {
     let mut parts: Vec<&str> = folder
         .split('/')
         .filter(|p| !p.is_empty() && *p != ".")
@@ -1211,16 +1231,24 @@ fn resolve_from(folder: &str, relative: &str) -> Option<String> {
         match part {
             "" | "." => {}
             ".." => {
-                parts.pop()?;
+                if tree
+                    .get(&parts.join("/"))
+                    .is_some_and(|(mode, _)| mode == LINK_MODE)
+                {
+                    return Err(());
+                }
+                if parts.pop().is_none() {
+                    return Ok(None);
+                }
             }
             name => parts.push(name),
         }
     }
-    Some(if parts.is_empty() {
+    Ok(Some(if parts.is_empty() {
         ".".to_string()
     } else {
         parts.join("/")
-    })
+    }))
 }
 
 /// The relative paths a line names: each run of path characters that holds `../`, and each
@@ -1259,13 +1287,19 @@ fn targets(
     sources: &Sources,
     file: &str,
 ) -> Option<Vec<(u64, String)>> {
-    if sources.absent.contains(file) {
+    let submodule = tree
+        .get(file)
+        .is_some_and(|(mode, _)| mode == SUBMODULE_MODE);
+    if submodule || sources.absent.contains(file) {
         return None;
     }
     if tree.get(file).is_some_and(|(mode, _)| mode == LINK_MODE) {
         // A link that leaves the commit names bytes no fingerprint holds.
         let target = sources.links.get(file)?;
-        let target = resolve_from(parent(file), target).filter(|_| !target.starts_with('/'))?;
+        if target.starts_with('/') {
+            return None;
+        }
+        let target = resolve_from(tree, parent(file), target).ok()??;
         let target = through_links(tree, &target);
         return (!tracked_under(tree, &target).is_empty()).then(|| vec![(1, target)]);
     }
@@ -1279,7 +1313,7 @@ fn targets(
     for (number, text) in sources.lines.get(file).into_iter().flatten() {
         for relative in relative_paths(text) {
             for folder in std::iter::once(parent(file)).chain(package) {
-                if let Some(target) = resolve_from(folder, &relative) {
+                if let Some(target) = resolve_from(tree, folder, &relative).ok()? {
                     found.push((*number, through_links(tree, &target)));
                 }
             }
@@ -1288,14 +1322,17 @@ fn targets(
     Some(found)
 }
 
-/// `target`, or the tracked link a folder of it is.
+/// `target`, or the tracked link or submodule a folder of it is.
 fn through_links(tree: &Tree, target: &str) -> String {
     if tree.contains_key(target) {
         return target.to_string();
     }
     let mut prefix = target;
     loop {
-        if tree.get(prefix).is_some_and(|(mode, _)| mode == LINK_MODE) {
+        if tree
+            .get(prefix)
+            .is_some_and(|(mode, _)| mode == LINK_MODE || mode == SUBMODULE_MODE)
+        {
             return prefix.to_string();
         }
         match prefix.rsplit_once('/') {
@@ -1305,46 +1342,117 @@ fn through_links(tree: &Tree, target: &str) -> String {
     }
 }
 
-/// Widens `reads` by what its files name outside them, until nothing new appears. Returns each
-/// such reference as `file:line -> target`, and the first path that could not be read.
+/// The tracked files a reference to no tracked path stands for: a module path written without
+/// its extension, or with the extension a build writes.
+fn stand_ins<'a>(tree: &'a Tree, target: &str) -> Vec<&'a str> {
+    let named = |stem: &str| {
+        let prefix = format!("{stem}.");
+        tree.range(prefix.clone()..)
+            .take_while(|(path, _)| path.starts_with(&prefix))
+            .map(|(path, _)| path.as_str())
+            .collect::<Vec<_>>()
+    };
+    let found = named(target);
+    if !found.is_empty() {
+        return found;
+    }
+    let name = target.rsplit('/').next().unwrap_or(target);
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => {
+            named(&target[..target.len() - extension.len() - 1])
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The inputs of one instance while its references are followed.
+struct Following<'a, 'r> {
+    s: &'r Structure,
+    tree: &'a Tree,
+    reads: &'r mut Reads,
+    queue: Vec<&'a str>,
+    seen: BTreeSet<&'a str>,
+    references: BTreeSet<String>,
+}
+
+impl<'a> Following<'a, '_> {
+    /// Takes the reference `from` makes to `target`.
+    fn take(&mut self, from: &str, target: &str) {
+        let mut files = tracked_under(self.tree, target);
+        let standing = files.is_empty();
+        if standing {
+            files = stand_ins(self.tree, target);
+        }
+        files.retain(|p| !self.reads.holds(p));
+        if files.is_empty() {
+            return;
+        }
+        if standing {
+            for file in files {
+                self.references.insert(format!("{from} -> {file}"));
+                self.reads.widen(self.s, file, &[file]);
+            }
+        } else {
+            self.references.insert(format!("{from} -> {target}"));
+            self.reads.widen(self.s, target, &files);
+        }
+        for path in self.tree.keys().map(String::as_str) {
+            if self.reads.holds(path) && self.seen.insert(path) {
+                self.queue.push(path);
+            }
+        }
+    }
+}
+
+/// Widens `reads` by what its files and the `commands` of the check name outside them, until
+/// nothing new appears. A command is read from each folder of `from`, where it may run. Returns
+/// each such reference as `where -> target`, and the first place that could not be followed.
 fn follow(
     s: &Structure,
     tree: &Tree,
     sources: &Sources,
     reads: &mut Reads,
+    commands: &[&str],
+    from: &[&str],
 ) -> (Vec<String>, Option<String>) {
-    let mut queue: Vec<&str> = tree
+    let queue: Vec<&str> = tree
         .keys()
         .map(String::as_str)
         .filter(|p| reads.holds(p))
         .collect();
-    let mut seen: BTreeSet<&str> = queue.iter().copied().collect();
-    let mut references = BTreeSet::new();
+    let mut following = Following {
+        s,
+        tree,
+        reads,
+        seen: queue.iter().copied().collect(),
+        queue,
+        references: BTreeSet::new(),
+    };
     let mut unreadable = BTreeSet::new();
-    while let Some(file) = queue.pop() {
+    for relative in commands.iter().flat_map(|c| relative_paths(c)) {
+        for folder in from {
+            match resolve_from(tree, folder, &relative) {
+                Ok(Some(target)) => {
+                    following.take("the check's command", &through_links(tree, &target))
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    unreadable.insert("the check's command".to_string());
+                }
+            }
+        }
+    }
+    while let Some(file) = following.queue.pop() {
         let Some(found) = targets(s, tree, sources, file) else {
             unreadable.insert(file.to_string());
             continue;
         };
         for (number, target) in found {
-            let new: Vec<&str> = tracked_under(tree, &target)
-                .into_iter()
-                .filter(|p| !reads.holds(p))
-                .collect();
-            if new.is_empty() {
-                continue;
-            }
-            references.insert(format!("{file}:{number} -> {target}"));
-            reads.widen(s, &target, &new);
-            for path in tree.keys().map(String::as_str) {
-                if reads.holds(path) && seen.insert(path) {
-                    queue.push(path);
-                }
-            }
+            following.take(&format!("{file}:{number}"), &target);
         }
     }
     (
-        references.into_iter().collect(),
+        following.references.into_iter().collect(),
         unreadable.into_iter().next(),
     )
 }

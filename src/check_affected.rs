@@ -6024,11 +6024,25 @@ fn run_measured(
     Ok(answer)
 }
 
-/// The contract session of a run, for a project whose profile holds `structure`. Only a
-/// `--card` run reads pass records, and only `--card` and `--lane` use `quick` and stop at the
-/// change stage; every other run starts every declared check with `command`
-/// (SPEC-20261231-project-check-contract REQ-24, REQ-25). `delta` marks a caller's narrowed
-/// selection, which reads no record yet.
+/// What a run of `pick` asks of a contract's checks; `delta` marks a caller's narrowed
+/// selection. Only a `--card` run reads pass records, and only `--card` and `--lane` use `quick`
+/// and stop at the change stage; every other run starts every declared check with `command`
+/// (SPEC-20261231-project-check-contract REQ-24, REQ-25).
+pub fn contract_run(pick: Pick, delta: bool) -> crate::check_contract::RunOpts {
+    use crate::check_contract::{RunOpts, Stage};
+    let narrow = |read_records| RunOpts {
+        up_to: Stage::Change,
+        read_records,
+        use_quick: true,
+    };
+    match pick {
+        Pick::Card if !delta => narrow(true),
+        Pick::Lane if !delta => narrow(false),
+        _ => RunOpts::EVERY,
+    }
+}
+
+/// The contract session of a run, for a project whose profile holds `structure`.
 fn open_contract(
     dir: &Path,
     head: &str,
@@ -6036,23 +6050,14 @@ fn open_contract(
     delta: bool,
     out: &Path,
 ) -> Result<Option<crate::check_contract::Session>> {
-    use crate::check_contract::{Contract, RunOpts, Session, Stage};
+    use crate::check_contract::{Contract, Session};
     let Ok((profile, _)) = crate::profile::read_profile(dir) else {
         return Ok(None);
     };
     let Some(contract) = Contract::from_profile(&profile) else {
         return Ok(None);
     };
-    let narrow = |read_records| RunOpts {
-        up_to: Stage::Change,
-        read_records,
-        use_quick: true,
-    };
-    let run = match opts.pick {
-        Pick::Card if !delta => narrow(true),
-        Pick::Lane if !delta => narrow(false),
-        _ => RunOpts::EVERY,
-    };
+    let run = contract_run(opts.pick, delta);
     // The run's own output folder is no input of a check.
     let root = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let own = out
