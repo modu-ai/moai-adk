@@ -62,6 +62,8 @@ impl Fixture {
         for (rel, text) in files {
             put(&root, rel, text);
         }
+        // The run writes its logs under `target/`, which no commit of the fixture takes.
+        put(&root, ".gitignore", "target/\n");
         fixture.commit("base");
         fixture.base = fixture.head();
         fixture
@@ -390,6 +392,34 @@ fn records_are_kept_only_for_a_full_clean_pass() {
     let (result, calls) = fixture.run();
     assert_eq!(calls, ["audit ", "gated "]);
     assert_eq!(entry(&result, "gated", None)["outcome"], "failed");
+}
+
+/// AC-7: a failed run ends the earlier pass of the same inputs, also when it ran over an
+/// uncommitted file, so it could never have been kept as a pass.
+#[test]
+#[cfg(unix)]
+fn records_of_a_pass_end_at_a_failed_run_over_a_dirty_tree() {
+    let gate = TempDir::new().unwrap();
+    let open = gate.path().join("open");
+    fs::write(&open, "").unwrap();
+    let checks = |log: &str| {
+        json!([{"id": "gated",
+                "command": format!("{} && test -f '{}'", fake("gated", log), open.display())}])
+    };
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    assert_eq!(fixture.calls(), ["gated "]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+
+    let stray = fixture.repo.path().join("apps/admin/new.ts");
+    fs::write(&stray, "export {};\n").unwrap();
+    fs::remove_file(&open).unwrap();
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, ["gated "]);
+    assert_eq!(entry(&result, "gated", None)["outcome"], "failed");
+
+    fs::remove_file(&stray).unwrap();
+    fs::write(&open, "").unwrap();
+    assert_eq!(fixture.calls(), ["gated "]);
 }
 
 fn planned(checks: Value) -> Result<Vec<(String, String)>, String> {

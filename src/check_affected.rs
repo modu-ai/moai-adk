@@ -5716,7 +5716,7 @@ fn run_measured(
             .and_then(|c| c.index(&s.label))
             .filter(|_| held.is_some());
         let answered = match (contract.as_mut(), instance) {
-            (Some(session), Some(i)) => !session.recheck(i),
+            (Some(session), Some(i)) => !session.start(i)?,
             _ => false,
         };
         let instance_started = std::time::Instant::now();

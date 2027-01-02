@@ -575,6 +575,8 @@ pub trait PassRecords {
     fn find(&self, fingerprint: &str) -> Found;
     /// The newest run of this check and package, of any digest.
     fn newest(&self, check: &str, package: Option<&str>) -> Found;
+    /// Removes the stored run of `fingerprint`, so nothing cites it while it runs again.
+    fn revoke(&self, fingerprint: &str) -> Result<(), String>;
     /// Keeps `record` and a copy of the log at `log`.
     fn write(&self, record: &PassRecord, log: &Path) -> Result<(), String>;
 }
@@ -649,6 +651,20 @@ impl PassRecords for HomeRecords {
 
     fn newest(&self, check: &str, package: Option<&str>) -> Found {
         self.read(&self.latest(check, package))
+    }
+
+    fn revoke(&self, fingerprint: &str) -> Result<(), String> {
+        let path = self.dir.join(format!("{fingerprint}.json"));
+        let home = self.home_root.parent().ok_or("home root unavailable")?;
+        crate::home_write::check(home).map_err(String::from)?;
+        crate::layout::refuse_linked_home_path(&self.home_root, &path)
+            .map_err(|e| e.to_string())?;
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err("an earlier pass record could not be removed".to_string())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn write(&self, record: &PassRecord, log: &Path) -> Result<(), String> {
@@ -887,6 +903,9 @@ impl Session {
     /// What instance `i` holds that the run `last` did not.
     fn difference(&self, i: usize, last: &PassRecord) -> String {
         let p = &self.planned[i];
+        if last.fingerprint == p.fingerprint {
+            return "the last run of these inputs did not finish".to_string();
+        }
         if let Some(id) = self
             .tools
             .iter()
@@ -908,26 +927,39 @@ impl Session {
     }
 
     /// Asks the records again just before instance `i` would start: another run may have
-    /// passed it while this one waited for its work slot (REQ-6). True when it has to run.
-    pub fn recheck(&mut self, i: usize) -> bool {
+    /// passed it while this one waited for its work slot (REQ-6). True when it has to run, and
+    /// then the stored run of its inputs is removed first: a run that fails, is killed or
+    /// cannot be recorded leaves no pass to cite (REQ-10).
+    pub fn start(&mut self, i: usize) -> Result<bool, String> {
         self.decide(i);
-        matches!(self.planned[i].decision, Decision::Run(_))
+        let p = &self.planned[i];
+        if matches!(p.decision, Decision::Reused(_)) {
+            return Ok(false);
+        }
+        if let Some(store) = &self.store {
+            store.revoke(&p.fingerprint)?;
+        }
+        Ok(true)
     }
 
-    /// Takes the end of instance `i`'s command. Only a run of `command` over committed inputs
-    /// that did not change under it is kept (REQ-10).
+    /// True when a pass of instance `i` may be kept: a run of `command` over committed inputs
+    /// that did not change under it (REQ-10).
+    fn keeps(&self, i: usize) -> Result<bool, String> {
+        let moved = git_bytes(&self.root, &["rev-parse", "HEAD"])?;
+        Ok(!self.planned[i].quick
+            && self.unreadable_tool.is_none()
+            && String::from_utf8_lossy(&moved).trim() == self.head
+            && self.dirty(i)?.is_none())
+    }
+
+    /// Takes the end of instance `i`'s command. A failure is recorded whatever the run was
+    /// over; a pass only when [`Session::keeps`] allows it.
     pub fn finished(&mut self, i: usize, exit: i32, secs: u64, log: &Path) -> Result<(), String> {
         self.planned[i].exit = Some(exit);
-        let p = &self.planned[i];
-        let moved = git_bytes(&self.root, &["rev-parse", "HEAD"])?;
-        if p.quick
-            || p.evidence_never
-            || self.unreadable_tool.is_some()
-            || String::from_utf8_lossy(&moved).trim() != self.head
-            || self.dirty(i)?.is_some()
-        {
+        if self.planned[i].evidence_never || (exit == 0 && !self.keeps(i)?) {
             return Ok(());
         }
+        let p = &self.planned[i];
         let Some(store) = &self.store else {
             return Ok(());
         };
