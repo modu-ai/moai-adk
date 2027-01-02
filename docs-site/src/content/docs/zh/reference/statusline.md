@@ -3,7 +3,7 @@ title: 状态栏
 description: 如何逐行、逐个符号地读懂 Claude Code 状态栏的三行内容：什么内容在什么时候出现，以及在哪里开关。
 sidebar:
   order: 4
-source_blob: "114bf0fc434bc150d6796d4d323cc012618a5299"
+source_blob: "2d565c5718eb38ba1d1d48d282931c1f2b857f67"
 ---
 
 `moai statusline` 是绘制 Claude Code 状态栏的命令。Claude Code 通过标准输入把会话信息传给它，它最多打印三行原样文本，Claude Code 原样显示。第一行说明会话是谁、处在哪里，第二行说明两个版本和卡片流，第三行说明用量上限。空行会被去掉，后面的行依次上移一行。项目账本里有打开的卡片时，实际样子如下（终端较窄时，每一行会缩成放得下的最宽形式）：

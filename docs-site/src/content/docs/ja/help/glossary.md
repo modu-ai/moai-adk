@@ -3,7 +3,7 @@ title: 用語集
 description: MoAI の語彙を、それぞれ 1〜2 行で。台帳の言葉、フローの言葉、そしてドキュメントサイト自身を作っている道具。
 sidebar:
   order: 3
-source_blob: "6f01dcb7a15a3ed48897af96ea3582a0ddcc5e99"
+source_blob: "56642cb6f8dc9708d383fd2f0c24822efe7336a8"
 ---
 
 以下の用語は、このガイドのページでの使われ方に沿って説明してあり、各項目はその用語を詳しく説明するページへリンクしています。ワークフローの言葉は、説明とともに [仕組み](/ja/concepts/how-it-works/) と [Agentic Git Flow](/ja/concepts/agentic-git-flow/) で最初に登場します。

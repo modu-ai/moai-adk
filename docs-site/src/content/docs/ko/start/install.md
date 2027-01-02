@@ -3,7 +3,7 @@ title: 설치
 description: moai 바이너리를 얻는다 — 설치 스크립트 명령 하나, 또는 소스에서 빌드 — 이어서 설치를 확인하고 상태가 놓이는 곳을 본다.
 sidebar:
   order: 1
-source_blob: "38b5e9a6ae0052c97a178b0069fd145697343c8d"
+source_blob: "6b2117ef5e3e7750743c3c108cd5208d1be9e5d2"
 ---
 
 MoAI는 `moai`라는 이름의 명령 하나를 설치한다. Claude Code 설치도 필요하다. MoAI는 세션을 Claude Code에서 시작하며, Claude Code는 직접 설치하고 로그인한다. z.ai GLM은 같은 런처(`moai glm`)로 돌린다.

@@ -3,7 +3,7 @@ title: インストール
 description: "`moai` バイナリを手に入れます — インストーラースクリプトのコマンドひとつ、またはソースからのビルド — 続いて、インストールの確認と状態の置き場所。"
 sidebar:
   order: 1
-source_blob: "38b5e9a6ae0052c97a178b0069fd145697343c8d"
+source_blob: "6b2117ef5e3e7750743c3c108cd5208d1be9e5d2"
 ---
 
 MoAI がインストールするコマンドはひとつ、名前は `moai` です。Claude Code のインストールも必要です。MoAI はセッションを Claude Code の中で始めます。Claude Code は自分でインストールし、サインインします。z.ai GLM は同じランチャー(`moai glm`)で動きます。

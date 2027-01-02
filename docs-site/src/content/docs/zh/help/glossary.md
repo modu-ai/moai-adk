@@ -3,7 +3,7 @@ title: 术语表
 description: MoAI 的词汇表，每个一至两行 — 台账词汇、流程词汇，以及文档站点自身构建所用的工具。
 sidebar:
   order: 3
-source_blob: "6f01dcb7a15a3ed48897af96ea3582a0ddcc5e99"
+source_blob: "56642cb6f8dc9708d383fd2f0c24822efe7336a8"
 ---
 
 下面每个术语都按本指南各页面的用法给出解释，每条都链接到深入讲解它的页面。工作流词汇连同解释首次出现在[工作原理](/zh/concepts/how-it-works/)和[Agentic Git Flow](/zh/concepts/agentic-git-flow/)中。

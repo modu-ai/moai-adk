@@ -3,7 +3,7 @@ title: 安装
 description: 拿到 `moai` 二进制文件 — 一条安装脚本命令，或从源码构建 — 然后确认安装，并了解状态存放在哪里。
 sidebar:
   order: 1
-source_blob: "38b5e9a6ae0052c97a178b0069fd145697343c8d"
+source_blob: "6b2117ef5e3e7750743c3c108cd5208d1be9e5d2"
 ---
 
 MoAI 只安装一个命令，名为 `moai`。你还需要一份 Claude Code 安装：MoAI 的会话在 Claude Code 中启动，Claude Code 由你自己安装并登录。z.ai GLM 通过同一个启动器运行（`moai glm`）。

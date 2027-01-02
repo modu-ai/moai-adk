@@ -118,6 +118,6 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 개정 2는 커밋 `1c95db739f`에 구현했어요(C-1213). 카드 검사 결과와 AC별 판정은 C-1213의 READY 노트에 적어요.
 
 - 고치기 전 실패(로컬): `src/headver.rs` 단위 테스트 6개, `installed_floor` 테스트 1개, `auto_update` guard 테스트 2개가 실패했어요. 고친 뒤 `headver.rs` 단위 테스트 23개가 통과했어요. 나머지 테스트의 고친 뒤 결과는 카드 검사에 있어요.
-- 번역 스탬프는 찍지 않았어요. glossary, install, statusline의 ko·ja·zh 9개 페이지는 이 변경 전부터 `source_blob`이 영어 원문과 달랐고, 찍으면 최신으로 잘못 기록돼요. 이번 표기 줄은 네 언어에 모두 반영했어요.
+- glossary, install, statusline의 ko·ja·zh 9개 페이지는 이 변경 전부터 `source_blob`이 뒤처져 있었어요. 옛 원문 이후의 영어 변경이 번역에 모두 있는 것을 확인한 뒤 스탬프를 찍었어요.
 - quickstart 4개 페이지의 `4.2650.0-dev+116`은 그때 설치된 빌드 이름을 적은 HTML 주석이라 그대로 뒀어요.
-- AC-9(빌드해서 `moai --version` 확인)는 not_run이에요. 디스크가 빌드 기준 아래라 새 빌드를 미뤘어요.
+- AC-9(빌드해서 `moai --version` 확인)의 판정은 READY 노트에 적어요.

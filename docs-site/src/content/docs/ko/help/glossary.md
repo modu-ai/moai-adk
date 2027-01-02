@@ -3,7 +3,7 @@ title: 용어집
 description: MoAI의 어휘를 항목마다 한두 줄로 정리합니다. 카드 장부의 단어, 흐름의 단어, 그리고 문서 사이트 자체를 이루는 도구.
 sidebar:
   order: 3
-source_blob: "6f01dcb7a15a3ed48897af96ea3582a0ddcc5e99"
+source_blob: "56642cb6f8dc9708d383fd2f0c24822efe7336a8"
 ---
 
 아래 용어는 모두 이 가이드의 페이지들이 쓰는 뜻 그대로 풀이했고, 각 항목은 그 용어를 깊이 설명하는 페이지로 이어집니다. 워크플로 용어는 [동작 방식](/ko/concepts/how-it-works/)과 [Agentic Git Flow](/ko/concepts/agentic-git-flow/)에서 풀이와 함께 처음 나옵니다.
