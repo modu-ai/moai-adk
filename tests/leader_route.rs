@@ -70,7 +70,7 @@ const REGISTER: &str = "When it answers `free`, register this session with `moai
 /// REQ-3: an entry this window already holds is renewed, never registered a second time.
 const OWN_ENTRY: &str = "When it answers `held` and its `session` is this window's own host session id, register nothing again: renew that entry as step 2 says, with the `instance` the answer shows.";
 /// REQ-4: a held entry or a conflict stops the route; any other refusal is an error.
-const STOP: &str = "When another session holds the entry, or the registration is refused with `conflict`, stop with one line that names the holder's lease end and register nothing; a refusal of any other kind is an error to report, not an answer to who leads.";
+const STOP: &str = "When another session holds the entry, or the registration is refused with `conflict`, stop with one line that names the holder's lease end and register nothing; any other refusal, of this or of a renewal, stops the route too: report it and do no leader work; recovery: `internal/leader-io`.";
 /// REQ-5: the renewal, once per round, before the ledger is read; the mode is stored only when
 /// given, so every renewal passes it again (D-7).
 const RENEW: &str = "Once per round, before you read the ledger, renew the registration with `moai session-register . --name leader --mode leader --instance <instance>`; the mode is stored only when given, so pass `--mode leader` with every renewal.";

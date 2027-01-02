@@ -75,7 +75,7 @@ fn loop_rules_state_pace_clear_and_review_context() {
     let text = read(LOOP);
     for needle in [
         // REQ-14
-        "repeats every 20 minutes",
+        "every 10 minutes when none is set",
         "handled when it arrives",
         "short instruction",
         "one shell call and one line",

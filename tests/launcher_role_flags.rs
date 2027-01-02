@@ -236,7 +236,8 @@ fn ac1_the_project_name_comes_from_the_profile_else_the_folder() {
 }
 
 /// AC-1 (REQ-4, decision D-2): a worktree of the project gets the project's name, not the
-/// folder name of the worktree.
+/// folder name of the worktree. A leader does not start there (SPEC-20270101-leader-contract
+/// REQ-1): the refusal starts no host.
 #[test]
 fn ac1_a_worktree_uses_the_primary_checkouts_name() {
     let f = Fixture::new("wtproj");
@@ -253,13 +254,14 @@ fn ac1_a_worktree_uses_the_primary_checkouts_name() {
     git(&["commit", "-q", "--allow-empty", "-m", "init"]);
     let wt = f._root.path().join("card-worktree-name");
     git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+    assert_eq!(moai_cli::session::project_name(&wt), "wtproj");
     let out = f
         .command(&["cc", "-l", "--dry-run"])
         .current_dir(&wt)
         .output()
         .unwrap();
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    assert_eq!(v["name"], "leader-wtproj", "{}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("linked worktree"), "{}", text(&out));
 }
 
 /// AC-2 (REQ-15): a held live lock of `leader-<project name>` refuses the launch and starts no

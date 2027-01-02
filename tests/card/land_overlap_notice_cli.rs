@@ -261,6 +261,10 @@ impl World {
             tip,
             events: std::cell::Cell::new(0),
         };
+        // A leader stands on the integration branch while it registers (SPEC-20270101-leader-
+        // contract REQ-2): `HEAD` names `integ` for this call only; no branch or file changes.
+        let head = git(&w.project, &["symbolic-ref", "HEAD"]);
+        git(&w.project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
         let out = w.run(
             Some(S_LEAD),
             &[
@@ -272,6 +276,7 @@ impl World {
                 "leader",
             ],
         );
+        git(&w.project, &["symbolic-ref", "HEAD", head.trim()]);
         assert_eq!(out.status.code(), Some(0), "{:?}", out);
         w
     }

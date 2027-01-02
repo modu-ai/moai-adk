@@ -290,7 +290,7 @@ fn renewal_keeps_the_entry_without_the_proof() {
 #[test]
 fn leader_renewal_keeps_the_leader_session() {
     let w = world();
-    let first = result(&w.register("leader-demo", &sid(1), &w.wt_a, &["--mode", "leader"]));
+    let first = result(&w.register("leader-demo", &sid(1), &w.project, &["--mode", "leader"]));
     let instance = first["instance"].as_str().unwrap().to_string();
     let files = w.files();
     // Whether the leader rules accept or refuse the renewal, the entry keeps its session, its
@@ -298,7 +298,7 @@ fn leader_renewal_keeps_the_leader_session() {
     let _ = w.register(
         "leader-demo",
         &sid(2),
-        &w.wt_a,
+        &w.project,
         &["--mode", "leader", "--instance", &instance],
     );
     assert_eq!(w.entry("leader-demo")["session"], json!(sid(1)));
@@ -322,14 +322,14 @@ fn leader_entry_without_a_session_stays_in_its_file() {
     let entry = json!({
         "schema_version": 1, "name": "leader-demo", "instance": instance,
         "lease_until": now + 3600, "registered_at": now, "mode": "leader",
-        "worktree": w.wt_a.to_str().unwrap(),
+        "worktree": w.project.to_str().unwrap(),
     });
     fs::write(&file, serde_json::to_vec(&entry).unwrap()).unwrap();
 
     let renewed = result(&w.register(
         "leader-demo",
         &sid(1),
-        &w.wt_a,
+        &w.project,
         &["--mode", "leader", "--instance", &instance],
     ));
     assert_eq!(renewed["status"], json!("renewed"), "{renewed}");

@@ -514,24 +514,50 @@ impl<'a> Landing<'a> {
     }
 }
 
+/// The live leader entry, found by its mode and lease, whatever its name
+/// (SPEC-20270101-leader-contract REQ-7).
+fn live_leader(entries: &[SessionEntry], now: i64) -> Option<&SessionEntry> {
+    entries
+        .iter()
+        .find(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now)
+}
+
+/// Whether the entry is this session's own.
+fn is_mine(entry: &SessionEntry) -> bool {
+    matches!(
+        (&lane_registry::running_session(), &entry.session),
+        (Some(a), Some(b)) if same_identity(a, b)
+    )
+}
+
+/// REQ-8: a registered leader whose window is no longer in the primary checkout on the
+/// integration branch. Its own plan reads where it stands now; another session reads the folder
+/// the entry was registered from. An entry that names no folder says nothing.
+fn misplaced_leader(entries: &[SessionEntry], project: &Path, now: i64) -> Option<Value> {
+    use crate::leader_round::registration::{check_leader_place, check_place};
+    let entry = live_leader(entries, now)?;
+    let why = if is_mine(entry) {
+        check_leader_place(project).err()?
+    } else {
+        check_place(Path::new(entry.worktree.as_deref()?)).err()?
+    };
+    Some(json!({
+        "kind": "leader_place", "card": null, "reason": why,
+        "evidence": {"leader": entry.name, "worktree": entry.worktree},
+        "answer": null, "answered_at": "the leader", "key": "attention:leader_place",
+    }))
+}
+
 /// The window part: who holds the leader entry of the registry, read without writing.
 fn window(entries: &std::result::Result<Vec<SessionEntry>, String>, now: i64) -> Value {
     let Ok(entries) = entries else {
         return json!({"status": "unread", "reason": "the session registry cannot be read"});
     };
-    let held = entries
-        .iter()
-        .find(|e| e.name == "leader" && e.mode.as_deref() == Some("leader") && e.lease_until > now);
-    let Some(entry) = held else {
+    let Some(entry) = live_leader(entries, now) else {
         return json!({"status": "none"});
     };
-    let running = lane_registry::running_session();
-    let mine = matches!(
-        (&running, &entry.session),
-        (Some(a), Some(b)) if same_identity(a, b)
-    );
     let mut out = json!({
-        "status": if mine { "registered" } else { "other" },
+        "status": if is_mine(entry) { "registered" } else { "other" },
         "lease_until": crate::forge::policy::format_utc(entry.lease_until),
     });
     if let Some(s) = &entry.session {
@@ -708,6 +734,10 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
         })),
     }
     lanes.sort_by_key(|l| lane_key(&l.name));
+
+    if let Ok(list) = &entries {
+        attention.extend(misplaced_leader(list, project, now));
+    }
 
     let mut lane_json: Vec<Value> = Vec::new();
     let mut free: Vec<&Lane> = Vec::new();

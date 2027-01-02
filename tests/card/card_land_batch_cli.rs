@@ -434,7 +434,15 @@ impl World {
         if mode_leader {
             args.extend(["--mode", "leader"]);
         }
+        // A leader stands on the integration branch while it registers (SPEC-20270101-leader-
+        // contract REQ-2): `HEAD` names `integ` for this call only; no branch or file changes.
+        let head = git(Path::new(&self.p), &["symbolic-ref", "HEAD"]);
+        git(
+            Path::new(&self.p),
+            &["symbolic-ref", "HEAD", "refs/heads/integ"],
+        );
         let out = self.run(Some(session), &args);
+        git(Path::new(&self.p), &["symbolic-ref", "HEAD", head.trim()]);
         assert_eq!(
             out.status.code(),
             Some(0),

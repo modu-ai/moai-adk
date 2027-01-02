@@ -225,6 +225,10 @@ impl World {
     /// Registers a live leader entry.
     fn leader(&self) {
         let project = self.p();
+        // A leader stands on the integration branch while it registers (SPEC-20270101-leader-
+        // contract REQ-2): `HEAD` names `integ` for this call only; no branch or file changes.
+        let head = git(&self.project, &["symbolic-ref", "HEAD"]);
+        git(&self.project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
         let out = self.run(
             Some(S_LEADER),
             None,
@@ -237,6 +241,7 @@ impl World {
                 "leader",
             ],
         );
+        git(&self.project, &["symbolic-ref", "HEAD", head.trim()]);
         assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     }
 }

@@ -702,6 +702,10 @@ fn two_cards(w: &World) -> [(String, String); 2] {
 /// `card land-batch` of the two cards, with the leader registered and a check that passes.
 #[cfg(unix)]
 fn batch(w: &World, cards: &[(String, String); 2]) -> Value {
+    // A leader stands on the integration branch while it registers (SPEC-20270101-leader-
+    // contract REQ-2): `HEAD` names `integ` for this call only; no branch or file changes.
+    let head = git(&w.project, &["symbolic-ref", "HEAD"]);
+    git(&w.project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
     result(&w.run(
         Some(S_LEAD),
         &[
@@ -714,6 +718,7 @@ fn batch(w: &World, cards: &[(String, String); 2]) -> Value {
         ],
         None,
     ));
+    git(&w.project, &["symbolic-ref", "HEAD", head.trim()]);
     let check = w.scripts.path().join("pass.sh");
     fs::write(&check, "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(&check, fs::Permissions::from_mode(0o755)).unwrap();

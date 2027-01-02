@@ -38,7 +38,7 @@ impl Fixture {
         let project = root.path().join("myproj");
         fs::create_dir_all(&project).unwrap();
         assert!(common::git::command()
-            .args(["init", "-q"])
+            .args(["init", "-q", "-b", "NeXT"])
             .current_dir(&project)
             .status()
             .unwrap()
