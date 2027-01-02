@@ -9,6 +9,7 @@
 mod common;
 use common::git::{git, git_ok};
 use moai_cli::project_ci_plan::{ci_plan, CiRequest};
+use moai_cli::state_root::MOAI_DIR;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,7 +40,7 @@ impl Fixture {
             TempDir::new().unwrap(),
         );
         // The folder `project-register` makes; the records live under it.
-        fs::create_dir_all(home.path().join(".moai/projects/demo")).unwrap();
+        fs::create_dir_all(home.path().join(MOAI_DIR).join("projects/demo")).unwrap();
         fs::write(
             side.path().join("limits.json"),
             r#"{"max":4,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
@@ -78,7 +79,7 @@ impl Fixture {
         });
         put(
             self.repo.path(),
-            ".moai/project.yaml",
+            &format!("{MOAI_DIR}/project.yaml"),
             &serde_json::to_string_pretty(&profile).unwrap(),
         );
     }
@@ -342,7 +343,8 @@ fn widen_for_a_tool_a_contract_a_record_and_a_dirty_tree() {
     let records = fixture
         .home
         .path()
-        .join(".moai/projects/demo/check-records");
+        .join(MOAI_DIR)
+        .join("projects/demo/check-records");
     for file in fs::read_dir(&records).unwrap() {
         let path = file.unwrap().path();
         if path.extension().is_some_and(|e| e == "json") {
