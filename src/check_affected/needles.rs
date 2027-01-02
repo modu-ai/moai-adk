@@ -84,11 +84,11 @@ impl Automaton {
         let mut link = vec![0u32; ends.len()];
         let mut reports = vec![false; ends.len()];
         let mut queue = std::collections::VecDeque::new();
-        for slot in 0..width {
-            if next[slot] == NONE {
-                next[slot] = 0;
+        for child in next.iter_mut().take(width) {
+            if *child == NONE {
+                *child = 0;
             } else {
-                queue.push_back(next[slot] as usize);
+                queue.push_back(*child as usize);
             }
         }
         while let Some(state) = queue.pop_front() {
