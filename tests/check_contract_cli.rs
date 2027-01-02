@@ -112,15 +112,15 @@ impl Fixture {
     /// [`Fixture::run_as`] says otherwise: the whole answer and the lines the fake commands
     /// wrote during it, sorted.
     fn run(&self) -> (Value, Vec<String>) {
-        self.run_as(&["--card"])
+        self.run_as(&["--card", "--keep-going"])
     }
 
-    /// [`Fixture::run`] with `pick` in place of `--card`.
-    fn run_as(&self, pick: &[&str]) -> (Value, Vec<String>) {
-        let _ = fs::remove_file(self.log_path());
+    /// One `check affected` of the range from the base to the head, not yet started.
+    fn command(&self, pick: &[&str]) -> Command {
         let range = format!("{}..{}", self.base, self.head());
-        let out = Command::new(crate::common::MOAI_BIN)
-            .args(["check", "affected", &range, "--keep-going", "--dir"])
+        let mut command = Command::new(crate::common::MOAI_BIN);
+        command
+            .args(["check", "affected", &range, "--dir"])
             .arg(self.repo.path())
             .arg("--slot-dir")
             .arg(self.side.path())
@@ -129,9 +129,14 @@ impl Fixture {
             .env_remove("MOAI_HOME")
             .env_remove("CARGO_TARGET_DIR")
             .env("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// [`Fixture::run`] with `pick` in place of `--card --keep-going`.
+    fn run_as(&self, pick: &[&str]) -> (Value, Vec<String>) {
+        let _ = fs::remove_file(self.log_path());
+        let out = self.command(pick).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let answer: Value = serde_json::from_str(text.lines().next().unwrap_or(""))
             .unwrap_or_else(|_| panic!("{text} / {}", String::from_utf8_lossy(&out.stderr)));
@@ -386,7 +391,7 @@ fn records_are_kept_only_for_a_full_clean_pass() {
     // record, so it starts the check again with `command`, and its failure ends the earlier
     // pass.
     fs::remove_file(&open).unwrap();
-    let (result, calls) = fixture.run_as(&[]);
+    let (result, calls) = fixture.run_as(&["--keep-going"]);
     assert_eq!(calls, ["audit ", "gated ", "narrow "]);
     assert_eq!(entry(&result, "gated", None)["outcome"], "failed");
     let (result, calls) = fixture.run();
@@ -674,4 +679,348 @@ fn references_that_cannot_be_read_run_the_check_and_keep_no_pass() {
         let reason = entry(&result, "e", None)["reason"].to_string();
         assert!(reason.contains("apps/web/gone"), "{reason}");
     }
+}
+
+/// AC-4: the same three changes give the same answers in a project of three known languages and
+/// in one whose packages were written by hand for a language nothing detects.
+#[test]
+#[cfg(unix)]
+fn languages_do_not_change_what_a_change_reaches() {
+    let answers = |extensions: [&str; 3], languages: [&[&str]; 3]| {
+        let mut structure = node_structure();
+        for (i, known) in languages.iter().enumerate() {
+            if !known.is_empty() {
+                structure["packages"][i]["languages"] = json!(known);
+            }
+        }
+        let paths: Vec<String> = ["apps/web", "apps/admin", "packages/ui"]
+            .iter()
+            .zip(extensions)
+            .map(|(folder, ext)| format!("{folder}/main.{ext}"))
+            .collect();
+        let mut files: Vec<(&str, &str)> = paths.iter().map(|p| (p.as_str(), "a\n")).collect();
+        files.push(("docs/guide.md", "a\n"));
+        let fixture = Fixture::new(structure, node_checks, &files);
+        assert_eq!(fixture.calls(), EVERY_CHANGE_CHECK);
+        [&paths[1], &paths[2], &"docs/guide.md".to_string()].map(|changed| {
+            fixture.change(&[(changed, "changed\n")]);
+            fixture.calls()
+        })
+    };
+    let expected: [&[&str]; 3] = [
+        &["lint ", "unit apps/admin/"],
+        &["lint ", "unit apps/web/", "unit packages/ui/"],
+        &[],
+    ];
+    assert_eq!(
+        answers(["go", "ts", "py"], [&["go"], &["typescript"], &["python"]]),
+        expected
+    );
+    assert_eq!(answers(["zzz", "qqq", "kkk"], [&[], &[], &[]]), expected);
+}
+
+/// AC-6: eight successive candidates run only what their changes reach, and every reused pass
+/// names where it was taken. The checks are all of the change stage; no command of this slice
+/// asks for a later stage with records.
+#[test]
+#[cfg(unix)]
+fn candidates_in_a_row_run_only_what_changed() {
+    let checks = |log: &str| {
+        json!([
+            {"id": "unit", "command": fake("unit", log), "each": "package"},
+            {"id": "lint", "command": fake("lint", log)},
+            {"id": "audit", "command": fake("audit", log), "evidence": "never"}
+        ])
+    };
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    let files = |folder: &str, count: usize| -> Vec<String> {
+        (0..count).map(|n| format!("{folder}/f{n}.ts")).collect()
+    };
+    let seven = [files("apps/web", 4), files("apps/admin", 3)].concat();
+    let candidates: [(Vec<String>, &[&str]); 8] = [
+        (
+            Vec::new(),
+            &[
+                "audit ",
+                "lint ",
+                "unit apps/admin/",
+                "unit apps/web/",
+                "unit packages/ui/",
+            ],
+        ),
+        (
+            seven,
+            &["audit ", "lint ", "unit apps/admin/", "unit apps/web/"],
+        ),
+        (Vec::new(), &["audit "]),
+        (
+            files("packages/ui", 5),
+            &["audit ", "lint ", "unit apps/web/", "unit packages/ui/"],
+        ),
+        (
+            files("apps/admin", 7),
+            &["audit ", "lint ", "unit apps/admin/"],
+        ),
+        (Vec::new(), &["audit "]),
+        (files("docs", 5), &["audit "]),
+        (Vec::new(), &["audit "]),
+    ];
+    let mut last = Value::Null;
+    for (n, (changed, expected)) in candidates.into_iter().enumerate() {
+        let text = format!("candidate {n}\n");
+        let changes: Vec<(&str, &str)> = changed
+            .iter()
+            .map(|p| (p.as_str(), text.as_str()))
+            .collect();
+        fixture.change(&changes);
+        let (result, calls) = fixture.run();
+        assert_eq!(calls, expected, "candidate {n}: {result}");
+        for e in result["contract"].as_array().unwrap() {
+            if e["outcome"] == "reused" {
+                assert!(
+                    e["head"].as_str().is_some_and(|h| h.len() == 40)
+                        && e["at"].as_u64().is_some_and(|at| at > 0)
+                        && Path::new(e["log"].as_str().unwrap()).is_file(),
+                    "{e}"
+                );
+            }
+        }
+        last = result;
+    }
+    let entries = last["contract"].as_array().unwrap();
+    assert_eq!(entries.len(), 5, "{last}");
+    assert!(
+        entries
+            .iter()
+            .all(|e| e["outcome"] == "reused" || e["outcome"] == "ran"),
+        "{last}"
+    );
+    assert_eq!(last["result"], "PASS", "{last}");
+}
+
+/// AC-8: a check whose command is not there, one that fails and one that never started each
+/// keep the run from PASS, `failed` for the second and `not_run` for the others.
+#[test]
+#[cfg(unix)]
+fn verdict_keeps_a_missing_a_failed_and_an_unstarted_check_from_pass() {
+    let checks = |log: &str| {
+        json!([
+            {"id": "bad", "command": "exit 1"},
+            {"id": "gone", "command": "moai-no-such-command-c762"},
+            {"id": "fine", "command": fake("fine", log)}
+        ])
+    };
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    let (all, calls) = fixture.run();
+    assert_eq!(calls, ["fine "]);
+    assert_eq!(all["result"], "FAIL", "{all}");
+    assert_eq!(entry(&all, "bad", None)["outcome"], "failed");
+    assert_eq!(entry(&all, "gone", None)["outcome"], "not_run");
+    assert_eq!(entry(&all, "gone", None)["reason"], "command not found");
+
+    fixture.change(&[("apps/web/index.ts", "changed\n")]);
+    let (stopped, calls) = fixture.run_as(&["--card"]);
+    assert_eq!(calls, Vec::<String>::new());
+    assert_eq!(stopped["result"], "FAIL", "{stopped}");
+    for (check, outcome) in [("bad", "failed"), ("gone", "not_run"), ("fine", "not_run")] {
+        assert_eq!(
+            entry(&stopped, check, None)["outcome"],
+            outcome,
+            "{stopped}"
+        );
+    }
+}
+
+/// AC-9: a run that waited for the only work slot while another passed the same inputs starts
+/// nothing of its own.
+#[test]
+#[cfg(unix)]
+fn slot_wait_answers_reused_after_the_other_run_passed() {
+    let checks =
+        |log: &str| json!([{"id": "slow", "command": format!("{} && sleep 4", fake("slow", log))}]);
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    fs::write(
+        fixture.side.path().join("limits.json"),
+        r#"{"max":1,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+    )
+    .unwrap();
+    let first = fixture
+        .command(&["--card", "--keep-going"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while !fs::read_to_string(fixture.log_path())
+        .unwrap_or_default()
+        .contains("slow")
+    {
+        assert!(
+            started.elapsed().as_secs() < 120,
+            "the first run never began"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let second = fixture
+        .command(&["--card", "--keep-going"])
+        .output()
+        .unwrap();
+    let first = first.wait_with_output().unwrap();
+    let answer = |out: &std::process::Output| -> Value {
+        serde_json::from_str(
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or(""),
+        )
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stdout)))
+    };
+    assert_eq!(
+        entry(&answer(&first)["result"], "slow", None)["outcome"],
+        "ran"
+    );
+    let waited = answer(&second);
+    assert_eq!(
+        entry(&waited["result"], "slow", None)["outcome"],
+        "reused",
+        "{waited}"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.log_path())
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+/// AC-5: a check runs when a path its `inputs` name changes, also under `no_effect` or in a
+/// package it does not depend on.
+#[test]
+#[cfg(unix)]
+fn widen_for_the_paths_a_check_names() {
+    let checks = |log: &str| {
+        json!([
+            {"id": "docs", "command": fake("docs", log), "inputs": ["docs"]},
+            {"id": "ui", "command": fake("ui", log), "inputs": ["ui", "apps/admin/index.ts"]}
+        ])
+    };
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    assert_eq!(fixture.calls(), ["docs ", "ui "]);
+    fixture.change(&[("docs/guide.md", "changed\n")]);
+    assert_eq!(fixture.calls(), ["docs "]);
+    fixture.change(&[("apps/admin/index.ts", "changed\n")]);
+    assert_eq!(fixture.calls(), ["ui "]);
+}
+
+/// AC-5: with a package at the root, what no package folder holds and what only the root
+/// package depends on reach every package's check, and another package reaches the root's.
+#[test]
+#[cfg(unix)]
+fn widen_for_a_root_package_declared_beside_others() {
+    let structure = json!({
+        "layout": "monorepo",
+        "packages": [
+            {"id": "root", "path": ".", "kind": "package", "depends_on": ["tools"]},
+            {"id": "web", "path": "apps/web", "kind": "app"},
+            {"id": "tools", "path": "tools", "kind": "package"}
+        ],
+        "no_effect": ["docs/**"]
+    });
+    let checks =
+        |log: &str| json!([{"id": "unit", "command": fake("unit", log), "each": "package"}]);
+    let mut files = NODE_FILES.to_vec();
+    files.push(("tools/gen.sh", "a\n"));
+    let fixture = Fixture::new(structure, checks, &files);
+    let every = ["unit ", "unit apps/web/", "unit tools/"];
+    assert_eq!(fixture.calls(), every);
+    fixture.change(&[("tsconfig.json", "changed\n")]);
+    assert_eq!(fixture.calls(), every);
+    fixture.change(&[("tools/gen.sh", "changed\n")]);
+    assert_eq!(fixture.calls(), every);
+    fixture.change(&[("apps/web/index.ts", "changed\n")]);
+    assert_eq!(fixture.calls(), ["unit ", "unit apps/web/"]);
+}
+
+/// AC-16: a module path without its extension, or with the extension a build writes, names
+/// the tracked file it stands for.
+#[test]
+#[cfg(unix)]
+fn references_reach_a_file_named_without_its_extension() {
+    for line in ["import '../admin/util';\n", "import '../admin/util.js';\n"] {
+        let fixture = referencing(&[("apps/web/a.ts", line), ("apps/admin/util.ts", "a\n")]);
+        reached(&fixture, "apps/admin/util.ts", "apps/web/a.ts:1");
+    }
+}
+
+/// AC-16: a file an attribute calls binary is searched as every other.
+#[test]
+#[cfg(unix)]
+fn references_are_found_in_a_file_an_attribute_calls_binary() {
+    let fixture = referencing(&[
+        (".gitattributes", "*.ts -diff\n"),
+        ("apps/web/a.ts", "import '../admin/index.ts';\n"),
+    ]);
+    reached(&fixture, "apps/admin/index.ts", "apps/web/a.ts:1");
+}
+
+/// AC-16: a check's own command is read from the folder it runs in.
+#[test]
+#[cfg(unix)]
+fn references_of_the_command_reach_from_its_folder() {
+    let checks = |log: &str| {
+        json!([{
+            "id": "e",
+            "command": format!("{} && cat ../admin/index.ts >/dev/null", fake("e", log)),
+            "each": "package",
+            "inputs": ["web"]
+        }])
+    };
+    let fixture = Fixture::new(reference_structure(), checks, NODE_FILES);
+    assert_eq!(fixture.calls(), ["e apps/web/"]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    fixture.change(&[("apps/admin/index.ts", "changed\n")]);
+    assert_eq!(fixture.calls(), ["e apps/web/"]);
+}
+
+/// AC-16, REQ-20: what cannot be followed inside the commit, a `..` behind a symbolic link and
+/// a submodule, runs the check every time and keeps no pass.
+#[test]
+#[cfg(unix)]
+fn references_that_cannot_be_followed_keep_no_pass() {
+    let runs_twice = |fixture: &Fixture, named: &str| {
+        for _ in 0..2 {
+            let (result, calls) = fixture.run();
+            assert_eq!(calls, ["e "], "{result}");
+            let reason = entry(&result, "e", None)["reason"].to_string();
+            assert!(reason.contains(named), "{reason}");
+        }
+    };
+
+    let mut link = referencing(&[]);
+    std::os::unix::fs::symlink("../../packages/ui", link.repo.path().join("apps/web/dep")).unwrap();
+    put(
+        link.repo.path(),
+        "apps/web/a.sh",
+        "cat dep/../x ./dep/../../admin\n../web/dep/../y\n",
+    );
+    link.commit("link");
+    link.base = link.head();
+    runs_twice(&link, "apps/web/a.sh");
+
+    let mut module = referencing(&[]);
+    let head = module.head();
+    git_ok(
+        module.repo.path(),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},apps/web/vendor"),
+        ],
+    );
+    fs::create_dir_all(module.repo.path().join("apps/web/vendor")).unwrap();
+    git_ok(module.repo.path(), &["commit", "-q", "-m", "module"]);
+    module.base = module.head();
+    runs_twice(&module, "apps/web/vendor");
 }
