@@ -4,6 +4,7 @@ title: "카드 검사는 바뀐 테스트 자신만 고르고, 놓친 고정 테
 status: approved
 revision: 1
 created: 2027-01-01
+branch: spec/ci-scan-selection-narrow-20270101
 approval: {by: user, at: 2027-01-01, basis: "2027-01-01 사용자 선택, 리더 채팅", digest: "sha256:fff39a74e2b2ef38a953cb13b6ccc449edd48848cd04aa381f59db42481591eb"}
 ---
 
