@@ -1684,6 +1684,28 @@ fn sweep_next_pick_removes_a_lockless_leftover_and_keeps_a_locked_record() {
     sweep_home(h.path(), "sweep leftover");
 }
 
+/// SPEC-20261226-glm-key-random-share REQ-9: a record folder that is a link is not swept, so a
+/// launch leaves what it points to.
+#[test]
+fn sweep_leaves_what_a_linked_record_folder_points_to() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let outside = tempfile::tempdir().unwrap();
+    let loose = outside.path().join("loose.live");
+    fs::write(&loose, "not a record\n").unwrap();
+    fs::create_dir_all(live_dir(h.path())).unwrap();
+    std::os::unix::fs::symlink(outside.path(), live_dir(h.path()).join("a")).unwrap();
+
+    let (_, text, _) = run_host("glm", h.path(), &[]);
+    assert!(
+        loose.exists(),
+        "the launch left what the link points to: {text}"
+    );
+}
+
 /// SPEC-20261226-glm-key-random-share AC-4 (REQ-12): a plain roleless `moai glm` launch names
 /// the four limit variables in `env_keys`, and the fake host receives them with 4, 4, 1 and
 /// 1800000. Before session.rs calls the machinery nothing is injected.
