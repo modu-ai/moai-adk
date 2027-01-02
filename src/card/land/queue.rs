@@ -49,6 +49,7 @@
 
 use super::batch::{self, gate_red, land_check, BatchRequest, MAX_HEADS};
 use super::receipt;
+use crate::card::cleanup;
 use crate::card::input;
 use crate::card::landed;
 use crate::card::overlap;
@@ -639,7 +640,43 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
             }
         }
     }
-    let wrote = !req.preflight && !landed_cards.is_empty();
+    // SPEC-20261231-landing-cleanup-same-rules REQ-9, REQ-10: the queue's cleanup block. A run
+    // that is no preflight and lands no head retries every pending cleanup request once,
+    // without the sweep over the place (a landing that closes a card already runs
+    // [`cleanup::run_pending`]); a problem of the retry is the block's `error` and the rest of
+    // the answer stands. A preflight only reads ([`cleanup::standing`]).
+    let retried = if !req.preflight && landed_cards.is_empty() {
+        Some(cleanup::retry_pending(
+            project,
+            home,
+            req.session.unwrap_or(LEADER_BY),
+            &cleanup::Options::default(),
+        ))
+    } else {
+        None
+    };
+    // A retry that removed a worktree or a branch wrote, as a landing of this run did.
+    let wrote = (!req.preflight && !landed_cards.is_empty())
+        || retried.as_ref().is_some_and(cleanup::wrote);
+    let retried_error = retried.as_ref().and_then(|r| r["error"].as_str());
+    let cleanup_block = match cleanup::standing(project, home) {
+        Ok(stand) => {
+            let mut rows = stand["rows"].as_array().cloned().unwrap_or_default();
+            rows.truncate(20);
+            json!({
+                "counts": stand["counts"],
+                "total": stand["total"],
+                "rows": rows,
+                "retried": retried,
+                "error": stand["error"].as_str().map(str::to_string).or(retried_error.map(str::to_string)),
+            })
+        }
+        Err(why) => json!({
+            "counts": {}, "total": 0, "rows": [],
+            "retried": retried,
+            "error": Value::from(why),
+        }),
+    };
     let mut answer = json!({
         "action": "land-queue",
         "preflight": req.preflight,
@@ -657,6 +694,7 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
         "waiting": waiting,
         "not_run": not_run,
         "stopped": stopped,
+        "cleanup": cleanup_block,
         "writes": wrote,
     });
     if queue.is_empty() {

@@ -1647,3 +1647,165 @@ mod unmerged_records {
         }
     }
 }
+
+// SPEC-20261231-landing-cleanup-same-rules: one rule set for the landing and the removal
+// preview. The receipt classifier always moves, never disposes (D-1); a `.run-<n>` folder and a
+// `docs/` excerpt are records too (REQ-6); a taken destination name keeps the worktree and both
+// files (REQ-5).
+mod shared_rules {
+    use super::*;
+
+    /// Ignores the leftovers the shared rules take, through the common exclude file.
+    fn ignore_leftovers(fx: &Fx, names: &[&str]) {
+        let at = fx.project.join(".git/info/exclude");
+        let mut rules = fs::read_to_string(&at).unwrap_or_default();
+        for name in names {
+            if !rules.contains(name) {
+                rules.push_str(name);
+                rules.push('\n');
+            }
+        }
+        fs::write(&at, rules).unwrap();
+    }
+
+    /// Sets one file's modification time `days` back, so the preview's change-age window does
+    /// not keep the worktree for a leftover the fixture wrote after [`Fx::landed_with_receipt`].
+    fn age_one(path: &Path, days: u64) {
+        let at = SystemTime::now() - Duration::from_secs(days * 86_400);
+        fs::File::open(path).unwrap().set_modified(at).unwrap();
+    }
+
+    #[test]
+    fn shared_rules_a_check_result_beside_disposable_files_is_moved_not_deleted() {
+        let fx = fixture();
+        ignore_leftovers(&fx, &["CLAUDE.local.md"]);
+        let (wt, head12) = fx.landed_with_receipt("shared-move");
+        write(&wt.join("CLAUDE.local.md"), "mine\n");
+        age_one(&wt.join("CLAUDE.local.md"), 30);
+        age(&wt, 30);
+        let summary = fs::read(
+            wt.join("target")
+                .join(format!("check-affected-{head12}"))
+                .join("summary.txt"),
+        )
+        .unwrap();
+
+        let plan = fx.plan();
+        let e = entry(&plan, &wt);
+        assert_eq!(e["action"], json!("remove"), "{e}");
+        let moves = e["evidence_moves"].as_array().expect("evidence_moves");
+        assert_eq!(moves.len(), 1, "{e}");
+        assert_eq!(moves[0]["kind"], json!("check_affected"), "{e}");
+
+        let applied = fx.apply(&plan, "empty");
+        assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+        let dest = fx
+            .reports()
+            .join("worktree-evidence/shared-move/target")
+            .join(format!("check-affected-{head12}"));
+        assert_eq!(
+            fs::read(dest.join("summary.txt")).unwrap_or_default(),
+            summary,
+            "the receipt did not arrive at the reports folder: {applied}"
+        );
+        assert!(!wt.exists(), "{applied}");
+        assert!(!fx.registered(&wt), "{applied}");
+        assert!(
+            !fx.reports()
+                .join("worktree-evidence/shared-move/CLAUDE.local.md")
+                .exists(),
+            "a disposable file moved like a record: {applied}"
+        );
+    }
+
+    #[test]
+    fn shared_rules_a_run_folder_and_a_docs_file_are_moved() {
+        let fx = fixture();
+        ignore_leftovers(&fx, &["docs/decisions-2026-11-08.md"]);
+        let (wt, head12) = fx.landed_with_receipt("shared-run-docs");
+        write(
+            &wt.join(format!(
+                "target/check-affected-{head12}.run-1/summary-copy.txt"
+            )),
+            "copy\n",
+        );
+        write(
+            &wt.join("docs/decisions-2026-11-08.md"),
+            "- the lane's line\n",
+        );
+        age_one(
+            &wt.join(format!(
+                "target/check-affected-{head12}.run-1/summary-copy.txt"
+            )),
+            30,
+        );
+        age_one(&wt.join("docs/decisions-2026-11-08.md"), 30);
+        age(&wt, 30);
+
+        let plan = fx.plan();
+        let e = entry(&plan, &wt);
+        assert_eq!(e["action"], json!("remove"), "{e}");
+        let kinds = e["evidence_kinds"].as_array().expect("evidence_kinds");
+        assert!(
+            kinds.contains(&json!("lane_notes")),
+            "the .run-1 record: {e}"
+        );
+        assert!(kinds.contains(&json!("docs_copy")), "the docs record: {e}");
+
+        let applied = fx.apply(&plan, "empty");
+        assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+        let base = fx.reports().join("worktree-evidence/shared-run-docs");
+        assert!(
+            base.join(format!(
+                "target/check-affected-{head12}.run-1/summary-copy.txt"
+            ))
+            .is_file(),
+            "{applied}"
+        );
+        assert_eq!(
+            fs::read_to_string(base.join("docs/decisions-2026-11-08.md")).unwrap_or_default(),
+            "- the lane's line\n",
+            "{applied}"
+        );
+        assert!(!wt.exists(), "{applied}");
+    }
+
+    #[test]
+    fn shared_rules_a_taken_destination_name_keeps_the_worktree_and_both_files() {
+        let fx = fixture();
+        ignore_leftovers(&fx, &["CLAUDE.local.md"]);
+        let (wt, head12) = fx.landed_with_receipt("shared-taken");
+        write(&wt.join("CLAUDE.local.md"), "mine\n");
+        age_one(&wt.join("CLAUDE.local.md"), 30);
+        age(&wt, 30);
+        let taken = fx
+            .reports()
+            .join("worktree-evidence/shared-taken/target")
+            .join(format!("check-affected-{head12}/summary.txt"));
+        write(&taken, "an earlier record\n");
+
+        let plan = fx.plan();
+        assert_eq!(entry(&plan, &wt)["action"], json!("remove"), "{plan}");
+        let applied = fx.apply(&plan, "empty");
+        let first = &applied["result"]["results"][0];
+        println!(
+            "the taken destination: {} ({})",
+            first["status"], first["detail"]
+        );
+        assert_eq!(first["status"], json!("refused"), "{applied}");
+        assert!(wt.is_dir() && fx.registered(&wt), "{applied}");
+        assert!(
+            wt.join("target")
+                .join(format!("check-affected-{head12}"))
+                .join("summary.txt")
+                .is_file(),
+            "the receipt was taken: {applied}"
+        );
+        assert!(wt.join("CLAUDE.local.md").is_file(), "{applied}");
+        assert_eq!(
+            fs::read_to_string(&taken).unwrap(),
+            "an earlier record\n",
+            "{applied}"
+        );
+    }
+}

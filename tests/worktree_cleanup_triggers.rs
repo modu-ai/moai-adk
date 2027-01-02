@@ -753,6 +753,51 @@ mod real_clock {
         assert!(left.is_empty(), "{left:?}");
     }
 
+    /// A queue line is not kept for an apply refusal that only names a path holding the text of
+    /// a temporary reason: here a taken records destination.
+    #[test]
+    fn a_queue_line_of_a_refusal_naming_a_temporary_word_is_used_up() {
+        let e = Env::new();
+        // A second commit, so the head has a base a check record can name.
+        fs::write(e.project.join("b.txt"), "b\n").unwrap();
+        git(&e.project, &["add", "b.txt"]);
+        commit(&e.project, "two");
+        // The worktree's name holds the word, so the records destination in the refusal does.
+        let own = e.worktree("wt-process_in_use");
+        let landing = e.landed_card(&own, Some("card/taken"));
+        // A check record of the head is a record that moves before the removal.
+        let head12 = git(&own, &["rev-parse", "--short=12", "HEAD"]);
+        let base12 = git(&own, &["rev-parse", "--short=12", "HEAD^"]);
+        let folder = format!("target/check-affected-{head12}");
+        fs::create_dir_all(own.join(&folder)).unwrap();
+        fs::write(
+            own.join(&folder).join("summary.txt"),
+            format!(
+                "check-affected base={base12} head={head12} targets=1 scans=listed:1 \
+                 test-threads=4 diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0 test=0 \
+                 result=PASS\n"
+            ),
+        )
+        .unwrap();
+        let at = moai_cli::home_workdir::reports_dir(e.home.path(), &e.project)
+            .unwrap()
+            .join("worktree-evidence/wt-process_in_use")
+            .join(&folder)
+            .join("summary.txt");
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(&at, "an earlier record\n").unwrap();
+
+        let queue = e.queue();
+        fs::write(&queue, "refs/heads/card/taken\n").unwrap();
+        let got = e.clean(&landing);
+        assert!(
+            got.to_string().contains("destination name exists"),
+            "the taken destination did not refuse the apply: {got}"
+        );
+        assert!(own.is_dir(), "{got}");
+        assert_eq!(fs::read_to_string(&queue).unwrap_or_default(), "", "{got}");
+    }
+
     /// A taken file left by a run that died is read by the next run and removed after it.
     #[test]
     fn a_leftover_draining_file_is_read_by_the_next_run() {

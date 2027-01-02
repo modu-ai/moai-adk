@@ -559,3 +559,169 @@ fn other_files_outside_the_place_keep_the_install_folder() {
     assert!(wt.join("node_modules/pkg/index.js").is_file());
     assert!(fx.registered(&wt));
 }
+
+// ---- SPEC-20261231-landing-cleanup-same-rules: one rule set, also in the removal preview ------
+
+/// Adds `names` to the common exclude file, so the folders are ignored entries.
+fn ignore(fx: &Fx, names: &[&str]) {
+    let at = fx.project.join(".git/info/exclude");
+    let mut text = fs::read_to_string(&at).unwrap_or_default();
+    for name in names {
+        if !text.contains(name) {
+            text.push_str(name);
+            text.push('\n');
+        }
+    }
+    fs::write(at, text).unwrap();
+}
+
+/// A bundle folder of a build output at `folder`.
+fn build_output(folder: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    fs::write(folder.join("bundle.js"), "out\n").unwrap();
+}
+
+/// AC-14 (REQ-7): the preview also takes a workspace `node_modules` whose tracked lock file
+/// stands beside it, and the apply removes the worktree with it.
+#[test]
+fn install_rule_a_workspace_node_modules_goes_in_the_removal_preview() {
+    let fx = fixture();
+    ignore(&fx, &["node_modules"]);
+    let wt = fx.landed("workspace-install");
+    write(&wt.join("apps/web/package.json"), "{}\n");
+    write(&wt.join("apps/web/package-lock.json"), "{}\n");
+    git(
+        &wt,
+        &["add", "apps/web/package.json", "apps/web/package-lock.json"],
+    );
+    git(&wt, &["commit", "-q", "-m", "web package"]);
+    fx.take_into_integ(&wt);
+    install(&wt.join("apps/web"));
+    let plan = fx.plan(REMOVE);
+    let e = entry(&plan, &wt);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    let list = e["workspace_installs"]
+        .as_array()
+        .expect("workspace_installs");
+    assert_eq!(list.len(), 1, "{e}");
+    assert_eq!(list[0]["path"], json!("apps/web/node_modules"), "{e}");
+    assert!(list[0]["entries"].as_u64().unwrap() > 0, "{e}");
+    let applied = fx.apply(REMOVE, &plan);
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert!(!wt.exists() && !fx.registered(&wt), "{applied}");
+}
+
+/// AC-14 (D-10, B): a `.next` with a tracked `package.json` beside it goes in the preview; one
+/// without stays, with the folder whole. The fixture's root `package.json` is tracked.
+#[test]
+fn install_rule_a_build_output_goes_in_the_removal_preview() {
+    let fx = fixture();
+    ignore(&fx, &[".next"]);
+    let goes = fx.landed("next-goes");
+    build_output(&goes.join(".next"));
+    let plan = fx.plan(REMOVE);
+    let e = entry(&plan, &goes);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    let list = e["workspace_installs"]
+        .as_array()
+        .expect("workspace_installs");
+    assert_eq!(list[0]["path"], json!(".next"), "{e}");
+    let applied = fx.apply(REMOVE, &plan);
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert!(!goes.exists(), "{applied}");
+
+    let stays = fx.landed("next-stays");
+    // A workspace folder without a tracked `package.json` beside it: the fixture's root
+    // `package.json` is tracked, so the top-level `.next` would go.
+    build_output(&stays.join("apps/lib/.next"));
+    let plan = fx.plan(REMOVE);
+    let e = entry(&plan, &stays);
+    assert_ne!(e["action"], json!("remove"), "{e}");
+    assert!(
+        e["workspace_installs"].as_array().unwrap().is_empty(),
+        "{e}"
+    );
+    let applied = fx.apply(REMOVE, &plan);
+    assert!(
+        stays.join("apps/lib/.next/bundle.js").is_file(),
+        "{applied}"
+    );
+    assert!(fx.registered(&stays), "{applied}");
+}
+
+/// AC-14: a lock file whose change `assume-unchanged` hides is no lock file of the rule (its
+/// index tag is `h`, not `H`), so the preview keeps the worktree and the folder whole.
+#[test]
+fn install_rule_a_lock_hidden_by_assume_unchanged_keeps_the_preview() {
+    let fx = fixture();
+    ignore(&fx, &["node_modules"]);
+    let wt = fx.landed("assume-lock");
+    install(&wt);
+    fs::write(wt.join("package-lock.json"), "{\"changed\": true}\n").unwrap();
+    git(
+        &wt,
+        &["update-index", "--assume-unchanged", "package-lock.json"],
+    );
+    let plan = fx.plan(REMOVE);
+    let e = entry(&plan, &wt);
+    assert_ne!(e["action"], json!("remove"), "{e}");
+    assert!(e["rebuildable_install"].is_null(), "{e}");
+    let applied = fx.apply(REMOVE, &plan);
+    assert_eq!(
+        fs::read_to_string(wt.join("package-lock.json")).unwrap(),
+        "{\"changed\": true}\n",
+        "the folder was taken: {applied}"
+    );
+    assert!(fx.registered(&wt), "{applied}");
+}
+
+/// AC-14: a workspace folder that changes after the plan refuses the apply, and nothing inside
+/// it is deleted. The same holds for a build output: the plan's accepted `.next` that grows a
+/// bundle file after the plan keeps the worktree and the folder whole.
+#[test]
+fn install_rule_a_changed_workspace_folder_refuses_the_apply() {
+    let fx = fixture();
+    ignore(&fx, &["node_modules", ".next"]);
+    let wt = fx.landed("moving-workspace");
+    write(&wt.join("apps/web/package.json"), "{}\n");
+    write(&wt.join("apps/web/package-lock.json"), "{}\n");
+    git(
+        &wt,
+        &["add", "apps/web/package.json", "apps/web/package-lock.json"],
+    );
+    git(&wt, &["commit", "-q", "-m", "web package"]);
+    fx.take_into_integ(&wt);
+    install(&wt.join("apps/web"));
+    let plan = fx.plan(REMOVE);
+    assert_eq!(entry(&plan, &wt)["action"], json!("remove"), "{plan}");
+    write(&wt.join("apps/web/node_modules/pkg/added.js"), "new\n");
+    let applied = fx.apply(REMOVE, &plan);
+    let first = &applied["result"]["results"][0];
+    println!(
+        "the changed workspace folder: {} ({})",
+        first["status"], first["detail"]
+    );
+    assert_ne!(first["status"], json!("removed"), "{applied}");
+    assert!(fx.registered(&wt), "{applied}");
+    assert!(
+        wt.join("apps/web/node_modules/pkg/added.js").is_file(),
+        "{applied}"
+    );
+
+    // A changed build output: the plan accepted `.next`; a file written after the plan makes
+    // the preview stale, and nothing inside it is deleted.
+    let moving = fx.landed("moving-next");
+    build_output(&moving.join(".next"));
+    let plan = fx.plan(REMOVE);
+    assert_eq!(entry(&plan, &moving)["action"], json!("remove"), "{plan}");
+    write(&moving.join(".next/extra.js"), "new\n");
+    let applied = fx.apply(REMOVE, &plan);
+    assert_eq!(
+        applied["ok"],
+        json!(false),
+        "the stale plan must refuse: {applied}"
+    );
+    assert!(fx.registered(&moving), "{applied}");
+    assert!(moving.join(".next/bundle.js").is_file(), "{applied}");
+    assert!(moving.join(".next/extra.js").is_file(), "{applied}");
+}

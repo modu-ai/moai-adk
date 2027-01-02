@@ -253,12 +253,14 @@ fn tip_of(top: &Path, branch: &str) -> Option<String> {
 }
 
 /// Deletes one planned branch: the tip and the checkouts are read again, then `git branch -d`
-/// runs, then the ref is read back. `Err((status, detail))` carries what the answer reports.
+/// runs, then the ref is read back. `Ok` is the commit git says it deleted (the planned tip when
+/// git does not say): the branch can move between the read and the delete, and this is the commit
+/// that brings it back. `Err((status, detail))` carries what the answer reports.
 fn delete_one(
     top: &Path,
     branch: &str,
     planned_tip: &str,
-) -> std::result::Result<(), (&'static str, String)> {
+) -> std::result::Result<String, (&'static str, String)> {
     match tip_of(top, branch) {
         Some(now) if now == planned_tip => {}
         Some(_) => return Err(("refused", "the branch tip moved after the plan".into())),
@@ -271,13 +273,29 @@ fn delete_one(
         Ok(_) => {}
         Err(e) => return Err(("refused", e)),
     }
+    let deleted = delete_branch(top, branch)?;
+    if tip_of(top, branch).is_some() {
+        return Err((
+            "failed",
+            "the ref is still there after git branch -d".into(),
+        ));
+    }
+    Ok(deleted.unwrap_or_else(|| planned_tip.to_string()))
+}
+
+/// `git branch -d` alone, answering the full commit of its `(was <commit>)` words.
+fn delete_branch(
+    top: &Path,
+    branch: &str,
+) -> std::result::Result<Option<String>, (&'static str, String)> {
     let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")
         .arg(top)
-        .args(["branch", "-d", "--"])
+        .args(["-c", "core.abbrev=40", "branch", "-d", "--"])
         .arg(branch)
+        .env("LC_ALL", "C")
         .output()
         .map_err(|e| ("failed", format!("git branch could not run: {e}")))?;
     if !out.status.success() {
@@ -286,24 +304,21 @@ fn delete_one(
             String::from_utf8_lossy(&out.stderr).trim().to_string(),
         ));
     }
-    if tip_of(top, branch).is_some() {
-        return Err((
-            "failed",
-            "the ref is still there after git branch -d".into(),
-        ));
-    }
-    Ok(())
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .rsplit_once("(was ")
+        .and_then(|(_, tail)| tail.split_once(')'))
+        .map(|(commit, _)| commit.to_string()))
 }
 
 /// Deletes one branch the plan listed as `delete`, for a caller that already holds that plan row
 /// (the cleanup executor, SPEC-20261123-cleanup-outbox): the tip and the checkouts are read again,
-/// then `git branch -d` runs and the ref is read back. `Err((status, detail))` is `refused` or
-/// `failed` with git's own words.
+/// then `git branch -d` runs and the ref is read back. `Ok` is the deleted commit;
+/// `Err((status, detail))` is `refused` or `failed` with git's own words.
 pub(crate) fn delete_planned(
     project: &Path,
     branch: &str,
     planned_tip: &str,
-) -> std::result::Result<(), (&'static str, String)> {
+) -> std::result::Result<String, (&'static str, String)> {
     let top = top_of(project).map_err(|e| ("failed", e))?;
     delete_one(&top, branch, planned_tip)
 }
@@ -337,8 +352,12 @@ pub fn apply(
         let branch = c["branch"].as_str().unwrap_or_default();
         let tip = c["tip"].as_str().unwrap_or_default();
         before_delete(branch);
-        let (status, detail) = match delete_one(&top, branch, tip) {
-            Ok(()) => ("deleted", Value::Null),
+        let mut tip = tip.to_string();
+        let (status, detail) = match delete_one(&top, branch, &tip) {
+            Ok(deleted) => {
+                tip = deleted;
+                ("deleted", Value::Null)
+            }
             Err((status, detail)) => {
                 not_done += 1;
                 (status, json!(detail))
@@ -356,4 +375,39 @@ pub fn apply(
         "network": "disabled",
         "writes": !results.is_empty(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-20261231-landing-cleanup-same-rules REQ-11: the commit of a deleted branch is the one
+    /// git deleted, whole, so a branch that moved after the read is still brought back.
+    #[test]
+    fn a_deleted_branch_answers_the_commit_git_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let top = d.path();
+        let git = |args: &[&str]| {
+            let mut cmd = Command::new(crate::program::resolve("git"));
+            scrub_git_env(&mut cmd);
+            let out = cmd
+                .arg("-C")
+                .arg(top)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["branch", "side"]);
+        let old = tip_of(top, "side").unwrap();
+        git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        git(&["branch", "-f", "side", "main"]);
+        let now = tip_of(top, "side").unwrap();
+        assert_ne!(old, now);
+        assert_eq!(delete_branch(top, "side"), Ok(Some(now)));
+        assert_eq!(tip_of(top, "side"), None);
+    }
 }

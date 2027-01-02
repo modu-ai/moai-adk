@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 use super::card_land_batch_cli::{git, names, World, CHECK, S_LEAD};
+use crate::common;
 use serde_json::{json, Value};
 use std::fs;
 use std::process::Output;
@@ -882,4 +883,327 @@ fn land_repeat_a_single_waiting_head_is_not_a_stop() {
     let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
     assert!(r["stopped"].is_null(), "{r}");
     assert_eq!(r["waiting"].as_array().unwrap().len(), 1, "{r}");
+}
+
+// ---- SPEC-20261231-landing-cleanup-same-rules: the queue's cleanup block and retry -------------
+
+/// A done card whose reservation names a real kit worktree of the place, and the pending
+/// cleanup request a landing would have left. Returns the worktree path and its branch.
+fn pending_cleanup(w: &World, name: &str) -> (std::path::PathBuf, String) {
+    let at = w.project.join(".claude/worktrees").join(name);
+    let branch = format!("lane/{name}");
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &branch,
+            at.to_str().unwrap(),
+            "integ",
+        ],
+    );
+    let card = w.review_card(&format!("apps/{name}/"));
+    let id: i64 = card[2..].parse().expect("card number");
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    // The done guard fires on every close: a met criterion and, in place of a merged pull
+    // request link, the `card.landed` event a landing would have left.
+    conn.execute(
+        "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+         VALUES (?1, unixepoch(), 'fixture', ?2, 'card.landed', ?3)",
+        rusqlite::params![
+            format!("card.landed:fixture:{id}"),
+            id,
+            json!({"head": Value::Null}).to_string()
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE card SET state = 'done', closed_at = unixepoch() WHERE card_id = ?1",
+        [id],
+    )
+    .unwrap(); // Generation 2: the take of `review_card` already holds (card_id, generation 1).
+    conn.execute(
+        "INSERT INTO reservation (card_id, generation, holder, status, acquired_at, \
+         lease_until, updated_at, worktree, branch) \
+         VALUES (?1, 2, 'fixture', 'released', 0, 0, 0, ?2, ?3)",
+        rusqlite::params![id, at.to_str().unwrap(), branch],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+         VALUES (?1, unixepoch(), 'fixture', ?2, 'cleanup.requested', ?3)",
+        rusqlite::params![
+            format!("cleanup.requested:fixture:{id}"),
+            id,
+            serde_json::json!({
+                "via": "done",
+                "worktrees": [at.to_str().unwrap()],
+                "branches": [branch],
+                "head": Value::Null,
+            })
+            .to_string()
+        ],
+    )
+    .unwrap();
+    (at, branch)
+}
+
+/// The entry of `card_id` in the retry answer of the queue's cleanup block.
+fn retried_entry(r: &Value, id: i64) -> &Value {
+    r["cleanup"]["retried"]["requests"]
+        .as_array()
+        .and_then(|list| list.iter().rev().find(|e| e["card_id"] == json!(id)))
+        .unwrap_or_else(|| panic!("no retry entry for C-{id}: {r}"))
+}
+
+/// The next commands read the process table in `lines` (`cwd <path>` lines).
+fn table_for(w: &World, lines: &str) {
+    let at = w.home.path().join("process-table");
+    fs::write(&at, lines).unwrap();
+    let mut env = w.extra_env.borrow_mut();
+    env.retain(|(k, _)| *k != common::PROCESS_TABLE_SWITCH);
+    env.push((common::PROCESS_TABLE_SWITCH, at.into_os_string()));
+}
+
+fn no_table(w: &World) {
+    w.extra_env
+        .borrow_mut()
+        .retain(|(k, _)| *k != common::PROCESS_TABLE_SWITCH);
+}
+
+/// AC-7 (REQ-9): a queue run with nothing to land retries a pending cleanup deferred by a live
+/// process, without the sweep; a `--preflight` before it names the same block and writes no
+/// event; after the process ends the next run removes the worktree and the branch.
+#[test]
+fn land_queue_retries_a_pending_cleanup_and_names_the_kept_reason() {
+    let w = World::new();
+    let (wt, branch) = pending_cleanup(&w, "retry-one");
+    let id: i64 = {
+        let conn = rusqlite::Connection::open(
+            moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+        )
+        .unwrap();
+        conn.query_row(
+            "SELECT card_id FROM card WHERE state = 'done' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    table_for(&w, &format!("cwd {}\n", wt.display()));
+
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    println!("cleanup block: {}", r["cleanup"]);
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert!(
+        wt.is_dir(),
+        "the worktree went while the process lives: {r}"
+    );
+    let counts = r["cleanup"]["counts"].as_object().expect("counts");
+    assert_eq!(counts.get("process_in_use"), Some(&json!(1)), "{r}");
+    assert_eq!(r["cleanup"]["retried"]["sweep_runs"], json!(0), "{r}");
+    assert_eq!(r["writes"], json!(false), "nothing was removed yet: {r}");
+    let entry = retried_entry(&r, id);
+    assert_eq!(entry["status"], json!("pending"), "{r}");
+    assert!(entry["cleanup"]["sweep"].is_null(), "the retry swept: {r}");
+
+    let mid = events_in_ledger(&w);
+    let p = answer(&w.card_with(
+        Some(S_LEAD),
+        &["land-queue", "--by", "leader", "--preflight"],
+        None,
+    ));
+    assert_eq!(p["cleanup"]["retried"], json!(null), "{p}");
+    assert_eq!(p["cleanup"]["counts"], r["cleanup"]["counts"], "{p}");
+    assert_eq!(events_in_ledger(&w), mid, "the preflight wrote events");
+
+    no_table(&w);
+    let r3 = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert!(
+        !wt.exists(),
+        "the worktree stayed after the process ended: {r3}"
+    );
+    assert!(
+        git(&w.project, &["branch", "--list", &branch]).is_empty(),
+        "the branch stayed: {r3}"
+    );
+    assert_eq!(r3["cleanup"]["retried"]["sweep_runs"], json!(0), "{r3}");
+    assert_eq!(r3["writes"], json!(true), "the retry removed: {r3}");
+}
+
+/// AC-8 (REQ-10): the queue counts the kept worktrees per reason, names the blocking paths,
+/// leaves out a worktree git no longer lists, and caps the rows with the full count.
+#[test]
+fn land_queue_names_kept_worktrees_by_reason_with_capped_rows() {
+    let w = World::new();
+    let exclude = w.project.join(".git/info/exclude");
+    fs::write(&exclude, "blockers.md\n").unwrap();
+    for i in 0..22 {
+        let (wt, _) = pending_cleanup(&w, &format!("kept-{i}"));
+        fs::write(wt.join("blockers.md"), "keep\n").unwrap();
+    }
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert_eq!(
+        r["cleanup"]["counts"],
+        json!({"ignored_files_outside_build_output": 22}),
+        "{r}"
+    );
+    assert_eq!(r["cleanup"]["rows"].as_array().unwrap().len(), 20, "{r}");
+    assert_eq!(r["cleanup"]["total"], json!(22), "{r}");
+
+    // One worktree git no longer lists: it goes cleanly, ignored files and all, by hand.
+    let gone = w.project.join(".claude/worktrees/kept-21");
+    fs::remove_file(gone.join("blockers.md")).unwrap();
+    git(&w.project, &["worktree", "remove", gone.to_str().unwrap()]);
+    let r2 = answer(&w.card_with(
+        Some(S_LEAD),
+        &["land-queue", "--by", "leader", "--preflight"],
+        None,
+    ));
+    let counts = r2["cleanup"]["counts"].as_object().expect("counts");
+    assert_eq!(
+        counts.get("ignored_files_outside_build_output"),
+        Some(&json!(21)),
+        "{r2}"
+    );
+    assert_eq!(r2["cleanup"]["total"], json!(21), "{r2}");
+    assert_eq!(r2["cleanup"]["rows"].as_array().unwrap().len(), 20, "{r2}");
+    for row in r2["cleanup"]["rows"].as_array().unwrap() {
+        assert!(
+            !row["path"].as_str().unwrap().ends_with("kept-21"),
+            "the removed worktree is listed: {r2}"
+        );
+        assert_eq!(row["blocked"], json!(["blockers.md"]), "{r2}");
+        assert_eq!(
+            row["reasons"],
+            json!(["ignored_files_outside_build_output"]),
+            "{r2}"
+        );
+    }
+}
+
+/// REQ-10: a later result of the same worktree replaces the earlier one, whatever its status.
+#[test]
+fn land_queue_names_kept_only_the_newest_result() {
+    let w = World::new();
+    fs::write(w.project.join(".git/info/exclude"), "blockers.md\n").unwrap();
+    let (wt, _) = pending_cleanup(&w, "kept-then-gone");
+    fs::write(wt.join("blockers.md"), "keep\n").unwrap();
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert_eq!(r["cleanup"]["total"], json!(1), "{r}");
+
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    let added = conn
+        .execute(
+            "INSERT INTO event(event_key, at, actor, card_id, kind, payload) \
+             SELECT event_key || '-later', at + 1, actor, card_id, kind, \
+             json_set(payload, '$.status', 'removed') FROM event \
+             WHERE kind = 'cleanup.step' AND json_extract(payload, '$.kind') = 'worktree' \
+             ORDER BY event_id DESC LIMIT 1",
+            [],
+        )
+        .expect("a later step");
+    assert_eq!(added, 1);
+    let p = answer(&w.card_with(
+        Some(S_LEAD),
+        &["land-queue", "--by", "leader", "--preflight"],
+        None,
+    ));
+    assert_eq!(p["cleanup"]["total"], json!(0), "{p}");
+}
+
+/// REQ-10: a blocking path that holds `, ` is one path.
+#[test]
+fn land_queue_names_kept_a_path_with_a_comma_whole() {
+    let w = World::new();
+    fs::write(w.project.join(".git/info/exclude"), "memo*\n").unwrap();
+    let (wt, _) = pending_cleanup(&w, "kept-comma");
+    fs::write(wt.join("memo, draft.md"), "keep\n").unwrap();
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert_eq!(
+        r["cleanup"]["rows"][0]["blocked"],
+        json!(["memo, draft.md"]),
+        "{r}"
+    );
+}
+
+/// REQ-10: an install folder that cannot be deleted keeps the worktree under a reason word. A
+/// folder without write permission stops the delete of what is in it.
+#[cfg(unix)]
+#[test]
+fn land_queue_names_kept_a_failed_install_delete() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    fs::write(w.project.join(".git/info/exclude"), ".next\n").unwrap();
+    let (wt, branch) = pending_cleanup(&w, "kept-install");
+    fs::write(wt.join("package.json"), "{}\n").unwrap();
+    git(&wt, &["add", "package.json"]);
+    git(&wt, &["commit", "-q", "-m", "a package"]);
+    git(
+        &w.project,
+        &[
+            "update-ref",
+            "refs/heads/integ",
+            &format!("refs/heads/{branch}"),
+        ],
+    );
+    let shut = wt.join(".next/shut");
+    fs::create_dir_all(&shut).unwrap();
+    fs::write(shut.join("page.js"), "x\n").unwrap();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    // Before the asserts, so that the temporary folder can be removed whatever they say.
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(wt.is_dir(), "{r}");
+    assert_eq!(r["cleanup"]["counts"], json!({"apply_failed": 1}), "{r}");
+    assert_eq!(
+        r["cleanup"]["rows"][0]["reasons"],
+        json!(["apply_failed"]),
+        "{r}"
+    );
+}
+
+/// REQ-10: a worktree the apply itself refuses is counted under a reason word. The plan sees a
+/// clean worktree; `git worktree remove` refuses one with an initialized submodule.
+#[test]
+fn land_queue_names_kept_an_apply_refusal() {
+    let w = World::new();
+    let module = w.home.path().join("module");
+    fs::create_dir_all(&module).unwrap();
+    git(&module, &["init", "-q", "-b", "main"]);
+    git(&module, &["commit", "-q", "--allow-empty", "-m", "module"]);
+    let (wt, branch) = pending_cleanup(&w, "kept-submodule");
+    git(
+        &wt,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            module.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(&wt, &["commit", "-q", "-m", "a submodule"]);
+    git(
+        &w.project,
+        &[
+            "update-ref",
+            "refs/heads/integ",
+            &format!("refs/heads/{branch}"),
+        ],
+    );
+    let r = answer(&w.card_with(Some(S_LEAD), &["land-queue", "--by", "leader"], None));
+    assert_eq!(r["cleanup"]["counts"]["remove_refused"], json!(1), "{r}");
+    assert!(wt.join("sub").is_dir(), "{r}");
 }
