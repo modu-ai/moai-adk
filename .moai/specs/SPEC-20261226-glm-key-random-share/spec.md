@@ -169,7 +169,7 @@ Notes on the scope, outside the path lines: live 기록과 픽 잠금은 이름�
 - AC-7: met — 합성 값 `moai-test-ac7-value-alpha`는 host가 받는 env 한곳(`target/leader/ac7/out/host.log`)에만 나오고, 임시 HOME 트리(`target/leader/ac7/home/`)의 grep 일치는 0이에요(2026-12-28 이 세션에서 재확인).
 - AC-8: met — 전체 세트 101 run: 101 passed, 3 skipped.
 - AC-9: not_run — READY의 카드 셋 영수증(`moai check affected --card`)은 리더의 다음 단계예요. 위험 경로 하네스 자체는 `target/leader/ac7/`에서 돌았어요(가짜 host `bin/claude`, 임시 HOME, `out/host.log`).
-- AC-10: met — README(4개 언어)·docs-site 키 페이지(4개 로케일)·도움말이 같은 뜻을 실어요. 나눔 문장은 언어별로: en "every new launch picks uniformly at random among the names whose live count on this machine is the fewest" / ko "새 실행마다 이 머신에서 켜진 세션이 가장 적은 이름들 가운데 무작위로 하나를 고릅니다" / ja "新しい起動のたびに、このマシンで起動中のセッション数が最も少ない名前の中から無作為に 1 つを選びます" / zh "每次新启动都会在本机运行中的会话数最少的那些名称里随机挑选一个".
+- AC-10: met (2027-01-02 다시 판정) — 2026-12-28의 met은 틀렸어요: 설정 파일 우선 문장이 README와 키 페이지에 없었고, 도움말에는 REQ-22의 안내 세 가지가 없었어요. 지금은 채우고 항목별로 읽어 확인했어요. 설정 파일 우선 문장은 en "A value set in a settings file's `env` block wins over the values the launcher injects." (`README.md:49`, `setup/keys-and-models.md:35`) / ko "설정 파일의 `env` 블록에 적은 값은 런처가 넣는 값보다 우선합니다." (`README.ko.md:47`, `ko/setup/keys-and-models.md:36`) / ja "設定ファイルの `env` ブロックに書いた値は、ランチャーが設定する値より優先されます。" (`README.ja.md:47`, `ja/setup/keys-and-models.md:36`) / zh "设置文件 `env` 块里写的值优先于启动器注入的值。" (`README.zh.md:47`, `zh/setup/keys-and-models.md:36`)예요. 업데이트 전 세션을 다시 띄우라는 안내, 429 두 종류, 나눔과 켜진 수는 여덟 문서에 있고, `--key` 도움말(`src/main.rs:159`, `tests/fixtures/help/all.txt:325`)은 설정 파일 우선·업데이트 전 세션·429 두 종류·나눔을 말해요. 나눔 문장은 언어별로: en "every new launch picks uniformly at random among the names whose live count on this machine is the fewest" / ko "새 실행마다 이 머신에서 켜진 세션이 가장 적은 이름들 가운데 무작위로 하나를 고릅니다" / ja "新しい起動のたびに、このマシンで起動中のセッション数が最も少ない名前の中から無作為に 1 つを選びます" / zh "每次新启动都会在本机运行中的会话数最少的那些名称里随机挑选一个".
 
 가드 뮤턴트: 새 가드 테스트의 guard-mutant 13줄이 전부 exit 100으로 뮤턴트를 잡고, 대조 실행은 모두 초록이에요. 예: `the_pick_lock_refuses_a_fresh_holder_and_recovers_a_stale_one`.
 
@@ -199,3 +199,10 @@ AC-8에서 고친 기존 기대(SPEC-20261209-glm-key-rotation의 기대) 10개:
 
 - 감사와 랜딩은 리더 몫이에요. AC-9의 카드 셋 영수증도 그 단계에서 나와요.
 - `--avoid` 플래그와 켜진 세션 수에 따른 적응형 상한은 후속 카드 후보예요(Non-goals).
+
+### 2027-01-02 릴리스 검토 수정 (C-1211)
+
+- live 기록은 `.pending` 이름으로 만들어 잠근 뒤에 `.live`로 이름을 바꿔요(REQ-3·REQ-7·REQ-8). 전에는 만들고 잠그기 전 사이에 다른 실행의 정리가 기록을 지우거나, 개수 조회의 공유 잠금 때문에 실행이 `key_live_unwritable`로 거절될 수 있었어요.
+- 먼저 실패 확인: 테스트 커밋 `f9deb78205a1`의 GitHub 카드 검사(run 53222305823)에서 `a_sweep_during_a_record_s_creation_leaves_the_record_counted`와 `a_probe_during_a_record_s_creation_does_not_refuse_the_launch`가 실패하고 `a_published_record_counts_while_its_claim_is_held`는 통과했어요(612개 중 2개 실패). 수정 뒤의 검사 결과는 C-1211의 READY 노트에 있어요.
+- 남는 것: 기록을 만들고 이름을 바꾸기 전에 프로세스가 죽으면 `.pending` 파일이 남아요. 세지도 치우지도 않는 작은 파일이에요.
+- 문서: README 네 언어에 `ANTHROPIC_AUTH_TOKEN`이 묶음 선택과 `--key`보다 먼저라는 문장, worktrees 네 언어에 머지된 브랜치 삭제, verify ko·ja에 `"max": "auto"` 조건을 더했어요.
