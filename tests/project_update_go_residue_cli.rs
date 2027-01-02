@@ -2661,6 +2661,26 @@ fn apply_the_proven_bundle(fx: &Fx) {
 #[test]
 fn the_apply_leaves_mcp_json_to_the_mcp_retire() {
     let fx = frame_with_a_merged_root_file(".mcp.json", V3_MCP);
+    // Picked by name it is refused, and the refusal says why.
+    let plan = fx.update_plan();
+    let digest = step(&plan, "go-residue")["plan_digest"].as_str().unwrap();
+    let picked = fx.run(&[
+        "go-residue-apply",
+        fx.p(),
+        "--plan-digest",
+        digest,
+        "--permission-reference",
+        "test-approval",
+        "--pick",
+        ".mcp.json",
+    ]);
+    assert!(
+        picked["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("this step never moves that file")),
+        "{picked}"
+    );
+
     apply_the_proven_bundle(&fx);
     assert_eq!(
         fs::read_to_string(fx.root.join(".mcp.json")).unwrap(),

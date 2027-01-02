@@ -4412,6 +4412,7 @@ fn apply_undo_order_takes_the_step_back_first() {
             "hooks",
             "generation",
             "go-residue",
+            "go-mcp",
             "go-state",
             "go-settings"
         ]

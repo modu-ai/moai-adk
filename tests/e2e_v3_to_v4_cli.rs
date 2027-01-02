@@ -586,20 +586,6 @@ fn revert_once(w: &V3World, walked: &Walked, user: &UserStep, pending: &mut Pend
     let order = &walked.last["undo_order"]["steps"];
     let mut digest = String::new();
     let mut ran = Vec::new();
-    // The MCP retire has no row in the undo order: its apply result prints its own undo. It runs
-    // first, while the state folder that holds its receipt is in place.
-    if let Some(printed) = walked
-        .applied("go-mcp")
-        .and_then(|result| result["next_actions"][0].as_str())
-        .and_then(|line| line.strip_prefix("to undo: "))
-    {
-        let line = printed
-            .replace("<ref>", REF)
-            .replace("<project>", w.project.to_str().unwrap());
-        let words: Vec<&str> = line.split_whitespace().collect();
-        w.run("undo-go-mcp", &words).ok();
-        ran.push(line);
-    }
     for row in order
         .as_array()
         .expect("the final plan prints an undo order")
@@ -628,6 +614,7 @@ fn revert_once(w: &V3World, walked: &Walked, user: &UserStep, pending: &mut Pend
             ),
             ("<receipt of the project harness step>", field("receipt")),
             ("<receipt of the go-residue step>", field("receipt")),
+            ("<receipt of the go-mcp step>", field("receipt")),
             ("<receipt of the go-settings step>", field("receipt")),
             ("<backup of the go-state step>", field("backup")),
             ("<reference>", REF.to_string()),
