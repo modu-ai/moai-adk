@@ -345,6 +345,19 @@ pub fn generate(input: &Input) -> Result<Generated> {
     crate::project_ci::validate_answers(input.answers)?;
     crate::project_ci::validate_checks(&crate::project_ci::entries(input.checks))
         .map_err(|_| "no valid declared checks; nothing was planned".to_string())?;
+    // SPEC-20261231-project-check-contract REQ-26: a step of a workflow runs once, at the root.
+    let spread: Vec<&str> = input
+        .checks
+        .iter()
+        .filter(|c| c.each.is_some())
+        .map(|c| c.id.as_str())
+        .collect();
+    if !spread.is_empty() {
+        return Err(format!(
+            "nothing was planned: a generated workflow would run the command of {} once at the root, not once per package (`each: package`); give the check one root command without `each`, or write the workflow by hand",
+            spread.join(", ")
+        ));
+    }
     let integration = input.integration_branch.unwrap_or(DEFAULT_BRANCH);
     if !crate::profile::branch_name(integration) {
         return Err("invalid integration branch; no values were logged".into());

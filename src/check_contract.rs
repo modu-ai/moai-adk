@@ -4,9 +4,12 @@
 //! (REQ-16).
 
 use crate::profile::{portable_id, Profile};
-use crate::project_ci::{command_ok, DeclaredCheck};
+use crate::project_ci::{command_ok, CheckEntry, DeclaredCheck};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The most packages one contract declares.
 pub const PACKAGES_MAX: usize = 256;
@@ -387,4 +390,621 @@ fn validate_structure(s: &Structure) -> Result<(), &'static str> {
         s.tools.iter().all(|t| command_ok(&t.version)),
         "structure.tools.version",
     )
+}
+
+// ---- The engine: what each declared check reads, its digest and its pass records ----
+
+/// The tracked files of a commit: path to mode and object id.
+type Tree = BTreeMap<String, (String, String)>;
+
+fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new(crate::program::resolve("git"));
+    crate::identity::scrub_git_env(&mut cmd);
+    let out = cmd
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|_| "git did not run".to_string())?;
+    if !out.status.success() {
+        return Err(format!("git {} failed", args[0]));
+    }
+    Ok(out.stdout)
+}
+
+fn read_tree(root: &Path, commit: &str) -> Result<Tree, String> {
+    let out = git_bytes(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+    let mut tree = Tree::new();
+    for row in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let row = String::from_utf8_lossy(row);
+        let (head, path) = row.split_once('\t').ok_or("unreadable tree row")?;
+        let mut words = head.split(' ');
+        let (mode, oid) = (words.next(), words.nth(1));
+        match (mode, oid) {
+            (Some(mode), Some(oid)) => tree.insert(path.to_string(), (mode.into(), oid.into())),
+            _ => return Err("unreadable tree row".into()),
+        };
+    }
+    Ok(tree)
+}
+
+/// The paths the checkout holds that are not what `HEAD` holds, files git neither tracks nor
+/// ignores included.
+fn uncommitted(root: &Path, own: &str) -> Result<Vec<String>, String> {
+    let out = git_bytes(
+        root,
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ],
+    )?;
+    Ok(out
+        .split(|b| *b == 0)
+        .filter(|r| r.len() > 3)
+        .map(|r| String::from_utf8_lossy(&r[3..]).into_owned())
+        // The run's own output folders are no input of any check.
+        .filter(|p| !p.starts_with("target/check-affected-") && (own.is_empty() || !under(p, own)))
+        .collect())
+}
+
+fn trimmed(folder: &str) -> &str {
+    folder.strip_suffix('/').unwrap_or(folder)
+}
+
+/// True when `path` is `folder` or lies in it; `.` holds every path.
+fn under(path: &str, folder: &str) -> bool {
+    let folder = trimmed(folder);
+    folder == "."
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// True when the declared path or glob `entry` names `path`.
+fn names(entry: &str, path: &str) -> bool {
+    under(path, entry)
+        || crate::worktree_include::glob_match(trimmed(entry).as_bytes(), path.as_bytes())
+}
+
+/// What one instance of a check reads (REQ-5).
+struct Reads {
+    /// Every tracked path.
+    whole: bool,
+    /// The folders of the packages it reads.
+    folders: Vec<String>,
+    /// The paths and globs that name an input.
+    named: Vec<String>,
+    /// The folders of every package below the repository root.
+    packages: Vec<String>,
+    no_effect: Vec<String>,
+}
+
+impl Reads {
+    fn of(s: &Structure, check: &DeclaredCheck, package: Option<&Package>) -> Reads {
+        let find = |id: &str| s.packages.iter().find(|p| p.id == id);
+        let mut named = s.shared.clone();
+        let mut wanted: Vec<&Package> = Vec::new();
+        let mut whole = false;
+        match (package, &check.inputs) {
+            (Some(p), _) => wanted.push(p),
+            (None, Some(inputs)) => {
+                for input in inputs {
+                    match find(input) {
+                        Some(p) => wanted.push(p),
+                        None => named.push(input.clone()),
+                    }
+                }
+            }
+            (None, None) => whole = true,
+        }
+        whole |= wanted.iter().any(|p| p.path == ".");
+        // A root package's dependencies are read by every check.
+        wanted.extend(s.packages.iter().filter(|p| p.path == "."));
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut folders = Vec::new();
+        while let Some(p) = wanted.pop() {
+            if !seen.insert(p.id.as_str()) {
+                continue;
+            }
+            if p.path != "." {
+                folders.push(p.path.clone());
+            }
+            named.extend(p.also_reads.iter().cloned());
+            wanted.extend(p.depends_on.iter().filter_map(|d| find(d)));
+        }
+        // The root package's own folder is the whole tree, which only its own checks read.
+        Reads {
+            whole,
+            folders,
+            named,
+            packages: s
+                .packages
+                .iter()
+                .filter(|p| p.path != ".")
+                .map(|p| p.path.clone())
+                .collect(),
+            no_effect: s.no_effect.clone(),
+        }
+    }
+
+    fn holds(&self, path: &str) -> bool {
+        let named = || self.named.iter().any(|n| names(n, path));
+        let outside = !self.packages.iter().any(|f| under(path, f));
+        if outside && self.no_effect.iter().any(|n| names(n, path)) {
+            return named();
+        }
+        self.whole || outside || self.folders.iter().any(|f| under(path, f)) || named()
+    }
+}
+
+/// The newest completed run of one digest, as it is stored.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PassRecord {
+    pub check: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    pub fingerprint: String,
+    pub head: String,
+    pub exit: i32,
+    pub secs: u64,
+    /// Seconds since the Unix epoch at the end of the run.
+    pub at: u64,
+    pub log: String,
+    pub command: String,
+    pub tools: BTreeMap<String, String>,
+    /// Path, mode and object id of every input.
+    pub inputs: Vec<(String, String, String)>,
+}
+
+/// What a store answers for a key.
+pub enum Found {
+    Nothing,
+    /// A record is there and does not read.
+    Damaged,
+    Record(Box<PassRecord>),
+}
+
+/// Where pass records are kept. A landing adds its own check of the ledger row (REQ-21).
+pub trait PassRecords {
+    /// The newest run of `fingerprint`.
+    fn find(&self, fingerprint: &str) -> Found;
+    /// The newest run of this check and package, of any digest.
+    fn newest(&self, check: &str, package: Option<&str>) -> Found;
+    /// Keeps `record` and a copy of the log at `log`.
+    fn write(&self, record: &PassRecord, log: &Path) -> Result<(), String>;
+}
+
+/// The records of one project under HOME: `projects/<id>/check-records`. They outlive the
+/// worktree that wrote them.
+pub struct HomeRecords {
+    home_root: PathBuf,
+    dir: PathBuf,
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl HomeRecords {
+    /// The records of the registered project `project_id`; `None` without a HOME or when the
+    /// project's folder does not exist there (only registration makes it).
+    pub fn of(project_id: &str) -> Option<HomeRecords> {
+        if !portable_id(project_id) {
+            return None;
+        }
+        let home_root = crate::layout::default_home_root()?;
+        let project = home_root.join("projects").join(project_id);
+        project.is_dir().then(|| HomeRecords {
+            dir: project.join("check-records"),
+            home_root,
+        })
+    }
+
+    fn latest(&self, check: &str, package: Option<&str>) -> PathBuf {
+        let key = format!("{check}\n{}", package.unwrap_or_default());
+        self.dir
+            .join("latest")
+            .join(format!("{}.json", &hex_digest(key.as_bytes())[..32]))
+    }
+
+    fn read(&self, path: &Path) -> Found {
+        if crate::layout::refuse_linked_home_path(&self.home_root, path).is_err() {
+            return Found::Damaged;
+        }
+        match std::fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(record) => Found::Record(Box::new(record)),
+                Err(_) => Found::Damaged,
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Nothing,
+            Err(_) => Found::Damaged,
+        }
+    }
+
+    /// Writes `bytes` to `path` through a temporary file beside it.
+    fn put(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let failed = |_| "check record not written".to_string();
+        let parent = path.parent().ok_or("check record not written")?;
+        crate::layout::refuse_linked_home_path(&self.home_root, path).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent).map_err(failed)?;
+        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::write(&tmp, bytes).map_err(failed)?;
+        std::fs::rename(&tmp, path).map_err(failed)
+    }
+}
+
+impl PassRecords for HomeRecords {
+    fn find(&self, fingerprint: &str) -> Found {
+        self.read(&self.dir.join(format!("{fingerprint}.json")))
+    }
+
+    fn newest(&self, check: &str, package: Option<&str>) -> Found {
+        self.read(&self.latest(check, package))
+    }
+
+    fn write(&self, record: &PassRecord, log: &Path) -> Result<(), String> {
+        let home = self.home_root.parent().ok_or("home root unavailable")?;
+        crate::home_write::check(home).map_err(String::from)?;
+        let kept = self
+            .dir
+            .join("logs")
+            .join(format!("{}.log", record.fingerprint));
+        self.put(&kept, &std::fs::read(log).unwrap_or_default())?;
+        let record = PassRecord {
+            log: kept.to_string_lossy().into_owned(),
+            ..record.clone()
+        };
+        let bytes = serde_json::to_vec_pretty(&record).map_err(|_| "encode failed")?;
+        self.put(
+            &self.latest(&record.check, record.package.as_deref()),
+            &bytes,
+        )?;
+        self.put(
+            &self.dir.join(format!("{}.json", record.fingerprint)),
+            &bytes,
+        )
+    }
+}
+
+/// What a run does with one instance, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Reused(Box<PassRecord>),
+    Run(String),
+}
+
+/// One instance of a declared check in one run.
+pub struct Planned {
+    pub check: String,
+    pub package: Option<String>,
+    /// The folder the command runs in, from the project root.
+    pub folder: String,
+    /// What this run starts: `command`, or `quick`.
+    pub command: String,
+    /// True when `command` is the check's `quick`, which leaves no record.
+    pub quick: bool,
+    pub decision: Decision,
+    evidence_never: bool,
+    declared: String,
+    reads: Reads,
+    inputs: Vec<(String, String, String)>,
+    fingerprint: String,
+    /// The exit of this run, once the instance ran.
+    exit: Option<i32>,
+}
+
+impl Planned {
+    /// The step label: `check:<id>`, or `check:<id>@<package>`.
+    pub fn label(&self) -> String {
+        match &self.package {
+            Some(p) => format!("check:{}@{p}", self.check),
+            None => format!("check:{}", self.check),
+        }
+    }
+}
+
+/// The declared checks of one run of a project with a contract.
+pub struct Session {
+    root: PathBuf,
+    head: String,
+    /// The folder of the run's own output, from the root; empty when it lies outside.
+    own: String,
+    opts: RunOpts,
+    store: Option<HomeRecords>,
+    tools: BTreeMap<String, String>,
+    /// The first tool whose version command failed.
+    unreadable_tool: Option<String>,
+    pub planned: Vec<Planned>,
+}
+
+/// The output of a tool's version command, `None` when it fails or prints nothing.
+fn tool_version(root: &Path, command: &str) -> Option<String> {
+    let out = Command::new(crate::program::resolve("sh"))
+        .args(["-c", command])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+impl Session {
+    /// The instances of `contract` at `head`, which the checkout at `root` is at, each with
+    /// what this run does with it.
+    pub fn open(
+        root: &Path,
+        head: &str,
+        own: &str,
+        project_id: &str,
+        contract: &Contract,
+        opts: RunOpts,
+    ) -> Result<Session, String> {
+        let tree = read_tree(root, head)?;
+        let mut tools = BTreeMap::new();
+        let mut unreadable_tool = None;
+        for tool in &contract.structure.tools {
+            match tool_version(root, &tool.version) {
+                Some(version) => {
+                    tools.insert(tool.id.clone(), version);
+                }
+                None => {
+                    unreadable_tool.get_or_insert_with(|| tool.id.clone());
+                }
+            }
+        }
+        let mut session = Session {
+            root: root.to_path_buf(),
+            head: head.to_string(),
+            own: own.to_string(),
+            opts,
+            store: HomeRecords::of(project_id),
+            tools,
+            unreadable_tool,
+            planned: Vec::new(),
+        };
+        let s = &contract.structure;
+        for check in &contract.checks {
+            if check.stage.unwrap_or_default() > opts.up_to {
+                continue;
+            }
+            let spread: Vec<Option<&Package>> = match (check.each, &check.inputs) {
+                (None, _) => vec![None],
+                (Some(Each::Package), None) => s.packages.iter().map(Some).collect(),
+                (Some(Each::Package), Some(inputs)) => s
+                    .packages
+                    .iter()
+                    .filter(|p| inputs.contains(&p.id))
+                    .map(Some)
+                    .collect(),
+            };
+            for package in spread {
+                let planned = session.instance(s, check, package, &tree)?;
+                session.planned.push(planned);
+            }
+        }
+        for i in 0..session.planned.len() {
+            session.decide(i);
+        }
+        Ok(session)
+    }
+
+    fn instance(
+        &self,
+        s: &Structure,
+        check: &DeclaredCheck,
+        package: Option<&Package>,
+        tree: &Tree,
+    ) -> Result<Planned, String> {
+        let reads = Reads::of(s, check, package);
+        let inputs: Vec<(String, String, String)> = tree
+            .iter()
+            .filter(|(path, _)| reads.holds(path))
+            .map(|(path, (mode, oid))| (path.clone(), mode.clone(), oid.clone()))
+            .collect();
+        let declared = serde_json::to_string(&(check, package)).map_err(|_| "encode failed")?;
+        let text = serde_json::to_vec(&(
+            "moai-check-1",
+            &declared,
+            &self.tools,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            &inputs,
+        ))
+        .map_err(|_| "encode failed")?;
+        let quick = self.opts.use_quick && check.quick.is_some();
+        Ok(Planned {
+            check: check.id.clone(),
+            package: package.map(|p| p.id.clone()),
+            folder: package.map_or(".", |p| trimmed(&p.path)).to_string(),
+            command: match (&check.quick, quick) {
+                (Some(q), true) => q.clone(),
+                _ => check.command.clone(),
+            },
+            quick,
+            decision: Decision::Run(String::new()),
+            evidence_never: check.evidence == Some(Evidence::Never),
+            declared,
+            reads,
+            inputs,
+            fingerprint: hex_digest(&text),
+            exit: None,
+        })
+    }
+
+    /// The first uncommitted path among the inputs of instance `i`.
+    fn dirty(&self, i: usize) -> Result<Option<String>, String> {
+        let reads = &self.planned[i].reads;
+        Ok(uncommitted(&self.root, &self.own)?
+            .into_iter()
+            .find(|p| reads.holds(p)))
+    }
+
+    /// Why no record answers for instance `i`, or the record that does (REQ-6, REQ-7).
+    fn lookup(&self, i: usize) -> Decision {
+        let p = &self.planned[i];
+        let run = |reason: &str| Decision::Run(reason.to_string());
+        if p.evidence_never {
+            return run("evidence never");
+        }
+        if let Some(tool) = &self.unreadable_tool {
+            return Decision::Run(format!("tool version unreadable: {tool}"));
+        }
+        match self.dirty(i) {
+            Ok(None) => {}
+            Ok(Some(path)) => return Decision::Run(format!("uncommitted input: {path}")),
+            Err(e) => return Decision::Run(e),
+        }
+        if !self.opts.read_records {
+            return run("this run reads no record");
+        }
+        let Some(store) = &self.store else {
+            return run("no record store: the project is not registered under HOME");
+        };
+        match store.find(&p.fingerprint) {
+            Found::Damaged => run("record unreadable"),
+            Found::Record(r) if r.fingerprint != p.fingerprint => run("record unreadable"),
+            Found::Record(r) if r.exit != 0 => run("the newest run failed"),
+            Found::Record(r) if !Path::new(&r.log).is_file() => run("the record's log is gone"),
+            Found::Record(r) => Decision::Reused(r),
+            Found::Nothing => match store.newest(&p.check, p.package.as_deref()) {
+                Found::Nothing => run("no record"),
+                Found::Damaged => run("record unreadable"),
+                Found::Record(last) => Decision::Run(self.difference(i, &last)),
+            },
+        }
+    }
+
+    /// What instance `i` holds that the run `last` did not.
+    fn difference(&self, i: usize, last: &PassRecord) -> String {
+        let p = &self.planned[i];
+        if let Some(id) = self
+            .tools
+            .iter()
+            .find(|(id, version)| last.tools.get(*id) != Some(*version))
+            .map(|(id, _)| id)
+        {
+            return format!("tool {id} changed");
+        }
+        let now: BTreeSet<&(String, String, String)> = p.inputs.iter().collect();
+        let then: BTreeSet<&(String, String, String)> = last.inputs.iter().collect();
+        match now.symmetric_difference(&then).map(|(path, ..)| path).min() {
+            Some(path) => format!("changed: {path}"),
+            None => "the check's declaration changed".to_string(),
+        }
+    }
+
+    fn decide(&mut self, i: usize) {
+        self.planned[i].decision = self.lookup(i);
+    }
+
+    /// Asks the records again just before instance `i` would start: another run may have
+    /// passed it while this one waited for its work slot (REQ-6). True when it has to run.
+    pub fn recheck(&mut self, i: usize) -> bool {
+        self.decide(i);
+        matches!(self.planned[i].decision, Decision::Run(_))
+    }
+
+    /// Takes the end of instance `i`'s command. Only a run of `command` over committed inputs
+    /// that did not change under it is kept (REQ-10).
+    pub fn finished(&mut self, i: usize, exit: i32, secs: u64, log: &Path) -> Result<(), String> {
+        self.planned[i].exit = Some(exit);
+        let p = &self.planned[i];
+        let moved = git_bytes(&self.root, &["rev-parse", "HEAD"])?;
+        if p.quick
+            || p.evidence_never
+            || self.unreadable_tool.is_some()
+            || String::from_utf8_lossy(&moved).trim() != self.head
+            || self.dirty(i)?.is_some()
+        {
+            return Ok(());
+        }
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let record = PassRecord {
+            check: p.check.clone(),
+            package: p.package.clone(),
+            fingerprint: p.fingerprint.clone(),
+            head: self.head.clone(),
+            exit,
+            secs,
+            at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            log: String::new(),
+            command: p.declared.clone(),
+            tools: self.tools.clone(),
+            inputs: p.inputs.clone(),
+        };
+        store.write(&record, log)
+    }
+
+    /// `result.contract`: one entry per instance with `ran`, `reused`, `failed` or `not_run`.
+    pub fn answer(&self) -> Vec<Value> {
+        self.planned
+            .iter()
+            .map(|p| {
+                let mut entry = json!({"check": p.check});
+                if let Some(package) = &p.package {
+                    entry["package"] = json!(package);
+                }
+                match (&p.decision, p.exit) {
+                    (Decision::Reused(r), _) => {
+                        entry["outcome"] = json!("reused");
+                        entry["head"] = json!(r.head);
+                        entry["at"] = json!(r.at);
+                        entry["log"] = json!(r.log);
+                    }
+                    (Decision::Run(reason), exit) => {
+                        entry["outcome"] = json!(match exit {
+                            Some(0) => "ran",
+                            Some(_) => "failed",
+                            None => "not_run",
+                        });
+                        entry["reason"] = json!(reason);
+                    }
+                }
+                entry
+            })
+            .collect()
+    }
+}
+
+impl Session {
+    /// The instance whose step carries `label`.
+    pub fn index(&self, label: &str) -> Option<usize> {
+        self.planned.iter().position(|p| p.label() == label)
+    }
+
+    /// The instances this run starts, as the entries its check steps are built from: the id is
+    /// the step label without `check:`, and an instance of a package runs in its folder.
+    pub fn to_run(&self) -> Vec<CheckEntry> {
+        self.planned
+            .iter()
+            .filter(|p| matches!(p.decision, Decision::Run(_)))
+            .map(|p| CheckEntry {
+                id: p.label()["check:".len()..].to_string(),
+                command: if p.folder == "." {
+                    p.command.clone()
+                } else {
+                    // A newline, so a command that ends in a comment or `&` keeps its shape.
+                    format!(
+                        "cd -- '{}' || exit 125\n{}",
+                        p.folder.replace('\'', "'\\''"),
+                        p.command
+                    )
+                },
+            })
+            .collect()
+    }
 }

@@ -5278,6 +5278,15 @@ fn run_measured(
         .out
         .clone()
         .unwrap_or_else(|| target.join(format!("check-affected-{}", short(&facts.head))));
+    // SPEC-20261231-project-check-contract: in a project with a contract, the declared check
+    // steps of the plan are the instances no pass record answers for.
+    let mut contract = open_contract(dir, &facts.head, opts, delta.is_some(), &out)?;
+    if let Some(session) = &contract {
+        match &mut facts.stack {
+            Stack::Declared(checks) | Stack::RustAndDeclared(checks) => *checks = session.to_run(),
+            Stack::Rust | Stack::Undeclared(_) => {}
+        }
+    }
     // SPEC-20261221-docs-only-receipt-reuse REQ-2, REQ-3, REQ-12: a card check of a range that
     // changes only documents of the list, whose selection holds no test, scan or lint target,
     // stands on the card-set receipt of the range's base: it runs no step and writes the earlier
@@ -5700,7 +5709,22 @@ fn run_measured(
         } else {
             s
         };
+        // SPEC-20261231-project-check-contract REQ-6: a record may have appeared while this
+        // run waited for its slot; then no process starts.
+        let instance = contract
+            .as_ref()
+            .and_then(|c| c.index(&s.label))
+            .filter(|_| held.is_some());
+        let answered = match (contract.as_mut(), instance) {
+            (Some(session), Some(i)) => !session.recheck(i),
+            _ => false,
+        };
+        let instance_started = std::time::Instant::now();
         let code = match (&s.report, s.heavy, &held, refused) {
+            _ if answered => {
+                let _ = std::fs::write(&log, "reused: a pass of the same inputs is recorded\n");
+                0
+            }
             (Some(lines), _, _, _) => run_report(lines, &log),
             (None, true, Some(_), _) if stand_ins_refused => 1,
             (None, true, Some((h, slots)), _) => {
@@ -5778,6 +5802,13 @@ fn run_measured(
             _ if s.label == "fmt" && fmt_in_batches() => run_fmt_batched(dir, &log),
             _ => run_step(dir, s, &log, &[]),
         };
+        if let (Some(session), Some(i)) = (contract.as_mut(), instance.filter(|_| !answered)) {
+            let secs = instance_started.elapsed().as_secs();
+            // A record that cannot be written only costs the next run its reuse.
+            if let Err(why) = session.finished(i, code, secs, &log) {
+                eprintln!("check record: {why}");
+            }
+        }
         let mut words = vec![s.program.clone()];
         words.extend(s.args.iter().cloned());
         results.push((s.label.clone(), code));
@@ -5973,6 +6004,9 @@ fn run_measured(
         "writes": true,
     });
     card_fields(&chosen, &mut answer);
+    if let Some(session) = &contract {
+        answer["contract"] = serde_json::json!(session.answer());
+    }
     if let Some(stage) = &stage {
         answer["merged"] = stage.json();
     }
@@ -5988,6 +6022,45 @@ fn run_measured(
         answer["not_run"] = not_run_note(&facts.stack, &facts.detected);
     }
     Ok(answer)
+}
+
+/// The contract session of a run, for a project whose profile holds `structure`. Only a
+/// `--card` run reads pass records, and only `--card` and `--lane` use `quick` and stop at the
+/// change stage; every other run starts every declared check with `command`
+/// (SPEC-20261231-project-check-contract REQ-24, REQ-25). `delta` marks a caller's narrowed
+/// selection, which reads no record yet.
+fn open_contract(
+    dir: &Path,
+    head: &str,
+    opts: &RunOptions,
+    delta: bool,
+    out: &Path,
+) -> Result<Option<crate::check_contract::Session>> {
+    use crate::check_contract::{Contract, RunOpts, Session, Stage};
+    let Ok((profile, _)) = crate::profile::read_profile(dir) else {
+        return Ok(None);
+    };
+    let Some(contract) = Contract::from_profile(&profile) else {
+        return Ok(None);
+    };
+    let narrow = |read_records| RunOpts {
+        up_to: Stage::Change,
+        read_records,
+        use_quick: true,
+    };
+    let run = match opts.pick {
+        Pick::Card if !delta => narrow(true),
+        Pick::Lane if !delta => narrow(false),
+        _ => RunOpts::EVERY,
+    };
+    // The run's own output folder is no input of a check.
+    let root = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let own = out
+        .strip_prefix(&root)
+        .or_else(|_| out.strip_prefix(dir))
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    Session::open(dir, head, &own, &profile.project_id, &contract, run).map(Some)
 }
 
 /// What the summary line of a finished run is made of.
