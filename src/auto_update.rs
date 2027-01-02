@@ -13,8 +13,8 @@
 //!   key leaves it on; a key that is not a boolean counts as off, never as on; an absent
 //!   file leaves it on).
 //! - Local development builds (D-4, REQ-5): every non-release build's version ends in
-//!   `-dev` (`<head>.<yearweek>.<serial>-dev+<build>`, `headver::build_numbered`, the local build
-//!   counter included; the earlier `<head>.<yearweek>.<build>-dev` too), so a `-dev`
+//!   `-dev` (`<head>.<yearweek>.<serial>-dev.<build>`, `headver::build_numbered`, the local build
+//!   counter included; the earlier `-dev+<build>` and `<head>.<yearweek>.<build>-dev` too), so a `-dev`
 //!   running build never schedules a check, a `-dev` installed build is never updated, and
 //!   a check that sees a non-empty `MOAI_LOCAL_BUILD` in its environment downloads nothing
 //!   and changes nothing.
@@ -29,13 +29,13 @@
 //!   flow that publishes over HTTPS is quietly waited for until a TLS client or a plain
 //!   HTTP mirror exists; every failure stays quiet and retries in the next window (REQ-2).
 //! - Input guard (SPEC-20261207-auto-update-version-guard): a release is used only when its tag
-//!   version is `<head>.<yearweek>.<build>` with an optional `-dev` and its `+<build>`
+//!   version is `<head>.<yearweek>.<build>` with an optional `-dev` and its build number
 //!   ([`version_allowed`]) and
 //!   its asset URLs, like the base URL, are `https` or an `http` URL whose host is a loopback
 //!   name ([`url_allowed`], the seam the tests use); any other release is skipped before a
 //!   request. Signature verification is not part of it.
 //! - Channel (D-5): the installed binary's version decides — a version that carries a
-//!   pre-release suffix (any `-suffix` other than `dev`) follows the rc channel (newest
+//!   pre-release suffix (any `-suffix` other than a development mark) follows the rc channel (newest
 //!   release whose `prerelease` is true), every other version the release channel (newest
 //!   release whose `prerelease` is false). `Opts::channel_override` exists for a later
 //!   setting; nothing sets it today.
@@ -132,8 +132,8 @@ pub fn should_check(home: &Path) -> bool {
 
 /// The gate the running `moai` applies before it schedules a child (REQ-5): a development
 /// build of the running binary never schedules anything. Every non-release build ends in
-/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.<serial>-dev+
-/// <build>`, or the earlier `<head>.<yearweek>.<build>-dev`.
+/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.<serial>-dev.
+/// <build>`, or the earlier `-dev+<build>` and `<head>.<yearweek>.<build>-dev`.
 pub fn running_build_is_dev() -> bool {
     moai_cli::headver::is_dev(moai_cli::BUILD_VERSION)
 }
@@ -263,8 +263,13 @@ fn version_of_link_target(target: &Path) -> Option<String> {
 }
 
 /// The channel a version follows (D-5): a pre-release suffix that is not `dev` is rc
-/// (`-dev` is the development mark, whose builds are never checked).
+/// (`-dev` and `-dev.<build>` are development marks, whose builds are never checked).
 pub fn channel_of(version: &str) -> Channel {
+    // A development build of the `-dev.{build}` form carries its number in the pre-release
+    // part, so it is read by its shape before the suffix is looked at.
+    if moai_cli::headver::is_dev(version) {
+        return Channel::Release;
+    }
     let core = version.split('+').next().unwrap_or(version);
     match core.split_once('-') {
         Some((_, pre)) if pre != "dev" => Channel::Rc,
@@ -423,13 +428,13 @@ fn newest_of_channel(
 
 /// Whether a release tag's version may name an install folder and a link target
 /// (SPEC-20261207-auto-update-version-guard REQ-1): `<head>.<yearweek>.<build>` with an
-/// optional `-dev` (and, for the development form, its build number after `-dev`, `+<build>`,
-/// 1-9 digits, on a third number that is `0` or has no leading zero: that number is the next
-/// release number of the week, SPEC-20261208-headver-build-week REQ-12 and
-/// SPEC-20261212-dev-build-version REQ-12), digits only: head 1-4 digits, yearweek
-/// 4 digits whose week is 1-53, build 1-9 digits. Anything else — a path character, a space,
-/// another suffix, a `+` part on anything but `-dev`, the earlier `YYYY.M.P[-rc.N]` scheme — is
-/// refused, so a tag never reaches a path or a link target.
+/// optional `-dev`, `-dev.<build>` or the earlier `-dev+<build>`. A development build number is
+/// 1-9 digits (after `-dev.` without a leading zero, SPEC-20261212-dev-build-version REQ-16), on
+/// a third number that is `0` or has no leading zero: that number is the next release number of
+/// the week (SPEC-20261208-headver-build-week REQ-12). Digits only: head 1-4 digits, yearweek
+/// 4 digits whose week is 1-53, third number 1-9 digits. Anything else — a path character, a
+/// space, another suffix, a `+` part on anything but `-dev`, the earlier `YYYY.M.P[-rc.N]`
+/// scheme — is refused, so a tag never reaches a path or a link target.
 fn version_allowed(version: &str) -> bool {
     let digits = |s: &str, min: usize, max: usize| {
         (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
@@ -440,12 +445,19 @@ fn version_allowed(version: &str) -> bool {
             .next()
             .is_some_and(|third| third == "0" || !third.starts_with('0'))
     };
-    let core = match version.split_once('+') {
-        Some((numbers, plus)) => match numbers.strip_suffix("-dev") {
+    let core = match (version.split_once("-dev."), version.split_once('+')) {
+        (Some((numbers, build)), _) => {
+            let canonical = build == "0" || !build.starts_with('0');
+            if !(digits(build, 1, 9) && canonical && plain_third(numbers)) {
+                return false;
+            }
+            numbers
+        }
+        (None, Some((numbers, plus))) => match numbers.strip_suffix("-dev") {
             Some(core) if digits(plus, 1, 9) && plain_third(core) => core,
             _ => return false,
         },
-        None => version.strip_suffix("-dev").unwrap_or(version),
+        (None, None) => version.strip_suffix("-dev").unwrap_or(version),
     };
     let mut parts = core.split('.');
     let (Some(head), Some(yearweek), Some(build), None) =
@@ -1002,7 +1014,7 @@ fn read_line(pending: &mut Vec<u8>, mut stream: &TcpStream) -> Result<String, ()
 
 #[cfg(test)]
 mod guard_tests {
-    use super::{url_allowed, version_allowed};
+    use super::{channel_of, url_allowed, version_allowed, Channel};
 
     /// SPEC-20261207-auto-update-version-guard REQ-1: a version names an install folder only
     /// as `<head>.<yearweek>.<build>` with an optional `-dev`.
@@ -1020,10 +1032,31 @@ mod guard_tests {
             "4.2651.0-dev+1",
             "4.2650.5-dev+3",
             "4.2650.12-dev+0",
+            // SPEC-20261212-dev-build-version revision 2, REQ-12: the `.{build}` form.
+            "4.2653.0-dev.1",
+            "4.2653.0-dev.0",
+            "4.2650.5-dev.123456789",
             "0.2601.1",
             "9999.2653.999999999",
         ] {
             assert!(version_allowed(v), "{v:?} is a HeadVer version");
+        }
+    }
+
+    /// SPEC-20261212-dev-build-version revision 2, REQ-12: a development build of the `.{build}`
+    /// form is not read as a release candidate.
+    #[test]
+    fn a_dot_development_build_is_not_on_the_rc_channel() {
+        for v in [
+            "4.2653.0-dev.1",
+            "4.2653.0-dev+1",
+            "4.2650.12-dev",
+            "4.2701.0",
+        ] {
+            assert_eq!(channel_of(v), Channel::Release, "{v}");
+        }
+        for v in ["2026.11.0-rc.1", "4.2653.0-rc.1", "4.2653.0-devx.1"] {
+            assert_eq!(channel_of(v), Channel::Rc, "{v}");
         }
     }
 
@@ -1054,6 +1087,16 @@ mod guard_tests {
             "4.2650.0-dev+1/..",
             "4.2650.0-dev+ 1",
             "4.2650.0-dev+-1",
+            // REQ-16: after `-dev.` only 1 to 9 digits without a leading zero name a build.
+            "4.2653.0-dev.",
+            "4.2653.0-dev.01",
+            "4.2653.0-dev.x",
+            "4.2653.0-dev.1.2",
+            "4.2653.0-dev.1234567890",
+            "4.2653.0-dev.1+2",
+            "4.2653.00-dev.1",
+            "4.2653.0-dev.1/..",
+            "4.2653.0-devx.1",
             "4.2650.0-rc.1+1",
             "4.2650.0-DEV+1",
             "4.2650.0/..",

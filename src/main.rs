@@ -4204,17 +4204,16 @@ mod tests {
                 moai_cli::BUILD_VERSION
             ),
         }
-        // A development build is `<head>.<yearweek>.<serial>-dev+<build>`; its number after the
-        // `+` is the build number, and its third number is the `MOAI_DEV_SERIAL` of the build,
+        // A development build is `<head>.<yearweek>.<serial>-dev.<build>`; its number after
+        // `-dev.` is the build number, and its third number is the `MOAI_DEV_SERIAL` of the build,
         // 0 without one (SPEC-20261212-dev-build-version).
         let dev_serial = moai_cli::local_build::serial(option_env!("MOAI_DEV_SERIAL"))
             .unwrap()
             .unwrap_or(0);
-        let (numbers, plus) = match moai_cli::BUILD_VERSION.split_once('+') {
-            Some((numbers, plus)) => (numbers, Some(plus)),
+        let (numbers, build) = match moai_cli::BUILD_VERSION.split_once("-dev.") {
+            Some((numbers, build)) => (numbers, Some(build)),
             None => (moai_cli::BUILD_VERSION, None),
         };
-        let numbers = numbers.trim_end_matches("-dev");
         let parts: Vec<&str> = numbers.split('.').collect();
         assert_eq!(parts.len(), 3, "{}", moai_cli::BUILD_VERSION);
         assert_eq!(parts[0], head.to_string());
@@ -4222,7 +4221,7 @@ mod tests {
         match release {
             Some(version) => {
                 assert_eq!(parts[2], version.rsplit('.').next().unwrap());
-                assert_eq!(plus, None, "{}", moai_cli::BUILD_VERSION);
+                assert_eq!(build, None, "{}", moai_cli::BUILD_VERSION);
             }
             None => {
                 assert_eq!(
@@ -4232,7 +4231,7 @@ mod tests {
                     moai_cli::BUILD_VERSION
                 );
                 assert_eq!(
-                    plus,
+                    build,
                     Some(local.or(ci).unwrap_or(0).to_string().as_str()),
                     "{}",
                     moai_cli::BUILD_VERSION

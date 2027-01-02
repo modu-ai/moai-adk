@@ -228,7 +228,7 @@ fn three_runs_hand_out_one_two_three_and_record_them() {
         let version = r["version"].as_str().unwrap();
         assert_eq!(
             version,
-            format!("4.{}.0-dev+{want}", this_week()),
+            format!("4.{}.0-dev.{want}", this_week()),
             "no tag yet: the serial is 0"
         );
         assert_eq!(r["recorded"], json!(true), "{r}");
@@ -260,7 +260,7 @@ fn the_first_number_starts_above_the_highest_installed_build_of_its_version() {
     assert_eq!(build(&w.run("next")), 61);
     assert_eq!(build(&w.run("next")), 62);
     // An installed folder that appears later raises the floor, and a number never goes back.
-    w.install(&format!("4.{yw}.0-dev+70"));
+    w.install(&format!("4.{yw}.0-dev.70"));
     assert_eq!(build(&w.run("next")), 71);
 }
 
@@ -285,7 +285,7 @@ fn the_serial_is_one_above_the_highest_release_tag_of_the_week() {
     w.release(0);
     let r = result(&w.run("next"));
     assert_eq!(r["serial"], json!(1), "{r}");
-    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+1")), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev.1")), "{r}");
     assert_eq!(
         env_without_clock(&r),
         "MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=1",
@@ -294,7 +294,7 @@ fn the_serial_is_one_above_the_highest_release_tag_of_the_week() {
     w.release(2);
     let r = result(&w.run("next"));
     assert_eq!(r["serial"], json!(3), "{r}");
-    assert_eq!(r["version"], json!(format!("4.{yw}.3-dev+1")), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.3-dev.1")), "{r}");
 }
 
 /// Only the tags of the same head and week count.
@@ -326,7 +326,7 @@ fn the_build_number_restarts_at_one_when_the_serial_changes() {
     let r = result(&w.run("next"));
     assert_eq!(r["build"], json!(1), "{r}");
     assert_eq!(r["serial"], json!(2), "{r}");
-    assert_eq!(r["version"], json!(format!("4.{yw}.2-dev+1")), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.2-dev.1")), "{r}");
     assert_eq!(build(&w.run("next")), 2);
     let log = w.log();
     let rows: Vec<(String, String)> = log
@@ -363,7 +363,7 @@ fn the_build_number_restarts_at_one_in_a_new_week() {
         moai_cli::build_number::next_at(&w.project, w.home.path(), None, 1_799_064_000).unwrap();
     assert_eq!(r["build"], json!(1), "{r}");
     assert_eq!(r["serial"], json!(0), "{r}");
-    assert_eq!(r["version"], json!("4.2701.0-dev+1"), "{r}");
+    assert_eq!(r["version"], json!("4.2701.0-dev.1"), "{r}");
     assert_eq!(
         r["env"],
         json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=0 SOURCE_DATE_EPOCH=1799064000"),
@@ -382,7 +382,7 @@ fn the_env_names_the_clock_so_a_later_build_keeps_the_week_of_its_serial() {
     let w = world();
     let last_second = 1_799_020_799_i64;
     let r = moai_cli::build_number::next_at(&w.project, w.home.path(), None, last_second).unwrap();
-    assert_eq!(r["version"], json!("4.2653.0-dev+1"), "{r}");
+    assert_eq!(r["version"], json!("4.2653.0-dev.1"), "{r}");
     assert_eq!(
         r["env"],
         json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=0 SOURCE_DATE_EPOCH=1799020799"),
@@ -550,7 +550,7 @@ fn show_answers_the_version_and_the_serial_and_writes_nothing() {
     let r = result(&w.run("show"));
     assert_eq!(r["serial"], json!(1), "{r}");
     assert_eq!(r["next"], json!(1), "{r}");
-    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+1")), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev.1")), "{r}");
     assert_eq!(r["last"], Value::Null, "{r}");
     assert_home_unchanged(&w, &before, "show changed the HOME");
     assert_eq!(build(&w.run("next")), 1);
@@ -558,7 +558,7 @@ fn show_answers_the_version_and_the_serial_and_writes_nothing() {
     let r = result(&w.run("show"));
     assert_eq!(r["last"]["build"], json!(2), "{r}");
     assert_eq!(r["next"], json!(3), "{r}");
-    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+3")), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev.3")), "{r}");
 }
 
 #[test]

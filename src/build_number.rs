@@ -15,9 +15,10 @@
 //! build number counts from 1 for each version. The next number of a version is one above the
 //! larger of two things: the last number recorded for that version and the highest build number
 //! of an installed version folder of that version (`<home>/.moai/versions/<head>.<yearweek>.
-//! <serial>-dev+<build>`, or the earlier `<head>.<yearweek>.<build>-dev`, read as serial 0). A
-//! record whose numbers do not strictly increase within a version, or that does not end in a line
-//! break, is refused and left as it is. When the remote tags cannot be read, nothing is recorded
+//! <serial>-dev.<build>`, the earlier `-dev+<build>`, or `<head>.<yearweek>.<build>-dev`, read as
+//! serial 0). A record whose numbers do not strictly increase within a version, or that does not
+//! end in a line break, is refused and left as it is.
+//! When the remote tags cannot be read, nothing is recorded
 //! and no number is given. The folder of the record is created by project registration and
 //! never by this module; a link in its path is refused.
 
@@ -160,9 +161,10 @@ pub fn last_of(entries: &[Entry], version: Option<Version>) -> Option<u32> {
 }
 
 /// The highest build number among the folder names of this `version` (SPEC-20261212-dev-build-
-/// version): the development form `<head>.<yearweek>.<serial>-dev+<build>`, and the earlier form
-/// `<head>.<yearweek>.<build>-dev`, whose own third number is read as 0 like the comparison does
-/// (SPEC-20261208-headver-build-week REQ-9); 0 when none. A release folder, a name of another
+/// version): the development form `<head>.<yearweek>.<serial>-dev.<build>`, the earlier
+/// `-dev+<build>`, and the earliest form `<head>.<yearweek>.<build>-dev`, whose own third number
+/// is read as 0 like the comparison does (SPEC-20261208-headver-build-week REQ-9); 0 when
+/// none. A release folder, a name of another
 /// version and anything else in the list is ignored.
 pub fn installed_floor<'a>(version: Version, names: impl IntoIterator<Item = &'a str>) -> u32 {
     names
@@ -173,19 +175,19 @@ pub fn installed_floor<'a>(version: Version, names: impl IntoIterator<Item = &'a
                     && s.bytes().all(|b| b.is_ascii_digit())
                     && (s == "0" || !s.starts_with('0'))
             };
-            // The folder of a development build is `<numbers>-dev+<build>` or `<numbers>-dev`;
-            // every other shape is no development build of this counter.
+            // The folder of a development build is `<numbers>-dev.<build>`, `<numbers>-dev+<build>`
+            // or `<numbers>-dev`; every other shape is no development build of this counter.
             let (numbers, build) = match name.split_once("-dev") {
                 Some((numbers, "")) => (numbers, None),
-                Some((numbers, plus)) => {
-                    let build = plus.strip_prefix('+').filter(|b| plain(b))?;
+                Some((numbers, mark)) => {
+                    let build = mark.strip_prefix(['.', '+']).filter(|b| plain(b))?;
                     (numbers, Some(build))
                 }
                 None => return None,
             };
             let found = Version::parse(numbers)?;
             match build {
-                // The new form: the build number follows the `+`, the serial is the third number.
+                // The build number follows `.` or `+`, the serial is the third number.
                 Some(build) => (found == version).then(|| build.parse::<u32>().ok())?,
                 // The earlier form: the third number is the build number and the serial is 0.
                 None => {
@@ -720,6 +722,33 @@ mod tests {
         assert_eq!(installed_floor(version(4, 2651, 1), names), 99);
         assert_eq!(installed_floor(version(4, 2650, 3), names), 0);
         assert_eq!(installed_floor(version(4, 2650, 1), []), 0);
+    }
+
+    /// SPEC-20261212-dev-build-version revision 2, REQ-5: the folders of all three development
+    /// forms set the floor, and a malformed `.{build}` part counts for nothing.
+    #[test]
+    fn the_floor_reads_the_dot_form_beside_the_earlier_ones() {
+        let names = [
+            "4.2650.1-dev.41",
+            "4.2650.1-dev+40",
+            "4.2650.1-dev.041",
+            "4.2650.1-dev.x",
+            "4.2650.1-dev.",
+            "4.2650.1-dev.4294967296",
+            "4.2650.1-dev.1.2",
+            "4.2650.1-devx.90",
+            "4.2650.2-dev.77",
+        ];
+        assert_eq!(installed_floor(version(4, 2650, 1), names), 41);
+        assert_eq!(installed_floor(version(4, 2650, 2), names), 77);
+        assert_eq!(
+            installed_floor(version(4, 2653, 0), ["4.2653.0-dev+1", "4.2653.0-dev.2"]),
+            2
+        );
+        assert_eq!(
+            installed_floor(version(4, 2653, 0), ["4.2653.0-dev.1", "4.2653.5-dev"]),
+            5
+        );
     }
 
     /// The earlier form `<head>.<yearweek>.<build>-dev` is a build of serial 0 of its week.
