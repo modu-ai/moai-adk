@@ -4387,6 +4387,8 @@
         }
       ],
       "test_targets": [
+        "check_affected_selection",
+        "check_affected_selection_replay",
         "check_affected_test_phases",
         "manifest_merge_driver_cli",
         "release_ci_v4",

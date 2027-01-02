@@ -32,7 +32,7 @@ const PROFILE: &[u8] = b"{\"schema_version\": 1, \"project_id\": \"demo\", \"pur
 /// `notes/poison.md`.
 pub(crate) const CHECK: &str ="#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\nif [ -e notes/poison.md ]; then exit 3; fi\nexit 0\n";
 /// The words of a card-set run on a summary line.
-const CARD_PART: &str = " selection=card card_rule=3";
+const CARD_PART: &str = " selection=card card_rule=4";
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let mut all = vec![
@@ -3252,7 +3252,7 @@ fn receipt_a_receipt_that_does_not_qualify_leaves_the_check_to_run() {
             w.receipt(&c[0].1, &World::summary(&c[0].1, &w.c0, ""));
             w.receipt(
                 &c[1].1,
-                &World::summary(&c[1].1, &c[0].1, " selection=card card_rule=3"),
+                &World::summary(&c[1].1, &c[0].1, " selection=card card_rule=4"),
             );
         }),
         ("another base", |w, c| {
@@ -4286,11 +4286,11 @@ fn ac1_receipts_covering_the_join_run_nothing_and_the_answer_counts_it() {
     // A card receipt at each head: the summary names the range the card set ran.
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=3"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=4"),
     );
     w.receipt(
         &cards[1].1,
-        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=3"),
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=4"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4325,11 +4325,11 @@ fn ac2_two_heads_on_one_file_run_its_target_again() {
     let cards = w.test_stack(true);
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=3"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=4"),
     );
     w.receipt(
         &cards[1].1,
-        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=3"),
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=4"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4360,11 +4360,11 @@ fn ac7_a_delta_run_claims_no_scan_coverage() {
     let cards = w.test_stack(true);
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=3"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=4"),
     );
     w.receipt(
         &cards[1].1,
-        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=3"),
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=4"),
     );
     w.fake_cargo();
     w.slots(2);
@@ -4387,7 +4387,7 @@ fn ac4_a_head_without_a_receipt_runs_its_targets() {
     // Only the first head has a receipt; the second's targets are uncovered.
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=3"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=4"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4474,11 +4474,11 @@ fn ac6_a_non_rust_project_follows_the_same_rule_and_the_period_drives_it() {
     w.pass(&cards[1], &h2);
     w.receipt(
         &h1,
-        &World::summary(&h1, &w.c0, " selection=card card_rule=3"),
+        &World::summary(&h1, &w.c0, " selection=card card_rule=4"),
     );
     w.receipt(
         &h2,
-        &World::summary(&h2, &h1, " selection=card card_rule=3"),
+        &World::summary(&h2, &h1, " selection=card card_rule=4"),
     );
     let pairs: Vec<(String, String)> = vec![(cards[0].clone(), h1), (cards[1].clone(), h2)];
     let r = w.batch_wide(&pairs);
@@ -4846,7 +4846,7 @@ fn ac8_an_unqualified_head_forces_its_own_targets() {
     // second head's own change selects too.
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=3"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=4"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4891,7 +4891,7 @@ fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
     w.pass(&c2, &h2);
     w.receipt(
         &h2,
-        &World::summary(&h2, &w.c0, " selection=card card_rule=3"),
+        &World::summary(&h2, &w.c0, " selection=card card_rule=4"),
     );
     let c3 = w.review_card("apps/3/");
     let h3 = put_on(
@@ -4904,7 +4904,7 @@ fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
     w.pass(&c3, &h3);
     w.receipt(
         &h3,
-        &World::summary(&h3, &h2, " selection=card card_rule=3"),
+        &World::summary(&h3, &h2, " selection=card card_rule=4"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);

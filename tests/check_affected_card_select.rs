@@ -244,6 +244,198 @@ fn card_set_takes_the_card_links_rows_and_the_other_picks_do_not() {
     }
 }
 
+/// [`SCANS`] plus a `reads-` scan of three readers whose rule files also hold every kind of path
+/// that must keep the whole scan, and those files.
+fn reads_base(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, String)> {
+    const READS: &str = r#",{"id":"reads-zz","always":true,
+      "test_targets":["zz_reader_a","zz_reader_b","zz_reader_c"],
+      "scope":[{"prefix":"data/zz.txt"},{"prefix":"tests/zz_scoped.rs"}],
+      "rules":["tests/zz_reader_a.rs","tests/zz_reader_b.rs","tests/zz_reader_c.rs","docs/zz.md",
+        "tests/common/zz_help.rs","tests/fixtures/zz/data.rs","tests/zz_area/main.rs",
+        "tests/zz_area/zz_mod.rs"]},
+      {"id":"zz-other","test_targets":["zz_other_reader"],"rules":["tests/zz_reader_a.rs"]},
+      {"id":"reads-scoped","test_targets":["zz_scope_reader"],
+      "scope":[{"prefix":"tests/zz_reader_a.rs"}],"rules":[]}]}"#;
+    let table = format!("{}{READS}", SCANS.strip_suffix("]}").unwrap());
+    let mut files = vec![("tools/repo_scans.json", table)];
+    for (path, text) in [
+        ("tests/zz_reader_a.rs", "fn main() {}\n"),
+        ("tests/zz_reader_b.rs", "fn main() {}\n"),
+        ("tests/zz_reader_c.rs", "fn main() {}\n"),
+        ("docs/zz.md", "a\n"),
+        ("data/zz.txt", "a\n"),
+        ("tests/zz_scoped.rs", "fn main() {}\n"),
+        ("tests/zz_other_reader.rs", "fn main() {}\n"),
+        ("tests/zz_scope_reader.rs", "fn main() {}\n"),
+        ("tests/common/zz_help.rs", "// a\n"),
+        ("tests/fixtures/zz/data.rs", "// a\n"),
+        (
+            "tests/zz_area/main.rs",
+            "mod zz_mod;\nmod zz_user;\nfn main() {}\n",
+        ),
+        ("tests/zz_area/zz_mod.rs", "pub fn go() {}\n"),
+        ("tests/zz_area/zz_user.rs", "// a\n"),
+    ]
+    .into_iter()
+    .chain(extra.iter().copied())
+    {
+        files.retain(|(p, _)| *p != path);
+        files.push((path, text.to_string()));
+    }
+    files
+}
+
+/// SPEC-20270101-ci-scan-selection REQ-1, REQ-7: when every path that hits a `reads-` scan is one
+/// of its test target files, the card set takes the changed tests and not the other readers; the
+/// lane and bare sets keep the whole scan.
+#[test]
+fn card_set_takes_only_the_changed_readers_of_a_reads_scan() {
+    let base = reads_base(&[]);
+    let base = borrowed(&base);
+    let one = Fixture::with(
+        &base,
+        &[("tests/zz_reader_a.rs", "fn main() { /* b */ }\n")],
+    );
+    let got = card_rust(&one);
+    assert!(got.contains("zz_reader_a"), "{got:?}");
+    assert!(!got.contains("zz_reader_b"), "{got:?}");
+    assert!(!got.contains("zz_reader_c"), "{got:?}");
+    // An entry that is no `reads-` scan keeps its targets, and so does a `reads-` scan that
+    // reads the changed test through its scope.
+    assert!(got.contains("zz_other_reader"), "{got:?}");
+    assert!(got.contains("zz_scope_reader"), "{got:?}");
+    for pick in [&["--list"][..], &["--list", "--lane"][..]] {
+        let (ok, r) = affected(&one, pick, None);
+        assert!(ok, "{r}");
+        let all = names(&r["rust_targets"]);
+        assert!(all.contains(&"zz_reader_b".to_string()), "{pick:?} {all:?}");
+    }
+    let two = card_rust(&Fixture::with(
+        &base,
+        &[
+            ("tests/zz_reader_a.rs", "fn main() { /* b */ }\n"),
+            ("tests/zz_reader_b.rs", "fn main() { /* b */ }\n"),
+        ],
+    ));
+    assert!(two.contains("zz_reader_a"), "{two:?}");
+    assert!(two.contains("zz_reader_b"), "{two:?}");
+    assert!(!two.contains("zz_reader_c"), "{two:?}");
+    // A scope path outside `tests/` is no hit of the card pick, so it does not keep the scan.
+    let beside = card_rust(&Fixture::with(
+        &base,
+        &[
+            ("tests/zz_reader_a.rs", "fn main() { /* b */ }\n"),
+            ("data/zz.txt", "b\n"),
+        ],
+    ));
+    assert!(!beside.contains("zz_reader_c"), "{beside:?}");
+    let module = card_rust(&Fixture::with(
+        &base,
+        &[("tests/zz_area/zz_mod.rs", "pub fn go() { }\n")],
+    ));
+    assert!(module.contains("zz_mod"), "{module:?}");
+    assert!(!module.contains("zz_reader_c"), "{module:?}");
+}
+
+/// SPEC-20270101-ci-scan-selection REQ-2: any other hitting path keeps the whole `reads-` scan: a
+/// rule file that is no test, a scope hit, a shared helper or fixture, an area's `main.rs`, and a
+/// test file that another test compiles or reads as its own source.
+#[test]
+fn card_set_keeps_the_whole_reads_scan_for_any_other_hit() {
+    let a = ("tests/zz_reader_a.rs", "fn main() { /* b */ }\n");
+    let module = ("tests/zz_area/zz_mod.rs", "pub fn go() { }\n");
+    type Files = &'static [(&'static str, &'static str)];
+    type Changed<'a> = &'a [(&'a str, &'a str)];
+    let cases: &[(&str, Files, Changed)] = &[
+        ("rule file", &[], &[a, ("docs/zz.md", "b\n")]),
+        (
+            "scope",
+            &[],
+            &[a, ("tests/zz_scoped.rs", "fn main() { /* b */ }\n")],
+        ),
+        ("common", &[], &[a, ("tests/common/zz_help.rs", "// b\n")]),
+        (
+            "fixtures",
+            &[],
+            &[a, ("tests/fixtures/zz/data.rs", "// b\n")],
+        ),
+        (
+            "area main",
+            &[],
+            &[(
+                "tests/zz_area/main.rs",
+                "mod zz_mod;\nmod zz_user;\nfn main() { }\n",
+            )],
+        ),
+        (
+            "path attribute",
+            &[(
+                "tests/zz_loader.rs",
+                "#[path = \"zz_reader_a.rs\"]\nmod a;\nfn main() {}\n",
+            )],
+            &[a],
+        ),
+        (
+            "mod line",
+            &[("tests/zz_loader.rs", "mod zz_reader_a;\nfn main() {}\n")],
+            &[a],
+        ),
+        (
+            "include_str",
+            &[(
+                "tests/zz_loader.rs",
+                "const S: &str = include_str!(\"zz_reader_a.rs\");\nfn main() {}\n",
+            )],
+            &[a],
+        ),
+        (
+            "sibling path",
+            &[("tests/zz_area/zz_user.rs", "use crate::zz_mod::go;\n")],
+            &[module],
+        ),
+        (
+            "sibling group",
+            &[("tests/zz_area/zz_user.rs", "use crate::{zz_mod};\n")],
+            &[module],
+        ),
+        (
+            "sibling super",
+            &[("tests/zz_area/zz_user.rs", "use super::{zz_mod};\n")],
+            &[module],
+        ),
+        (
+            "sibling after a glob",
+            &[(
+                "tests/zz_area/zz_user.rs",
+                "use super::*;\nfn f() { zz_mod::go(); }\n",
+            )],
+            &[module],
+        ),
+        (
+            "path from another folder",
+            &[(
+                "tests/zz_area/zz_user.rs",
+                "#[path = \"../zz_reader_a.rs\"]\nmod a;\n",
+            )],
+            &[a],
+        ),
+    ];
+    for (case, extra, changed) in cases {
+        let base = reads_base(extra);
+        let got = card_rust(&Fixture::with(&borrowed(&base), changed));
+        assert!(got.contains("zz_reader_c"), "{case}: {got:?}");
+    }
+    // A deleted reader is no test of the head: the whole scan runs.
+    let base = reads_base(&[]);
+    let mut fx = Fixture::with(&borrowed(&base), &[("docs/other.md", "x\n")]);
+    fx.base = fx.head.clone();
+    git_ok(fx.root(), &["rm", "-q", "tests/zz_reader_a.rs"]);
+    git_ok(fx.root(), &["commit", "-q", "-m", "delete"]);
+    fx.head = git(fx.root(), &["rev-parse", "HEAD"]).trim().to_string();
+    let got = card_rust(&fx);
+    assert!(got.contains("zz_reader_c"), "deleted: {got:?}");
+}
+
 /// A `card_links` list this reader cannot read is no empty list: the full set runs.
 #[test]
 fn card_set_falls_back_when_the_card_links_cannot_be_read() {

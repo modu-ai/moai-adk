@@ -48,12 +48,13 @@ enum Action {
     /// order: `check-affected`, base, head, targets, scans, `selection=lane` (only a `--lane` run
     /// writes it: its `summary.txt` is no check result for a READY or REPAIRED note, a bare run is),
     /// `selection=card` (only a `--card` run that narrowed writes it; its `summary.txt` is a
-    /// check result for a READY or REPAIRED note, and a `--card` run that fell back to the full set
+    /// check result for a READY or REPAIRED note; a `--card` run falls back to the full set only
+    /// when it lacks a table it needs, a missing area table or an unreadable scan table, and then
     /// writes the bare line) followed by `card_by=<reasons>` (the sorted `area:<name>`,
     /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`) and,
     /// when the range holds a path the card set cannot narrow, `card_deferred=<reason>` (dependencies,
     /// build-settings, common-settings, ledger-storage, permission or audit-floor: the landing's
-    /// wide check covers it), then `card_rule=3` (the card selection rule of the run: the landing
+    /// wide check covers it), then `card_rule=4` (the card selection rule of the run: the landing
     /// batch counts the cover of a card result only when it carries this word),
     /// `test-threads=<n>` (the cap the
     /// `test` step ran with), the exit status of each step in the order they ran, then
