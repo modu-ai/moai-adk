@@ -491,3 +491,187 @@ fn ci_plan_without_each_plans_the_same_files_as_before() {
     assert!(!plain.is_empty());
     assert_eq!(plain, staged);
 }
+
+fn reference_structure() -> Value {
+    json!({
+        "layout": "monorepo",
+        "packages": [
+            {"id": "web", "path": "apps/web", "kind": "app"},
+            {"id": "admin", "path": "apps/admin", "kind": "app"},
+            {"id": "ui", "path": "packages/ui", "kind": "package"}
+        ],
+        "no_effect": ["docs/**", "apps/docs/**"]
+    })
+}
+
+fn web_check(log: &str) -> Value {
+    json!([{"id": "e", "command": fake("e", log), "inputs": ["web"]}])
+}
+
+/// A fixture with one check over `web`, whose pass over `files` on top of the node files is
+/// recorded.
+fn referencing(files: &[(&str, &str)]) -> Fixture {
+    let mut all = NODE_FILES.to_vec();
+    all.extend_from_slice(files);
+    let fixture = Fixture::new(reference_structure(), web_check, &all);
+    assert_eq!(fixture.calls(), ["e "]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    fixture
+}
+
+/// Changes `target` and asserts that the check runs again and names `reference`.
+fn reached(fixture: &Fixture, target: &str, reference: &str) {
+    fixture.change(&[(target, "changed\n")]);
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, ["e "], "{target}: {result}");
+    let named = entry(&result, "e", None)["references"].to_string();
+    assert!(named.contains(reference), "{target}: {named}");
+}
+
+/// AC-16: an undeclared `../` reference into another package, to a folder and to a `no_effect`
+/// file makes a change of the target run the check and names `file:line`.
+#[test]
+#[cfg(unix)]
+fn references_reach_a_package_a_folder_and_a_no_effect_file() {
+    let file = referencing(&[("apps/web/a.ts", "// x\nimport '../admin/index.ts';\n")]);
+    // A sibling of the named file: the whole owning package is an input.
+    reached(&file, "apps/admin/other.ts", "apps/web/a.ts:2");
+
+    let folder = referencing(&[(
+        "apps/web/a.json",
+        "{\"include\": [\"../../packages/ui/\"]}\n",
+    )]);
+    reached(&folder, "packages/ui/index.ts", "apps/web/a.json:1");
+
+    let quiet = referencing(&[("apps/web/a.sh", "cat ../../docs/guide.md\n")]);
+    reached(&quiet, "docs/guide.md", "apps/web/a.sh:1");
+}
+
+/// AC-16: a reference that resolves only from the package folder, one through a symbolic link
+/// and one behind a second reference are followed.
+#[test]
+#[cfg(unix)]
+fn references_follow_the_package_folder_a_link_and_a_second_reference() {
+    let package = referencing(&[(
+        "apps/web/src/deep/c.json",
+        "{\"path\": \"../admin/index.ts\"}\n",
+    )]);
+    reached(
+        &package,
+        "apps/admin/index.ts",
+        "apps/web/src/deep/c.json:1",
+    );
+
+    let second = referencing(&[
+        ("apps/web/a.ts", "import '../admin/index.ts';\n"),
+        ("apps/admin/b.ts", "import '../../packages/ui/index.ts';\n"),
+    ]);
+    reached(&second, "packages/ui/index.ts", "apps/admin/b.ts:1");
+
+    let mut link = referencing(&[]);
+    std::os::unix::fs::symlink(
+        "../../docs/guide.md",
+        link.repo.path().join("apps/web/guide"),
+    )
+    .unwrap();
+    link.commit("link");
+    link.base = link.head();
+    assert_eq!(link.calls(), ["e "]);
+    reached(&link, "docs/guide.md", "apps/web/guide:1");
+}
+
+/// AC-16: the same bytes at two places add each place's own target, and a reference to no
+/// tracked path adds nothing.
+#[test]
+#[cfg(unix)]
+fn references_resolve_from_their_own_place_and_skip_untracked_paths() {
+    let line = "cat ../../docs/one.md\n";
+    let twice = referencing(&[
+        ("apps/web/r.sh", line),
+        ("apps/web/sub/r.sh", line),
+        ("docs/one.md", "a\n"),
+        ("apps/docs/one.md", "a\n"),
+    ]);
+    reached(&twice, "apps/docs/one.md", "apps/web/sub/r.sh:1");
+
+    let nothing = referencing(&[("apps/web/a.ts", "import '../admin/nothing.ts';\n")]);
+    nothing.change(&[("apps/admin/index.ts", "changed\n")]);
+    assert_eq!(nothing.calls(), Vec::<String>::new());
+}
+
+/// AC-16: a reference added after the first run is found on the next one.
+#[test]
+#[cfg(unix)]
+fn references_added_later_are_found() {
+    let fixture = referencing(&[]);
+    fixture.change(&[("apps/web/a.ts", "import '../admin/index.ts';\n")]);
+    assert_eq!(fixture.calls(), ["e "]);
+    reached(&fixture, "apps/admin/index.ts", "apps/web/a.ts:1");
+}
+
+/// AC-16: a package at the repository root owns no referenced path, so a reference to a
+/// `no_effect` root file adds that file alone.
+#[test]
+#[cfg(unix)]
+fn references_to_a_root_file_do_not_pull_in_the_root_package() {
+    let mut structure = reference_structure();
+    structure["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "root", "path": ".", "kind": "package"}));
+    structure["no_effect"] = json!(["*.md"]);
+    let mut all = NODE_FILES.to_vec();
+    all.push(("apps/web/a.sh", "cat ../../NOTES.md\n"));
+    all.push(("NOTES.md", "a\n"));
+    let fixture = Fixture::new(structure, web_check, &all);
+    assert_eq!(fixture.calls(), ["e "]);
+    fixture.change(&[("apps/admin/index.ts", "changed\n")]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    reached(&fixture, "NOTES.md", "apps/web/a.sh:1");
+}
+
+/// AC-16, REQ-20: a link that leaves the repository and a file whose object is absent run the
+/// check every time, are named and leave no pass.
+#[test]
+#[cfg(unix)]
+fn references_that_cannot_be_read_run_the_check_and_keep_no_pass() {
+    let mut link = referencing(&[]);
+    let outside = link.side.path().join("tool-version");
+    std::os::unix::fs::symlink(outside, link.repo.path().join("apps/web/out")).unwrap();
+    link.commit("link");
+    link.base = link.head();
+    for _ in 0..2 {
+        let (result, calls) = link.run();
+        assert_eq!(calls, ["e "]);
+        let reason = entry(&result, "e", None)["reason"].to_string();
+        assert!(reason.contains("apps/web/out"), "{reason}");
+    }
+
+    let gone = referencing(&[]);
+    let root = gone.repo.path();
+    let absent = "1111111111111111111111111111111111111111";
+    git_ok(
+        root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{absent},apps/web/gone"),
+        ],
+    );
+    // The index names a file no folder holds; the run must not read that as an edit.
+    git_ok(root, &["update-index", "--skip-worktree", "apps/web/gone"]);
+    let tree = git(root, &["write-tree", "--missing-ok"]);
+    let head = gone.head();
+    let commit = git(
+        root,
+        &["commit-tree", tree.trim(), "-p", &head, "-m", "gone"],
+    );
+    git_ok(root, &["update-ref", "HEAD", commit.trim()]);
+    for _ in 0..2 {
+        let (result, calls) = gone.run();
+        assert_eq!(calls, ["e "]);
+        let reason = entry(&result, "e", None)["reason"].to_string();
+        assert!(reason.contains("apps/web/gone"), "{reason}");
+    }
+}
