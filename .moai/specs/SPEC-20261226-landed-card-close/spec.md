@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261226-landed-card-close
 title: "랜딩한 review 카드의 분리와 보류된 기준의 사용자 결정 철회"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-26
 branch: spec/card-close-gaps-20270102
+approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더 채팅", digest: "sha256:d846ff6cf7b4e96256369134638366fc2287bcd9dc5d0680a786b53a528ff715"}
 ---
 
 # 랜딩한 review 카드의 분리와 보류된 기준의 사용자 결정 철회
