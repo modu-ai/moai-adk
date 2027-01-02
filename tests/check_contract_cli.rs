@@ -1,0 +1,461 @@
+//! What the check engine does with a project's check contract
+//! (SPEC-20261231-project-check-contract), driven in temporary folders. The declared commands
+//! are fakes that write one line each to a log outside the repository, so what ran is counted by
+//! that log and no language toolchain is used. Each fixture has its own HOME, where the pass
+//! records stay from one run to the next, and its own slot folder.
+// The declared commands are `sh -c` commands (C-977), so the runs are `cfg(unix)`.
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
+
+mod common;
+use common::git::{git, git_ok};
+use moai_cli::project_ci_plan::{ci_plan, CiRequest};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use tempfile::TempDir;
+
+struct Fixture {
+    repo: TempDir,
+    home: TempDir,
+    /// The call log, the slot folder and the tool version file, all outside the repository.
+    side: TempDir,
+    base: String,
+}
+
+fn put(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+impl Fixture {
+    /// A repository of `files` whose profile holds `structure` and the checks `checks` makes
+    /// from the path of the call log.
+    fn new(structure: Value, checks: impl Fn(&str) -> Value, files: &[(&str, &str)]) -> Fixture {
+        let (repo, home, side) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        // The folder `project-register` makes; the records live under it.
+        fs::create_dir_all(home.path().join(".moai/projects/demo")).unwrap();
+        fs::write(
+            side.path().join("limits.json"),
+            r#"{"max":4,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+        )
+        .unwrap();
+        fs::write(side.path().join("tool-version"), "v1\n").unwrap();
+        let mut fixture = Fixture {
+            repo,
+            home,
+            side,
+            base: String::new(),
+        };
+        let root = fixture.repo.path().to_path_buf();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["config", "user.email", "t@example.invalid"]);
+        git_ok(&root, &["config", "user.name", "t"]);
+        let log = fixture.log_path().display().to_string();
+        fixture.profile(&structure, &checks(&log));
+        for (rel, text) in files {
+            put(&root, rel, text);
+        }
+        fixture.commit("base");
+        fixture.base = fixture.head();
+        fixture
+    }
+
+    fn log_path(&self) -> PathBuf {
+        self.side.path().join("calls.log")
+    }
+
+    fn profile(&self, structure: &Value, checks: &Value) {
+        let profile = json!({
+            "schema_version": 2, "project_id": "demo", "purpose": "A workspace",
+            "tools": ["Node"], "development_methods": ["TDD"], "hosts": ["claude"],
+            "structure": structure, "checks": checks,
+        });
+        put(
+            self.repo.path(),
+            ".moai/project.yaml",
+            &serde_json::to_string_pretty(&profile).unwrap(),
+        );
+    }
+
+    fn commit(&self, message: &str) {
+        git_ok(self.repo.path(), &["add", "-A"]);
+        git_ok(
+            self.repo.path(),
+            &["commit", "-q", "--allow-empty", "-m", message],
+        );
+    }
+
+    fn head(&self) -> String {
+        git(self.repo.path(), &["rev-parse", "HEAD"])
+            .trim()
+            .to_string()
+    }
+
+    /// Writes `changes` and commits them.
+    fn change(&self, changes: &[(&str, &str)]) {
+        for (rel, text) in changes {
+            put(self.repo.path(), rel, text);
+        }
+        self.commit("change");
+    }
+
+    /// One `check affected` run of the range from the base to the head, `--card` unless
+    /// [`Fixture::run_as`] says otherwise: the whole answer and the lines the fake commands
+    /// wrote during it, sorted.
+    fn run(&self) -> (Value, Vec<String>) {
+        self.run_as(&["--card"])
+    }
+
+    /// [`Fixture::run`] with `pick` in place of `--card`.
+    fn run_as(&self, pick: &[&str]) -> (Value, Vec<String>) {
+        let _ = fs::remove_file(self.log_path());
+        let range = format!("{}..{}", self.base, self.head());
+        let out = Command::new(crate::common::MOAI_BIN)
+            .args(["check", "affected", &range, "--keep-going", "--dir"])
+            .arg(self.repo.path())
+            .arg("--slot-dir")
+            .arg(self.side.path())
+            .args(pick)
+            .env("HOME", self.home.path())
+            .env_remove("MOAI_HOME")
+            .env_remove("CARGO_TARGET_DIR")
+            .env("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let answer: Value = serde_json::from_str(text.lines().next().unwrap_or(""))
+            .unwrap_or_else(|_| panic!("{text} / {}", String::from_utf8_lossy(&out.stderr)));
+        assert_eq!(answer["ok"], true, "{answer}");
+        let mut calls: Vec<String> = fs::read_to_string(self.log_path())
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        calls.sort();
+        (answer["result"].clone(), calls)
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.run().1
+    }
+}
+
+/// The entry of `result.contract` for one instance.
+fn entry<'a>(result: &'a Value, check: &str, package: Option<&str>) -> &'a Value {
+    result["contract"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no contract entries in {result}"))
+        .iter()
+        .find(|e| e["check"] == check && e["package"].as_str() == package)
+        .unwrap_or_else(|| panic!("no entry {check} {package:?} in {result}"))
+}
+
+/// A fake command that logs `word` and the package folder it ran in.
+fn fake(word: &str, log: &str) -> String {
+    format!("echo \"{word} $(git rev-parse --show-prefix)\" >> '{log}'")
+}
+
+fn node_structure() -> Value {
+    json!({
+        "layout": "monorepo",
+        "packages": [
+            {"id": "web", "path": "apps/web", "kind": "app", "depends_on": ["ui"]},
+            {"id": "admin", "path": "apps/admin", "kind": "app"},
+            {"id": "ui", "path": "packages/ui", "kind": "package"}
+        ],
+        "shared": ["pnpm-lock.yaml"],
+        "no_effect": ["docs/**", "*.md", "apps/web/*.md"]
+    })
+}
+
+fn node_checks(log: &str) -> Value {
+    json!([
+        {"id": "unit", "command": fake("unit", log), "each": "package"},
+        {"id": "lint", "command": fake("lint", log)},
+        {"id": "e2e", "command": fake("e2e", log), "inputs": ["web"], "stage": "landing"}
+    ])
+}
+
+const NODE_FILES: &[(&str, &str)] = &[
+    ("apps/web/index.ts", "export const a = 1;\n"),
+    ("apps/web/NOTES.md", "a\n"),
+    ("apps/admin/index.ts", "export const a = 1;\n"),
+    ("packages/ui/index.ts", "export const a = 1;\n"),
+    ("pnpm-lock.yaml", "a\n"),
+    ("tsconfig.json", "{}\n"),
+    ("docs/guide.md", "a\n"),
+];
+
+fn node() -> Fixture {
+    Fixture::new(node_structure(), node_checks, NODE_FILES)
+}
+
+const EVERY_CHANGE_CHECK: &[&str] = &[
+    "lint ",
+    "unit apps/admin/",
+    "unit apps/web/",
+    "unit packages/ui/",
+];
+
+/// AC-3: with no record every instance of the change stage runs, in its package folder, and a
+/// landing-stage check does not; with records and nothing changed, none runs.
+#[test]
+#[cfg(unix)]
+fn affected_runs_every_instance_once_and_then_reuses_it() {
+    let fixture = node();
+    let (first, calls) = fixture.run();
+    assert_eq!(calls, EVERY_CHANGE_CHECK);
+    assert_eq!(entry(&first, "unit", Some("web"))["outcome"], "ran");
+    assert_eq!(entry(&first, "unit", Some("web"))["reason"], "no record");
+    let head = fixture.head();
+
+    let (second, calls) = fixture.run();
+    assert_eq!(calls, Vec::<String>::new());
+    let reused = entry(&second, "unit", Some("web"));
+    assert_eq!(reused["outcome"], "reused");
+    assert_eq!(reused["head"], head.as_str());
+    assert!(
+        Path::new(reused["log"].as_str().unwrap()).is_file(),
+        "{reused}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn affected_narrows_to_what_a_change_can_reach() {
+    let fixture = node();
+    fixture.run();
+
+    fixture.change(&[("apps/admin/index.ts", "export const a = 2;\n")]);
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, ["lint ", "unit apps/admin/"]);
+    let admin = entry(&result, "unit", Some("admin"))["reason"]
+        .as_str()
+        .unwrap();
+    assert!(admin.contains("apps/admin/index.ts"), "{admin}");
+
+    // A package others depend on runs its own checks and theirs.
+    fixture.change(&[("packages/ui/index.ts", "export const a = 2;\n")]);
+    assert_eq!(
+        fixture.calls(),
+        ["lint ", "unit apps/web/", "unit packages/ui/"]
+    );
+
+    // `no_effect` outside every package folder reaches no check.
+    fixture.change(&[("docs/guide.md", "b\n")]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+
+    // Inside a package folder it is that package's file.
+    fixture.change(&[("apps/web/NOTES.md", "b\n")]);
+    assert_eq!(fixture.calls(), ["lint ", "unit apps/web/"]);
+}
+
+#[test]
+#[cfg(unix)]
+fn affected_single_app_at_the_root_skips_a_no_effect_change() {
+    let fixture = Fixture::new(
+        json!({
+            "layout": "single",
+            "packages": [{"id": "app", "path": ".", "kind": "app"}],
+            "no_effect": ["docs/**"]
+        }),
+        |log| json!([{"id": "test", "command": fake("test", log)}]),
+        &[
+            ("index.ts", "export const a = 1;\n"),
+            ("docs/guide.md", "a\n"),
+        ],
+    );
+    assert_eq!(fixture.calls(), ["test "]);
+    fixture.change(&[("docs/guide.md", "b\n")]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    fixture.change(&[("index.ts", "export const a = 2;\n")]);
+    assert_eq!(fixture.calls(), ["test "]);
+}
+
+/// AC-5: a file no package holds, a shared file, a changed mode and a renamed file reach every
+/// check that could read them.
+#[test]
+#[cfg(unix)]
+fn widen_for_a_root_file_a_shared_file_a_mode_and_a_rename() {
+    let fixture = node();
+    fixture.run();
+
+    fixture.change(&[("tsconfig.json", "{\"a\": 1}\n")]);
+    assert_eq!(fixture.calls(), EVERY_CHANGE_CHECK);
+
+    fixture.change(&[("pnpm-lock.yaml", "b\n")]);
+    assert_eq!(fixture.calls(), EVERY_CHANGE_CHECK);
+
+    git_ok(
+        fixture.repo.path(),
+        &["update-index", "--chmod=+x", "apps/admin/index.ts"],
+    );
+    git_ok(fixture.repo.path(), &["commit", "-q", "-m", "mode"]);
+    git_ok(fixture.repo.path(), &["checkout", "-q", "--", "."]);
+    assert_eq!(fixture.calls(), ["lint ", "unit apps/admin/"]);
+
+    git_ok(
+        fixture.repo.path(),
+        &["mv", "apps/admin/index.ts", "apps/admin/main.ts"],
+    );
+    fixture.commit("rename");
+    assert_eq!(fixture.calls(), ["lint ", "unit apps/admin/"]);
+}
+
+/// AC-5: a changed tool version, a changed contract, a damaged record and an uncommitted change
+/// each run the check and name that reason.
+#[test]
+#[cfg(unix)]
+fn widen_for_a_tool_a_contract_a_record_and_a_dirty_tree() {
+    let side = TempDir::new().unwrap();
+    let version = side.path().join("tool-version");
+    fs::write(&version, "v1\n").unwrap();
+    let mut structure = node_structure();
+    structure["tools"] = json!([{"id": "node", "version": format!("cat '{}'", version.display())}]);
+    let fixture = Fixture::new(structure.clone(), node_checks, NODE_FILES);
+    fixture.run();
+    let reason = |result: &Value| {
+        entry(result, "unit", Some("admin"))["reason"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    fs::write(&version, "v2\n").unwrap();
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, EVERY_CHANGE_CHECK);
+    assert!(reason(&result).contains("tool"), "{result}");
+
+    fs::remove_file(&version).unwrap();
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, EVERY_CHANGE_CHECK);
+    assert!(reason(&result).contains("node"), "{result}");
+    fs::write(&version, "v2\n").unwrap();
+
+    let records = fixture
+        .home
+        .path()
+        .join(".moai/projects/demo/check-records");
+    for file in fs::read_dir(&records).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            fs::write(path, "{").unwrap();
+        }
+    }
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, EVERY_CHANGE_CHECK);
+    assert!(reason(&result).contains("record"), "{result}");
+
+    put(fixture.repo.path(), "apps/admin/new.ts", "export {};\n");
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, ["lint ", "unit apps/admin/"]);
+    assert!(reason(&result).contains("apps/admin/new.ts"), "{result}");
+}
+
+/// AC-7: a check with `evidence: never` runs every time; a failed run leaves no record and ends
+/// the reuse of an earlier pass of the same fingerprint; `quick` leaves no record.
+#[test]
+#[cfg(unix)]
+fn records_are_kept_only_for_a_full_clean_pass() {
+    let gate = TempDir::new().unwrap();
+    let open = gate.path().join("open");
+    fs::write(&open, "").unwrap();
+    let checks = |log: &str| {
+        json!([
+            {"id": "audit", "command": fake("audit", log), "evidence": "never"},
+            {"id": "gated", "command": format!("{} && test -f '{}'", fake("gated", log), open.display())},
+            {"id": "narrow", "command": fake("narrow", log), "quick": fake("quick", log)}
+        ])
+    };
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    assert_eq!(fixture.calls(), ["audit ", "gated ", "quick "]);
+    assert_eq!(fixture.calls(), ["audit ", "quick "]);
+
+    // The same fingerprint fails (the gate file is outside the inputs): a bare run reads no
+    // record, so it starts the check again with `command`, and its failure ends the earlier
+    // pass.
+    fs::remove_file(&open).unwrap();
+    let (result, calls) = fixture.run_as(&[]);
+    assert_eq!(calls, ["audit ", "gated ", "narrow "]);
+    assert_eq!(entry(&result, "gated", None)["outcome"], "failed");
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, ["audit ", "gated "]);
+    assert_eq!(entry(&result, "gated", None)["outcome"], "failed");
+}
+
+fn planned(checks: Value) -> Result<Vec<(String, String)>, String> {
+    let root = TempDir::new().unwrap();
+    let path = root
+        .path()
+        .join(moai_cli::state_root::rel(root.path(), "project.yaml"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let profile = json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "Build a small tool",
+        "tools": ["Node"], "development_methods": ["TDD"], "hosts": ["claude"],
+        "work_flow": {"flow": "github-flow", "integration_branch": "trunk"},
+        "ci": {"kind": "cli", "systems": ["linux"], "deploy": {"enabled": false},
+               "visibility": "public", "strict": "report"},
+        "structure": {"layout": "monorepo", "packages": [
+            {"id": "web", "path": "apps/web", "kind": "app"}
+        ]},
+        "checks": checks
+    });
+    fs::write(path, serde_json::to_vec_pretty(&profile).unwrap()).unwrap();
+    let request = CiRequest {
+        protocol_version: 1,
+        runs_per_month: Some(40),
+        language: None,
+        remove: Vec::new(),
+    };
+    ci_plan(root.path(), request)
+        .map(|p| {
+            let plan = serde_json::to_value(p).unwrap();
+            plan["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| (f["path"].to_string(), f["rendered_sha256"].to_string()))
+                .collect()
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// AC-19 (REQ-26): a generated workflow would run the command once at the root, so none is
+/// planned, and the answer names the checks and what to do.
+#[test]
+fn ci_plan_refuses_a_check_that_runs_once_per_package() {
+    let error = planned(json!([
+        {"id": "unit", "command": "pnpm test", "each": "package"},
+        {"id": "style", "command": "pnpm lint"},
+        {"id": "types", "command": "pnpm tsc", "each": "package"}
+    ]))
+    .unwrap_err();
+    for part in [
+        "unit",
+        "types",
+        "once at the root",
+        "without `each`",
+        "by hand",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+    assert!(!error.contains("style"), "{error}");
+}
+
+#[test]
+fn ci_plan_without_each_plans_the_same_files_as_before() {
+    let plain = planned(json!([{"id": "unit", "command": "pnpm test"}])).unwrap();
+    let staged = planned(json!([
+        {"id": "unit", "command": "pnpm test", "stage": "landing", "inputs": ["web"]}
+    ]))
+    .unwrap();
+    assert!(!plain.is_empty());
+    assert_eq!(plain, staged);
+}
