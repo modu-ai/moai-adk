@@ -1884,7 +1884,9 @@ enum Action {
         /// line listing N and `card note` recorded that note as the leader's. Refused with
         /// nothing written: `--by` other than the leader, `--release-hold` or an evidence
         /// option beside it, a card that changes no repository, a landing git does not prove,
-        /// a reason naming no `USER-DECISION` note, a HOLD, a refusing verdict check.
+        /// a reason naming no `USER-DECISION` note, a HOLD, a refusing verdict check. This call
+        /// closes the card, so every other open criterion needs its `--met N=REF` in it, or
+        /// nothing is written.
         #[arg(long = "withdraw")]
         withdraw: Vec<String>,
         /// Release the standing reviewer hold on a criterion, `N=NOTE` (repeat for each; NOTE is

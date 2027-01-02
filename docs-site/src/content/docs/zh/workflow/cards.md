@@ -3,7 +3,7 @@ title: 卡片
 description: 一张卡片，一个会话 — 从本地台账领卡，在范围之内写，交回评审。
 sidebar:
   order: 3
-source_blob: "c6adbc00accf5d51be30e72c584b869d8e8e748c"
+source_blob: "e1abae0c8e04f46b25464b66073b719a815a9b10"
 ---
 
 工作以项目**台账**（`moai card` 命令读写的本地记录）里的**卡片**来跟踪。卡片的正文、验收标准、笔记和预留就是它的状态；卡片指向的 SPEC 是设计。GitHub 承载发布、CI 和发布门禁，但不是台账。一张卡片，一次只由一个会话来做。
@@ -32,7 +32,7 @@ source_blob: "c6adbc00accf5d51be30e72c584b869d8e8e748c"
 
 leader 可以把等待中的卡片一次落地：`moai card land-queue --by leader` 读取评审中的卡片，挑出符合条件的头，按 2 到 8 个一组，逐组落地。不符合条件的头会连同原因列出来，卡片仍停在评审中。
 
-已经落地但还有未完成标准的卡片，用 `moai card split <card> --head <40hex> --by leader` 拆分：未完成的标准移到一张新的 draft 卡片，旧卡片凭这次落地关闭。没有任何 met 标准的卡片不关闭，而是 withdraw；租约还在时不会执行。预留已经是 `released` 的评审中卡片也可以拆分；这时只有 leader 能做，移走的标准上的评审人暂缓不会带到新卡片。如果要撤销被暂缓的标准而不是移走它，由 leader 运行 `moai card finish <card> --head <40hex> --by leader --withdraw <N>=<reason>`：理由里写该卡片某条 `USER-DECISION` 笔记的编号，只有当那条笔记含有 `withdraw-criteria: <N>` 行时，暂缓才会解除。
+已经落地但还有未完成标准的卡片，用 `moai card split <card> --head <40hex> --by leader` 拆分：未完成的标准移到一张新的 draft 卡片，旧卡片凭这次落地关闭。没有任何 met 标准的卡片不关闭，而是 withdraw；租约还在时不会执行。预留已经是 `released` 的评审中卡片也可以拆分；这时只有 leader 能做，移走的标准上的评审人暂缓不会带到新卡片。如果要撤销被暂缓的标准而不是移走它，由 leader 运行 `moai card finish <card> --head <40hex> --by leader --withdraw <N>=<reason>`：理由里写该卡片某条 `USER-DECISION` 笔记的编号，只有当那条笔记含有 `withdraw-criteria: <N>` 行时，暂缓才会解除。这次调用会关闭卡片，因此其余每个 `open` 标准都要在同一次调用中给出 `--met <N>=<ref>`；只要还有其他暂缓，调用仍会被拒绝。通过 `card import` 导入的笔记不能解除暂缓。
 
 当卡片不是 `active` 或 `review`、没有未完成的标准、有被判定暂缓的 `met` 标准、预留为 `released` 而 `--by` 不是 `leader`，或没有任何 `met` 标准而租约仍在时，`card split` 不移动任何内容，也不新建卡片。当拆分要做的关闭会被拒绝（git 无法确认 head 已在集成分支内、卡片处于 HOLD、落地的判定检查拒绝该 head），或之前从这张卡片拆出的卡片没有包含全部未完成的标准时，同样如此。某次运行中途停止后再运行一次，剩下的标准移到那次运行建好的卡片，而不是第二张。当 `--by` 不是 `leader`、与 `--release-hold` 或证据选项同用、卡片不改动仓库、git 无法证明落地（仅有已合并的 PR 链接不够）、理由中没有该卡片任何 `USER-DECISION` 笔记的编号、卡片处于 HOLD 或判定检查拒绝该 head，或评审人暂缓了该标准而所指笔记中没有通过 `card note` leader 检查的 `withdraw-criteria: <N>` 行时，`card finish --withdraw` 不写入任何内容。在该检查记录出现之前写的笔记或导入的笔记不会解除暂缓，请写一条新的。
 

@@ -3,7 +3,7 @@ title: 카드
 description: 카드 한 장, 세션 하나 — 로컬 장부에서 받아 스코프 안에서 쓰고, 리뷰로 반납합니다.
 sidebar:
   order: 3
-source_blob: "c6adbc00accf5d51be30e72c584b869d8e8e748c"
+source_blob: "e1abae0c8e04f46b25464b66073b719a815a9b10"
 ---
 
 작업은 프로젝트 **장부**(ledger, `moai card` 명령이 읽고 쓰는 로컬 기록)의 **카드**로 추적됩니다. 카드의 본문·인수 기준·노트·예약이 곧 상태이고, 카드가 가리키는 SPEC이 설계입니다. GitHub은 릴리스·CI·릴리스 게이트를 담당할 뿐 장부가 아닙니다. 카드 한 장은 한 번에 한 세션이 일합니다.
@@ -32,7 +32,7 @@ source_blob: "c6adbc00accf5d51be30e72c584b869d8e8e748c"
 
 리더는 대기 중인 카드를 한 번에 랜딩할 수 있습니다. `moai card land-queue --by leader`가 리뷰 중인 카드를 읽고, 조건을 갖춘 헤드를 골라 2~8개씩 묶어 그룹마다 랜딩합니다. 조건에 못 미치는 헤드는 이유와 함께 목록에 남고 카드는 리뷰 상태 그대로입니다.
 
-랜딩됐지만 열린 기준이 남은 카드는 `moai card split <card> --head <40hex> --by leader`로 나눕니다. 열린 기준은 새 draft 카드로 옮겨 가고, 이전 카드는 랜딩을 근거로 닫힙니다. met 기준이 하나도 없는 카드는 닫는 대신 withdraw하며, 리스가 살아 있는 동안에는 하지 않습니다. 예약이 이미 `released`인 리뷰 카드도 나눌 수 있습니다. 이때는 리더만 할 수 있고, 옮긴 기준에 걸린 리뷰어 보류는 새 카드로 따라가지 않습니다. 보류된 기준을 옮기지 않고 버리려면 리더가 `moai card finish <card> --head <40hex> --by leader --withdraw <N>=<reason>`을 실행합니다. 이유에는 그 카드의 `USER-DECISION` 노트 번호를 적고, 그 노트에 `withdraw-criteria: <N>` 줄이 있을 때만 보류가 풀립니다.
+랜딩됐지만 열린 기준이 남은 카드는 `moai card split <card> --head <40hex> --by leader`로 나눕니다. 열린 기준은 새 draft 카드로 옮겨 가고, 이전 카드는 랜딩을 근거로 닫힙니다. met 기준이 하나도 없는 카드는 닫는 대신 withdraw하며, 리스가 살아 있는 동안에는 하지 않습니다. 예약이 이미 `released`인 리뷰 카드도 나눌 수 있습니다. 이때는 리더만 할 수 있고, 옮긴 기준에 걸린 리뷰어 보류는 새 카드로 따라가지 않습니다. 보류된 기준을 옮기지 않고 버리려면 리더가 `moai card finish <card> --head <40hex> --by leader --withdraw <N>=<reason>`을 실행합니다. 이유에는 그 카드의 `USER-DECISION` 노트 번호를 적고, 그 노트에 `withdraw-criteria: <N>` 줄이 있을 때만 보류가 풀립니다. 이 호출은 카드를 닫으므로 남은 열린 기준마다 `--met <N>=<ref>`를 함께 줘야 하고, 다른 보류가 남아 있으면 거절합니다. `card import`로 들어온 노트는 보류를 풀지 못합니다.
 
 `card split`은 카드가 `active`나 `review`가 아니거나, 열린 기준이 없거나, 판정이 보류한 `met` 기준이 있거나, 예약이 `released`인데 `--by`가 `leader`가 아니거나, `met` 기준이 없는데 리스가 살아 있으면 아무것도 옮기지 않고 카드도 만들지 않습니다. 분리가 하게 될 닫기가 거절되는 경우(git이 head를 통합 브랜치 안에서 확인하지 못함, 카드가 HOLD, 랜딩의 판정 검사가 head를 거절)와, 앞서 이 카드에서 분리한 카드가 아직 열린 기준을 모두 담고 있지 않은 경우도 같습니다. 중간에 멈춘 실행 뒤에 다시 실행하면 남은 기준은 두 번째 카드가 아니라 그 실행이 만든 카드로 옮겨 갑니다. `card finish --withdraw`는 `--by`가 `leader`가 아니거나, `--release-hold`나 증거 옵션과 함께 쓰거나, 저장소를 바꾸지 않는 카드이거나, git이 랜딩을 증명하지 못하거나(머지된 PR 링크만으로는 부족), 이유에 그 카드의 `USER-DECISION` 노트 번호가 없거나, 카드가 HOLD이거나 판정 검사가 head를 거절하거나, 리뷰어가 보류한 기준인데 이유가 가리킨 노트에 `card note`의 리더 확인을 거친 `withdraw-criteria: <N>` 줄이 없으면 아무것도 쓰지 않습니다. 그 확인이 기록되기 전에 쓴 노트나 가져온(import) 노트는 아무 보류도 풀지 않으므로 새 노트를 씁니다.
 
