@@ -387,6 +387,59 @@ mod tests {
         }
     }
 
+    /// The markers read once answer as the line rules they replace: a whole line, whatever its
+    /// ending, and nothing for a marker behind other text or a path that only starts one.
+    #[test]
+    fn marks_read_once_answer_as_the_line_rules() {
+        let paths = ["a.md", "b.md", "a.md ", "a", ""];
+        let parts = [
+            EVERY_SOURCE_LINE,
+            WHEN_CHANGED,
+            "a.md",
+            "b.md",
+            "a",
+            " ",
+            "//",
+            "\"",
+            "\n",
+            "\r\n",
+        ];
+        let mut texts: Vec<String> = vec![
+            format!("{WHEN_CHANGED}a.md\n{WHEN_CHANGED}b.md\n"),
+            format!("{WHEN_CHANGED}a.md\r\n{EVERY_SOURCE_LINE}\r\n"),
+            format!("// {WHEN_CHANGED}a.md\n// {EVERY_SOURCE_LINE}"),
+            format!("let s = \"{WHEN_CHANGED}a.md\";\n    {EVERY_SOURCE_LINE}"),
+            format!("{EVERY_SOURCE_LINE} \n{WHEN_CHANGED}a.md "),
+            format!("x\n{EVERY_SOURCE_LINE}"),
+        ];
+        let mut seed = 7u64;
+        for _ in 0..2000 {
+            let mut text = String::new();
+            for _ in 0..8 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                text.push_str(parts[(seed >> 33) as usize % parts.len()]);
+            }
+            texts.push(text);
+        }
+        let tests: Vec<TestFile> = texts.iter().map(|t| file("t", t)).collect();
+        let found = Found::new(&tests, &BTreeSet::new());
+        let (mut declared, mut marked) = (0, 0);
+        for (body, text) in found.bodies().zip(&texts) {
+            let every = text.lines().any(|l| l == EVERY_SOURCE_LINE);
+            marked += usize::from(every);
+            assert_eq!(body.marked_every_source(), every, "{text:?}");
+            for path in paths {
+                let line = text
+                    .lines()
+                    .any(|l| l.strip_prefix(WHEN_CHANGED) == Some(path));
+                declared += usize::from(line);
+                assert_eq!(body.declares(path), line, "{path:?} in {text:?}");
+            }
+        }
+        // The cases hold both answers of both rules.
+        assert!(declared > 10 && marked > 10, "{declared} {marked}");
+    }
+
     /// AC-2: a card request that widens to the full set walks each body once, searches none in
     /// place, reads each body's markers once and hands a text on only where a lookup held.
     #[test]
@@ -403,14 +456,17 @@ mod tests {
                 "pins_wording",
                 "assert_eq!(out, \"the printed landing line\");\n",
             ),
-            file("package_reader", "package(\"references/a.md\")\n"),
+            file(
+                "package_reader",
+                "package(\"references/flows/next-flow.md\")\n",
+            ),
             file("helper_user", "mod common;\nuse common::helper;\n"),
             file("plain", "nothing here\n"),
         ];
         tests[6].modules = vec!["common".to_string()];
         let changed: Vec<String> = [
             "docs/guide.md",
-            "skills/moai/references/a.md",
+            "skills/moai/references/flows/next-flow.md",
             "src/card/land.rs",
             "src/state_root.rs",
             "tests/common/helper.rs",
