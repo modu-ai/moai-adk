@@ -36,15 +36,14 @@ none: 테스트만 더하고 사용자에게 보이는 동작은 바꾸지 않�
 ## Plan
 
 1. 워크트리 생성, 랜딩, 정리 단계를 세 언어에서 돌려요.
-2. `SPEC-20261231-project-check-contract`의 검사 계약이 통합 브랜치에 들어온 뒤, 선언된 검사 단계를 그 모양에 맞춰요.
+2. 선언된 검사는 `structure`를 적지 않은 프로필의 `checks`로 돌려요. `SPEC-20261231-project-check-contract`는 그런 프로필의 동작을 바꾸지 않고(REQ-16), `structure` 픽스처는 그 SPEC의 테스트가 맡아요.
 3. 안 되는 단계가 있으면 이름과 카드 번호를 테스트에 적고, 맡은 카드가 없으면 리더에게 알려요.
 
 ## Result
 
-1차(워크트리 생성·랜딩·정리, 지금의 `checks` 모양):
+지금의 `checks` 모양으로 돌린 결과예요:
 
 - `tests/e2e_non_rust_flow_cli.rs` 5개 테스트를 macOS에서 통과했어요. `moai heavy-slot-acquire -- cargo nextest run --locked --offline --test e2e_non_rust_flow_cli --test-threads=4`, 종료 코드 0, `5 tests run: 5 passed`. Linux와 Windows는 돌리지 않았고, 파일은 `#![cfg(unix)]`예요.
 - Node·Python·Go 각각에서 `.gitignore`에 `target/`이 있으면 워크트리 생성, 선언된 검사, 랜딩, 정리가 끝까지 돼요. 선언된 검사가 실패하는 head는 랜딩되지 않아요.
 - 안 되는 단계는 `cleanup` 하나예요(담당 C-759). `.gitignore`에 `target/`이 없으면 카드는 랜딩되지만 `moai`가 만든 `target/` 기록이 추적되지 않은 파일로 보여 워크트리와 브랜치가 남아요. 테스트는 지금 동작을 고정해요.
 - Node 픽스처처럼 루트에 lock 파일이 있으면 랜딩이 의존성 설치를 실행해요. 테스트는 디버그 스위치의 대역 스크립트로 바꿔 아무것도 설치하지 않아요.
-- 아직: 검사 계약(`SPEC-20261231-project-check-contract`)이 통합 브랜치에 들어온 뒤 선언된 검사 단계를 맞춰요.
