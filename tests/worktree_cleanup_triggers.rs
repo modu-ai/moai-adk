@@ -762,16 +762,16 @@ mod real_clock {
         fs::write(e.project.join("b.txt"), "b\n").unwrap();
         git(&e.project, &["add", "b.txt"]);
         commit(&e.project, "two");
-        let own = e.worktree("wt-taken");
+        // The worktree's name holds the word, so the records destination in the refusal does.
+        let own = e.worktree("wt-process_in_use");
         let landing = e.landed_card(&own, Some("card/taken"));
-        // The check record of the head proves the worktree, which lets its records move.
+        // A check record of the head is a record that moves before the removal.
         let head12 = git(&own, &["rev-parse", "--short=12", "HEAD"]);
         let base12 = git(&own, &["rev-parse", "--short=12", "HEAD^"]);
-        let (head12, base12) = (head12.trim(), base12.trim());
-        let record = own.join(format!("target/check-affected-{head12}"));
-        fs::create_dir_all(&record).unwrap();
+        let folder = format!("target/check-affected-{head12}");
+        fs::create_dir_all(own.join(&folder)).unwrap();
         fs::write(
-            record.join("summary.txt"),
+            own.join(&folder).join("summary.txt"),
             format!(
                 "check-affected base={base12} head={head12} targets=1 scans=listed:1 \
                  test-threads=4 diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0 test=0 \
@@ -779,14 +779,11 @@ mod real_clock {
             ),
         )
         .unwrap();
-        let exclude = e.project.join(".git/info/exclude");
-        fs::create_dir_all(exclude.parent().unwrap()).unwrap();
-        fs::write(&exclude, "docs/process_in_use.md\n").unwrap();
-        fs::create_dir_all(own.join("docs")).unwrap();
-        fs::write(own.join("docs/process_in_use.md"), "note\n").unwrap();
         let at = moai_cli::home_workdir::reports_dir(e.home.path(), &e.project)
             .unwrap()
-            .join("worktree-evidence/wt-taken/docs/process_in_use.md");
+            .join("worktree-evidence/wt-process_in_use")
+            .join(&folder)
+            .join("summary.txt");
         fs::create_dir_all(at.parent().unwrap()).unwrap();
         fs::write(&at, "an earlier record\n").unwrap();
 
