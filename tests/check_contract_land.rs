@@ -67,10 +67,12 @@ fn slice_guard_a_bare_run_starts_every_check_with_its_command_despite_records() 
         )
     };
     let profile = json!({
-        "schema": "moai.project-profile/v1",
+        "schema_version": 2,
         "project_id": "demo",
-        "tools": ["typescript"],
-        "methods": ["tdd"],
+        "purpose": "A workspace",
+        "tools": ["Node"],
+        "development_methods": ["TDD"],
+        "hosts": ["claude"],
         "structure": {
             "layout": "monorepo",
             "packages": [
