@@ -152,11 +152,21 @@ D-1과 D-2는 사용자가 골라요. 답이 비어 있으면 기본값이에요
 
 25번에서는 설치 경로의 예(rustup, npm, pip or pipx, go install, gem, dotnet tool)가 빠졌어요. 리뷰가 이 줄을 먼저 봐 주세요.
 
+### 인수 기준
+
+아래 `met`은 적힌 verify 명령을 이 Mac에서 그대로 돌린 것이 아니라, 같은 테스트를 GitHub의 nextest로 돌린 결과예요(2027-01-02, 카드 검사 실행 53248194990, Linux, head `c1099f2261c3`, `result=PASS`). 이 Mac은 디스크가 모자라 빌드하지 않았어요.
+
+- AC-1: met — 실행 53248194990의 nextest에서 `file_places_text`의 `rule` 테스트 2/2 통과(`rule_twenty_three_names_one_place_for_each_kind_of_file`, `pointers_name_rule_twenty_three_and_keep_their_action_rules`). 적힌 명령을 그대로 돌린 것이 아니라 같은 테스트를 GitHub의 nextest로 돌린 결과예요.
+- AC-2: met — 실행 53248194990의 nextest에서 `file_places_text`의 `pointers` 테스트 3/3 통과(`pointers_hold_the_build_slot_exception`, `pointers_name_rule_twenty_three_and_keep_their_action_rules`, `pointers_name_the_cleanup_exception`). 적힌 명령을 그대로 돌린 것이 아니라 같은 테스트를 GitHub의 nextest로 돌린 결과예요.
+- AC-3: met — 실행 53248194990의 nextest에서 80/80 통과: `core_rules_2876` 7, `report_rules_core` 2, `base_agent_contract` 8, `mode_workflow_steps` 8, `sdd_guidance` 19, `skill_entry_order` 5, `update_route` 9, `agent_defs_package` 22. 적힌 명령을 그대로 돌린 것이 아니라 같은 테스트를 GitHub의 nextest로 돌린 결과예요.
+- AC-4: met — 실행 53248194990의 nextest에서 `source_manifest_facts` 8/8 통과. 적힌 명령을 그대로 돌린 것이 아니라 같은 테스트를 GitHub의 nextest로 돌린 결과예요.
+
 ### 확인
 
 - `wc -c` 핵심 규칙: 6654. `moai package-inspect skills/moai`: `ok: true`. `git diff --check`: 출력 없음. `cargo fmt --all`: 실행함.
 - 테스트가 요구하는 핵심 규칙 문구 41개를 `grep -F`로 대조해서 모두 있었고, `COMPLETION`은 23번 줄과 `cmp`가 같았어요. 이건 테스트를 대신한 확인이에요.
-- `not_run`: AC-1~4의 `cargo nextest` 명령, RED 확인, 뮤턴트. 이 Mac은 디스크가 모자라 빌드가 거절돼요. GitHub 카드 검사 결과는 카드 노트에 적어요.
+- 뮤턴트 4개: 실행 53226888922에서 의도대로 실패(노트 16424). 두 번째 테스트의 `self-check.md` 확인에는 뮤턴트를 걸지 않았어요.
+- `not_run`: AC-1~4의 `cargo nextest` 명령(이 Mac에서), RED 확인, windows_clippy, Windows·macOS.
 
 ### 범위 밖에서 본 것
 
