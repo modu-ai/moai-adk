@@ -718,7 +718,7 @@ fn worktree_targets(project: &Path, cleaned: &Value, request: &Pending) -> Vec<T
                         && reasons.iter().all(|r| worktree_cleanup::is_temporary(r)))
                         || detail
                             .as_deref()
-                            .is_some_and(worktree_cleanup::is_temporary);
+                            .is_some_and(worktree_cleanup::is_temporary_refusal);
                     target.status = if passes { "deferred" } else { "kept" };
                     target.reasons = reasons;
                     // SPEC-20261231-landing-cleanup-same-rules REQ-10: what the apply itself
@@ -733,9 +733,8 @@ fn worktree_targets(project: &Path, cleaned: &Value, request: &Pending) -> Vec<T
                 }
             }
             // SPEC-20261231-landing-cleanup-same-rules Plan 6, REQ-11: the text is set after
-            // the status, because `is_temporary` searches the detail for reason words and a
-            // blocking path may hold such a word by accident. A removed worktree names the
-            // records folder and their number; a kept one names up to five blocking paths.
+            // the status, which is read from the apply's own detail. A removed worktree names
+            // the records folder and their number; a kept one names up to five blocking paths.
             let kept_files: Vec<&str> = row["kept_files"]
                 .as_array()
                 .map(|a| a.iter().filter_map(Value::as_str).collect())

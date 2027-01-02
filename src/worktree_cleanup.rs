@@ -87,10 +87,16 @@ const TEMPORARY: &[&str] = &[
     "budget_spent",
 ];
 
-/// True when `text` names a reason that passes by itself (see `TEMPORARY`): a reason word, or a
-/// refusal detail that holds one.
-pub fn is_temporary(text: &str) -> bool {
-    TEMPORARY.iter().any(|t| text.contains(t))
+/// True when `word` is a reason that passes by itself (see `TEMPORARY`).
+pub fn is_temporary(word: &str) -> bool {
+    TEMPORARY.contains(&word)
+}
+
+/// True when `detail` is an apply's refusal for one temporary reason: `refused: <word>` and
+/// nothing after the word. A longer refusal names what blocked it, and a path may hold a reason
+/// word by accident.
+pub fn is_temporary_refusal(detail: &str) -> bool {
+    detail.strip_prefix("refused: ").is_some_and(is_temporary)
 }
 
 /// The path a reservation names, as an absolute path without a trailing separator. A relative
@@ -626,9 +632,7 @@ fn clean(
             r["path"] == shown
                 && r["status"] != "removed"
                 && r["status"] != "trimmed"
-                && r["detail"]
-                    .as_str()
-                    .is_some_and(|d| TEMPORARY.iter().any(|t| d.contains(t)))
+                && r["detail"].as_str().is_some_and(is_temporary_refusal)
         });
         skipped || refused
     };
