@@ -1625,9 +1625,10 @@ fn take_turn_lock_hooked(
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if !stale_removed && turn_lock_is_stale(path) {
                     judged_stale();
-                    let _ = fs::remove_file(path);
-                    stale_removed = true;
-                    continue;
+                    stale_removed = remove_stale_lock(path, windows, window);
+                    if stale_removed {
+                        continue;
+                    }
                 }
                 if let Some(identity) = turn_lock_identity(path) {
                     if seen != Some(identity) {
@@ -1666,6 +1667,27 @@ fn take_turn_lock_hooked(
         }
         std::thread::sleep(std::time::Duration::from_millis(TURN_LOCK_RETRY_MS));
     }
+}
+
+/// Removes the lock at `path` that was judged stale, while holding `<lock>.recover` — a second
+/// create-new file — and only after judging it again under it, so a lock another launch made in
+/// between is never removed (REQ-7). True when the stale lock was removed. A `.recover` file a
+/// dead launch left behind ages out by the same rule and is taken on a later attempt.
+// @cc:careful never remove a stale lock without the guard and the second judgement: two launches
+// that both saw it stale would remove each other's fresh lock and both enter.
+fn remove_stale_lock(path: &Path, windows: bool, window: std::time::Duration) -> bool {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".recover");
+    let guard = PathBuf::from(name);
+    if create_private_new(&guard).is_err() {
+        if turn_lock_is_stale(&guard) {
+            let _ = fs::remove_file(&guard);
+        }
+        return false;
+    }
+    let removed = turn_lock_is_stale(path) && fs::remove_file(path).is_ok();
+    remove_turn_lock_with(&guard, windows, window, |p| fs::remove_file(p));
+    removed
 }
 
 /// Removes the launcher's own lock at `path` — the pick lock after its critical section. On
@@ -1801,12 +1823,23 @@ fn live_record_held(path: &Path) -> bool {
     }
 }
 
+/// The folder of `key`'s live records, only when the live root and that folder are both real
+/// folders: what a link points to is neither counted nor removed (REQ-9).
+fn live_key_dir(home: &Path, key: &str) -> Option<PathBuf> {
+    let root = live_dir(home);
+    let dir = root.join(key);
+    [root.as_path(), dir.as_path()]
+        .iter()
+        .all(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+        .then_some(dir)
+}
+
 /// The live count of `key` (REQ-4): the records in the key's folder whose exclusive lock a
 /// shared probe finds held, read from the shared HOME folder so every project on this machine
 /// counts together. A key with no folder, an unreadable record or a record of a session
 /// started before this change reads zero (REQ-6).
 fn count_live(home: &Path, key: &str) -> u64 {
-    let Ok(entries) = fs::read_dir(live_dir(home).join(key)) else {
+    let Some(Ok(entries)) = live_key_dir(home, key).map(fs::read_dir) else {
         return 0;
     };
     entries
@@ -1822,7 +1855,7 @@ fn count_live(home: &Path, key: &str) -> u64 {
 /// record that cannot be judged is left untouched.
 fn sweep_live(home: &Path, keys: &[&str]) {
     for key in keys {
-        let Ok(entries) = fs::read_dir(live_dir(home).join(key)) else {
+        let Some(Ok(entries)) = live_key_dir(home, key).map(fs::read_dir) else {
             continue;
         };
         for path in entries.flatten().map(|e| e.path()) {
@@ -1931,6 +1964,8 @@ fn record_live_with<T>(
         )
     })?;
     check_state_folder(home, true)?;
+    // The live root first: a key folder looked up through a linked root reads as a real one.
+    ensure_live_dir(home, &live_dir(home))?;
     let dir = live_dir(home).join(name);
     ensure_live_dir(home, &dir)?;
     let path = live_record_path(home, name, &new_record_name());
@@ -1942,17 +1977,24 @@ fn record_live_with<T>(
             "check the permissions of your home state folder",
         )
     })?;
-    // The body is information only (the lock decides): a failed write leaves the record held.
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let _ = write(
-        &file,
-        &format!(
-            "key={name}\nproject={folder}\npid={}\ntime={secs}\n",
-            std::process::id()
-        ),
+    let body = format!(
+        "key={name}\nproject={folder}\npid={}\ntime={secs}\n",
+        std::process::id()
     );
+    // A record without its body is not kept (REQ-3): the launch's own file is removed and the
+    // launch refused.
+    if write(&file, &body).is_err() {
+        drop(file);
+        let _ = fs::remove_file(&pending);
+        return Err(Blocked::new(
+            "key_live_unwritable",
+            format!("{} cannot be written", pending.display()),
+            "check the free space and the permissions of your home state folder",
+        ));
+    }
     let _held = before_lock();
     // The name is this process's own, so no other holder is expected; a lock that cannot be
     // judged, or a record that cannot be published, refuses the launch rather than counting
