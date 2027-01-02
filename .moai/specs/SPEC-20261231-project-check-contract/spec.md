@@ -272,3 +272,45 @@ D-1부터 D-4는 2026-12-31에 기본값으로 승인됐어요.
 | D-13 | 루트에 선언한 패키지의 `depends_on`과 `also_reads`는 모든 검사의 입력이에요 | 설계 결정 | 루트 파일은 이미 모든 검사의 입력이라 그 파일이 기대는 것도 있어야 해요. `../` 없이 도구가 올려 찾는 루트 설정도 덮어요. 대신 그 의존이 많으면 좁혀지는 폭이 줄어요 |
 
 ## Result
+
+### 슬라이스 1 (C-762)
+
+확인한 head `175f8665419e2120e13e6036202c2591ccf63cf7`(macOS, 로컬, heavy slot 안). 아래 AC의 verify 명령을 적힌 그대로 돌려 모두 exit 0이었어요. 제출하는 head의 GitHub 카드 검사 결과는 카드 노트와 READY 노트에 적어요.
+
+| AC | 결과 | 돌린 테스트 | 범위와 주석 |
+| --- | --- | --- | --- |
+| AC-1 | met | 5 passed | 계약 형식과 거절 |
+| AC-3 | met | 3 passed | `affected_*` |
+| AC-4 | met | 1 passed | "직접 적은 패키지"는 `languages`를 적지 않은 패키지로 봤어요 |
+| AC-5 | met | 4 passed | `widen_*` |
+| AC-6 | 일부 met | 1 passed | 바뀐 것만 도는 것은 확인했어요. 픽스처의 검사는 모두 `change` 단계예요. release 단계 검사까지의 확인은 `project-check --stage`가 생기는 슬라이스 3에서 해야 해요(`not_run`) |
+| AC-7 | met | 2 passed | `records_*` |
+| AC-8 | met | 1 passed | "missing"은 명령이 없는 검사(종료 127)로 읽고 `not_run`으로 적어요. REQ-9의 단어가 넷뿐이라 "unstarted"도 `not_run`이에요 |
+| AC-9 | met | 1 passed | `slot_wait_*` |
+| AC-12 | met | 35 passed | `check_affected_non_rust`, `project_check_cli`, `project_check_lib`는 고치지 않았어요 |
+| AC-16 | met | 10 passed | `references_*` |
+| AC-18 | met | 2 passed | bare 실행과 `--full`은 실제로 돌렸어요. 단일 랜딩, land-sync, 묶음은 실제 랜딩을 돌리지 않았어요(`not_run`). 이 경로들이 `Pick::Full`로 부르고(`src/card/land/batch.rs`), 그 선택과 좁힌(delta) 선택이 모두 "전부 실행"이 되는 것을 `contract_run` 테스트로 확인했어요 |
+| AC-19 | met | 2 passed | `ci_plan_*` |
+
+가드 뮤턴트 13개는 baseline(32 passed) 뒤에 하나씩 돌렸고, 모두 테스트가 실패했어요(exit 100).
+
+#### 설계 문장보다 더한 것 (모두 더 넓게 돌리는 쪽)
+
+- 커밋 밖을 가리키는 심볼릭 링크, 심볼릭 링크 뒤의 `..`, 서브모듈이 입력에 있으면 검사를 돌리고 통과 기록을 남기지 않아요(REQ-20을 넓게 읽었어요).
+- 확장자를 뺐거나 빌드 결과의 확장자로 적은 참조는 같은 이름의 추적 파일을 더해요. 같은 이름의 파일이 없으면 아무것도 더하지 않아요(AC-16).
+- `git grep`은 `-a`로 돌려요. `.gitattributes`가 파일을 검색에서 빼지 못해요. "바이너리 파일 안의 글자"라는 한계는 이만큼 줄어요.
+- 검사의 `command`와 `quick` 안의 `../`도 명령이 도는 폴더 기준으로 풀어 입력에 더해요.
+- 검사를 시작하기 전에 같은 입력의 저장된 기록을 지워요. 커밋하지 않은 입력에서 실패해도 이전 PASS가 남지 않아요(REQ-10).
+
+#### 구현 결정과 설계 밖 변경
+
+- 계약의 검사 필드는 새 타입 `DeclaredCheck`에 두고 `CheckEntry`는 그대로 뒀어요(AC-12의 기존 테스트를 고치지 않기 위해서예요).
+- `no_effect` 등의 glob은 루트 기준 `worktree_include::glob_match`를 따라요.
+- 통과 기록은 HOME에 등록된 프로젝트 폴더가 있을 때만 남아요.
+- `tests/home_write_scan.rs`에 한 줄을 더했어요. SPEC의 쓰기 목록에 없는 파일이에요.
+
+#### 확인하지 않은 것
+
+- Windows: 계약 테스트는 `cfg(unix)`라 `not_run`이에요.
+- 실제 랜딩 경로의 종단 실행(위 AC-18).
+- 계산하거나 이어 붙인 경로, 빌드 별칭, 패키지 이름으로 읽는 것은 설계의 한계 그대로예요.
