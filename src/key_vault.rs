@@ -1885,9 +1885,22 @@ fn ensure_live_dir(home: &Path, dir: &Path) -> std::result::Result<(), Blocked> 
 /// [`Claim`] (REQ-3): a new private file (`0600`, a link is not followed) at
 /// `glm-key-live/<name>/<per-session unique>.live`, its body naming the key, the project
 /// folder, the process id and the start time and never a value (REQ-19). The record is made
-/// under the pick lock's critical section, so no launch reads the counts through the gap
-/// between the record's creation and its lock (REQ-7, REQ-8).
+/// and locked under a `.pending` name, which no sweep and no count reads, and is renamed to
+/// its `.live` name only once it is held: no launch and no probe meets an unlocked `.live`
+/// record, with or without the pick lock (REQ-3, REQ-7, REQ-8).
 pub fn record_live(home: &Path, folder: &str, name: &str) -> std::result::Result<Claim, Blocked> {
+    record_live_with(home, folder, name, || ())
+}
+
+/// [`record_live`] with a step that runs right before the record takes its lock, so a test can
+/// act at that point, the way [`take_turn_lock_timed`] takes its `create`. What the step
+/// returns is held until this function ends.
+fn record_live_with<T>(
+    home: &Path,
+    folder: &str,
+    name: &str,
+    before_lock: impl FnOnce() -> T,
+) -> std::result::Result<Claim, Blocked> {
     crate::home_write::check(home).map_err(|refused| {
         Blocked::new(
             "key_file_unsafe",
@@ -1899,10 +1912,11 @@ pub fn record_live(home: &Path, folder: &str, name: &str) -> std::result::Result
     let dir = live_dir(home).join(name);
     ensure_live_dir(home, &dir)?;
     let path = live_record_path(home, name, &new_record_name());
-    let file = create_private_new(&path).map_err(|_| {
+    let pending = path.with_extension("pending");
+    let file = create_private_new(&pending).map_err(|_| {
         Blocked::new(
             "key_live_unwritable",
-            format!("{} cannot be created", path.display()),
+            format!("{} cannot be created", pending.display()),
             "check the permissions of your home state folder",
         )
     })?;
@@ -1918,16 +1932,19 @@ pub fn record_live(home: &Path, folder: &str, name: &str) -> std::result::Result
         )
         .as_bytes(),
     );
-    match file.try_lock() {
-        Ok(()) => Ok(Claim { _file: file }),
-        // The name is this process's own, so no other holder is expected; a lock that cannot
-        // be judged refuses the launch rather than counting it as recorded.
-        Err(_) => Err(Blocked::new(
-            "key_live_unwritable",
-            format!("{} cannot be locked", path.display()),
-            "check the permissions of your home state folder",
-        )),
+    let _held = before_lock();
+    // The name is this process's own, so no other holder is expected; a lock that cannot be
+    // judged, or a record that cannot be published, refuses the launch rather than counting
+    // it as recorded.
+    if file.try_lock().is_ok() && fs::rename(&pending, &path).is_ok() {
+        return Ok(Claim { _file: file });
     }
+    let _ = fs::remove_file(&pending);
+    Err(Blocked::new(
+        "key_live_unwritable",
+        format!("{} cannot be locked", path.display()),
+        "check the permissions of your home state folder",
+    ))
 }
 
 /// Picks one name of the bundle for a launch and holds its live record (REQ-7, REQ-8): under
@@ -3763,6 +3780,58 @@ mod tests {
         drop(claim);
         assert_eq!(count_live(home, "alpha"), 0, "the dropped lock reads zero");
         assert!(path.exists(), "the file stays without its lock");
+    }
+
+    /// REQ-3, REQ-7: another launch's sweep that runs while a record is being made leaves it,
+    /// so the launch is counted.
+    #[cfg(unix)]
+    #[test]
+    fn a_sweep_during_a_record_s_creation_leaves_the_record_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let claim = record_live_with(home, "proj-fold", "alpha", || sweep_live(home, &["alpha"]));
+        let _claim = claim.unwrap();
+        assert_eq!(
+            count_live(home, "alpha"),
+            1,
+            "the record survives the sweep"
+        );
+    }
+
+    /// REQ-3: a count probe that runs while a record is being made (`key-which`, `key-status`,
+    /// a dry run: no pick lock) does not refuse the launch. The closure holds the probes'
+    /// shared locks across the record's own lock.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_during_a_record_s_creation_does_not_refuse_the_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let claim = record_live_with(home, "proj-fold", "alpha", || {
+            fs::read_dir(live_dir(home).join("alpha"))
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension() == Some(std::ffi::OsStr::new("live")))
+                .map(|e| {
+                    let file = open_nofollow(&e.path()).unwrap();
+                    file.try_lock_shared().unwrap();
+                    file
+                })
+                .collect::<Vec<_>>()
+        });
+        let _claim = claim.expect("a probe does not refuse the launch");
+        assert_eq!(count_live(home, "alpha"), 1, "the record is counted");
+    }
+
+    /// REQ-3: a published record is counted while its claim is held. Not unix-only: the record
+    /// is published by renaming a locked file, which Windows has to allow.
+    #[test]
+    fn a_published_record_counts_while_its_claim_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let claim = record_live(home, "proj-fold", "alpha").unwrap();
+        assert_eq!(count_live(home, "alpha"), 1, "the held record counts");
+        drop(claim);
+        assert_eq!(count_live(home, "alpha"), 0, "the dropped lock reads zero");
     }
 
     /// REQ-7: the pick lock refuses a fresh holder within the window — naming the code, the

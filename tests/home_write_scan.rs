@@ -5818,7 +5818,7 @@ const CALL_ROWS: &[Row] = &[
     ("src/key_vault.rs", "live_record_path", 1, Class::Resolver, "returns the live record path of a key"),
     ("src/key_vault.rs", "pick_live", 2, Class::Entry, "cli: glm launch"),
     ("src/key_vault.rs", "read_home_receipt", 1, Class::Read, "reads a HOME receipt under the private file rules; writes nothing"),
-    ("src/key_vault.rs", "record_live", 2, Class::Entry, "cli: glm launch"),
+    ("src/key_vault.rs", "record_live_with", 2, Class::Entry, "cli: glm launch"),
     ("src/key_vault.rs", "sweep_live", 1, Class::Under, "src/key_vault.rs::pick_live"),
     ("src/key_vault.rs", "take_pick_lock", 1, Class::Under, "src/key_vault.rs::pick_live"),
     ("src/key_vault.rs", "vault_dir", 1, Class::Resolver, "returns the vault folder"),
