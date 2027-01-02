@@ -3,7 +3,7 @@ title: 密钥与模型
 description: 把 GLM 密钥存入保险库，把项目绑定到一个密钥或一组密钥，查看一次启动会使用哪个密钥，处理 429，并在文件夹移动后重新记录。
 sidebar:
   order: 2
-source_blob: "173e0647ecebeadf04e343179b40953fcda05238"
+source_blob: "bec0010ef1c18f453099d83ceb4a51c45b9970d9"
 ---
 
 `moai glm` 在 z.ai GLM 上运行一个 Claude Code 会话，每个 GLM 会话都需要密钥。如果你被密钥卡住，本页用几条命令帮你解除：存入密钥（`key-set`）、把项目绑定到它（`key-use`）、查看一次启动会使用哪个密钥（`key-which`），以及检查或列出已存的内容（`key-status`、`key-list`）；文件夹被移动的修法见下文。如果你要注册 z.ai，可以使用[推荐链接](https://z.ai/subscribe?ic=1NDV03BGWU)；它带来的推荐额度用于资助 moai-adk 的开源开发。z.ai 也有免费模型（GLM-4.7-Flash、GLM-4.5-Flash）；参见 [z.ai 定价](https://docs.z.ai/guides/overview/pricing)。
@@ -20,7 +20,7 @@ GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中�
 
 ## 一次启动使用哪个密钥
 
-`moai key-which glm` 会说明从当前文件夹启动 `moai glm` 时从哪里取密钥。这组密钥时，它会显示候选和运行中的数量、挑选方式。`moai glm --key <name>` 仅为这一次启动覆盖分摊：它恰好使用那个具名密钥，并像其他启动一样持有该密钥的 live 记录（带 `--key` 的 `moai cc` 启动会被拒绝 — 具名密钥是 GLM 的功能）。启动解析密钥的顺序：
+`moai key-which glm` 会说明从当前文件夹启动 `moai glm` 时从哪里取密钥。这组密钥时，它会显示候选和运行中的数量、挑选方式。`moai glm --key <name>` 仅为这一次启动覆盖分摊：它恰好使用那个具名密钥，并像其他启动一样持有该密钥的 live 记录（带 `--key` 的 `moai cc` 启动会被拒绝 — 具名密钥是 GLM 的功能）。启动解析密钥的顺序（环境变量也优先于 `--key`）：
 
 1. 环境变量 `ANTHROPIC_AUTH_TOKEN` — 设置了它，启动就使用它，不读取保险库；`key-which glm` 还会说明被该变量绕过的保险库选择
 2. 绑定到项目的名称（`moai key-use glm`）
@@ -31,9 +31,9 @@ GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中�
 
 ## 启动被限流（429）时
 
-GLM 以 HTTP 429 应答时带着一个内部代码，由这个代码决定对策。`[1302]` 是一时的请求拥挤：那一刻是另一个会话或请求占着同一个密钥，额度并不是问题 — 用 `moai glm` 启动的会话带有重试看门狗，等拥挤退去再重试（等待上限为 30 分钟）。`[1308]` 和 `[1310]` 表示该密钥的用量已用尽 — 它的 5 小时或每周、每月上限；重试无法解除，等待到达上限会结束请求，会话会显示指引。把用尽的密钥从绑定中去掉后重新绑定（`moai key-use glm a,c,d`）并重新启动；`moai glm -a -r <session id> --name agent-<name> --key <other name>` 在新密钥上继续同一段对话。z.ai 的高峰时段是周一至周五 14:00–18:00 UTC+8，重置时间也按这个时钟，见 [z.ai 开发者文档](https://docs.z.ai/devpack/overview)及其 [FAQ](https://docs.z.ai/devpack/faq)。
+GLM 以 HTTP 429 应答时带着一个内部代码，由这个代码决定对策。`[1302]` 是一时的请求拥挤：那一刻是另一个会话或请求占着同一个密钥，额度并不是问题 — 用 `moai glm` 启动的会话带有重试看门狗，等拥挤退去再重试（等待上限默认为 30 分钟）。`[1308]` 和 `[1310]` 表示该密钥的用量已用尽 — 它的 5 小时或每周、每月上限；重试无法解除，等待到达上限会结束请求，会话会显示指引。把用尽的密钥从绑定中去掉后重新绑定（`moai key-use glm a,c,d`）并重新启动；`moai glm -a -r <session id> --name agent-<name> --key <other name>` 在新密钥上继续同一段对话。z.ai 的高峰时段是周一至周五 14:00–18:00 UTC+8，重置时间也按这个时钟，见 [z.ai 开发者文档](https://docs.z.ai/devpack/overview)及其 [FAQ](https://docs.z.ai/devpack/faq)。
 
-`moai glm` 会话把同时运行的子代理和工作流代理各限制为 4 个（`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`、`CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`）。启动时的 shell 里已经设了值的，沿用该值。设置文件 `env` 块里写的值优先于启动器注入的值。
+`moai glm` 会话把同时运行的子代理和工作流代理各限制为 4 个（`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`、`CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`）。重试看门狗及其 30 分钟的等待上限同样是默认值（`CLAUDE_CODE_RETRY_WATCHDOG`、`CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS`）。这四个变量中，启动时的 shell 里已经设了非空值的沿用该值，启动时会指出变量名；空值视为未设置。设置文件 `env` 块里写的值优先于启动器注入的值。
 
 ## 文件夹被移动的警告
 

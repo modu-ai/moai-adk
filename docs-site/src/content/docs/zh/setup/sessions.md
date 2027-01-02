@@ -3,7 +3,7 @@ title: 会话
 description: 用 moai cc 和 moai glm 启动会话，了解 leader 与通道两种角色、启动器默认值和用量限制。
 sidebar:
   order: 1
-source_blob: "9f5649237068bf7fef646f83bdd2d2f3cfb10dc0"
+source_blob: "ebb97cf61676d46b69010efbb445714b5f409859"
 ---
 
 MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 高风险改动由另一个会话独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 需要评审的改动，作者、评审者和落地者是三个不同的会话。
@@ -44,10 +44,10 @@ flowchart TB
 - `--permissions`：保留权限提示 — 不传任何权限标志，宿主以它自己的设置所选的模式启动。没有它时，普通启动按宿主的模式开始：`cc` 为 auto 模式，`glm` 为绕过；带角色的启动（`-l`、`-a`）则以绕过模式启动。用户设置 `launcher.role_access` 为普通启动设定 `auto`、`full` 或 `prompt`（`moai update` 会在终端里把 `auto` 或 `full` 问一次）：`moai glm` 不使用 auto 模式，所以保存的 `auto` 在那里就是绕过，带角色的启动（`-l`、`-a`）则忽略该值。
 - `--advisor [<MODEL>]`：在 Claude 宿主上为高难度推理准备的第二个模型：`fable`、`opus`、`sonnet` 或完整的 `claude-*` id，省略时为 `opus`。默认没有，带 `-a` 时也一样；设置 `launcher.advisor` 把它打开，`--no-advisor` 覆盖该设置。可能计入用量额度。
 - `--alias-model`（仅 glm）：把全部四个模型别名（`opus`、`sonnet`、`haiku`、`fable`）都对准本次启动的模型，声明 `model: opus` 的子代理也以与通道相同的模型运行。模型是 `--model`，否则是已保存的 launcher 模型，再否则是角色默认模型；`moai cc` 会拒绝。用 `moai update` 保存为设置 `launcher.glm_alias_model` 后对每次启动都生效；没有该设置时沿用默认表。
-- `--autocompact <SIZE>`：`-l` 或 `-a` 启动的自动压缩窗口，取 100000 到 1000000 的 token 数，或 `400k`、`1M` 这样的写法。不给时 `moai cc` 不传窗口、由宿主决定，`moai glm` 则设为 1000000。没有角色的启动忽略该选项。
+- `--autocompact <SIZE>`：`-l` 或 `-a` 启动的自动压缩窗口，取 100000 到 1000000 的 token 数，或 `400k`、`1M` 这样的写法。不给时 `moai cc` 不传窗口、由宿主决定，`moai glm` 则每次启动都设为 1000000。没有角色的启动忽略该选项。
 - `--color <WHEN>`：`auto`、`always` 或 `never`。写在命令之前，例如 `moai --color never cc`。
 - `-r`、`--resume [<id>]`：按 id 或名称继续一个会话；不带值时打开宿主的会话选择界面。`-c`、`--continue` 继续当前文件夹里最近的一次对话；两个同时给出会被拒绝。通道用 `moai glm -a -r agent-ruth` 继续自己的对话；不是该通道名称的值，以及带 `-a` 时不带值的 `-r` 或 `-c`，都会被拒绝，并给出要重发的确切命令。leader 用 `moai cc -l -r <id>` 继续。
-- `--key <NAME>`：让本次启动恰好使用那个具名的 glm 密钥。绑定的列表仅在这一次启动中被忽略，该会话也和其他启动一样计入那个密钥的运行中会话。不带 `--key` 启动时，绑定了一组密钥的项目会在本机运行中会话最少的密钥里随机挑一个。这也是被 429 卡住的通道换到另一个密钥上恢复的方式：`moai glm -a -r agent-<name> --key <other key>` 在新密钥上继续同一段对话。这些代码的含义见[密钥与模型](/zh/setup/keys-and-models/)。
+- `--key <NAME>`：让本次启动恰好使用那个具名的 glm 密钥。绑定的列表仅在这一次启动中被忽略，该会话也和其他启动一样计入那个密钥的运行中会话。如果环境中设置了非空的 `ANTHROPIC_AUTH_TOKEN`，则以它为准：此时 `--key` 和绑定的列表都不会使用，该会话也不计入任何密钥的运行中会话。不带 `--key` 启动时，绑定了一组密钥的项目会在本机运行中会话最少的密钥里随机挑一个。这也是被 429 卡住的通道换到另一个密钥上恢复的方式：`moai glm -a -r agent-<name> --key <other key>` 在新密钥上继续同一段对话。这些代码的含义见[密钥与模型](/zh/setup/keys-and-models/)。
 - 继续的会话不会再收到 `/moai agent` 或 `/moai leader` 这条输入 — 它的对话里已经有角色了。模式、effort、顾问和密钥 helper 的选择与新启动相同；`--dry-run` 也会显示继续用的命令。
 
 ## 会话名与注册表

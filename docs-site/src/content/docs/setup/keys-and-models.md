@@ -19,7 +19,7 @@ Run `moai key-use glm work` in the project folder: the project then uses the key
 
 ## Which key a launch uses
 
-`moai key-which glm` names where a `moai glm` launch from the current folder takes its key from — on a bundle it shows the candidates with their live counts and the scheme. `moai glm --key <name>` overrides the share for that launch alone: it uses exactly that named key and holds that key's live record like any launch (a `moai cc` launch with `--key` refuses — a named key is a GLM feature). A launch resolves its key in this order:
+`moai key-which glm` names where a `moai glm` launch from the current folder takes its key from — on a bundle it shows the candidates with their live counts and the scheme. `moai glm --key <name>` overrides the share for that launch alone: it uses exactly that named key and holds that key's live record like any launch (a `moai cc` launch with `--key` refuses — a named key is a GLM feature). A launch resolves its key in this order (the variable also outranks `--key`):
 
 1. The `ANTHROPIC_AUTH_TOKEN` environment variable — when it is set, the launch takes it and the vault is not read; `key-which glm` also names the vault pick the variable bypasses
 2. The name bound to the project (`moai key-use glm`)
@@ -30,9 +30,9 @@ A launch that picks a project's bound name stops when that key is absent or unre
 
 ## When a launch is rate-limited (429)
 
-GLM answers HTTP 429 with an inner code, and the code picks the fix. `[1302]` is transient burst pressure: another session or request holds the same key at that moment, and the credits are not the problem — every session launched with `moai glm` carries a retry watchdog that waits the burst out, with the wait bounded at 30 minutes. `[1308]` and `[1310]` mean the key's usage is exhausted — its 5-hour or weekly/monthly limit; retrying cannot clear them, the bounded wait ends the request, and the session shows the guidance. Rebind without the exhausted key (`moai key-use glm a,c,d`) and relaunch; `moai glm -a -r <session id> --name agent-<name> --key <other name>` continues the conversation on the new key. z.ai's peak hours are Mon–Fri 14:00–18:00 UTC+8 and the reset times follow that clock, per the [z.ai developer documentation](https://docs.z.ai/devpack/overview) and its [FAQ](https://docs.z.ai/devpack/faq).
+GLM answers HTTP 429 with an inner code, and the code picks the fix. `[1302]` is transient burst pressure: another session or request holds the same key at that moment, and the credits are not the problem — every session launched with `moai glm` carries a retry watchdog that waits the burst out, with the wait bounded at 30 minutes by default. `[1308]` and `[1310]` mean the key's usage is exhausted — its 5-hour or weekly/monthly limit; retrying cannot clear them, the bounded wait ends the request, and the session shows the guidance. Rebind without the exhausted key (`moai key-use glm a,c,d`) and relaunch; `moai glm -a -r <session id> --name agent-<name> --key <other name>` continues the conversation on the new key. z.ai's peak hours are Mon–Fri 14:00–18:00 UTC+8 and the reset times follow that clock, per the [z.ai developer documentation](https://docs.z.ai/devpack/overview) and its [FAQ](https://docs.z.ai/devpack/faq).
 
-Every `moai glm` session also caps concurrent subagents and workflow agents at 4 each (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`). A value already set in the launching shell is kept. A value set in a settings file's `env` block wins over the values the launcher injects.
+Every `moai glm` session also caps concurrent subagents and workflow agents at 4 each (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`). The retry watchdog and its 30-minute wait bound are defaults too (`CLAUDE_CODE_RETRY_WATCHDOG`, `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS`). For all four variables, a non-empty value already set in the launching shell is kept and the launch names it; an empty one counts as unset. A value set in a settings file's `env` block wins over the values the launcher injects.
 
 ## The moved-folder warning
 
