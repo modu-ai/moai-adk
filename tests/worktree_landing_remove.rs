@@ -3421,6 +3421,30 @@ fn step_names_kept_names_blocking_paths_and_stays_kept() {
     assert_eq!(wt_step["status"], json!("kept"), "{detail}");
 }
 
+/// AC-9: the apply's own refusal names the path that blocked it, here a taken records
+/// destination; a temporary reason's text in that path does not turn the step deferred.
+#[test]
+fn a_refusal_naming_a_path_with_a_temporary_word_stays_kept() {
+    let w = World::new();
+    let k = w.kit_card("steps-taken");
+    fill_leftovers(&w, &k);
+    exclude(&w, "docs/process_in_use.md");
+    put(&k.wt.join("docs/process_in_use.md"), "note\n");
+    let at = moved_to(&w, "steps-taken", "docs/process_in_use.md");
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    fs::write(&at, "an earlier record\n").unwrap();
+    let got = w.land(&k.card);
+    let entry = outbox(&got, &k.card);
+    let step = &entry["worktrees"][0];
+    let detail = step["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("destination name exists") && detail.contains("process_in_use"),
+        "the taken destination did not refuse the apply: {got}"
+    );
+    assert_eq!(step["status"], json!("kept"), "{got}");
+    assert_eq!(entry["status"], json!("settled_with_kept"), "{got}");
+}
+
 /// AC-11: the dangerous path runs for real — the real binary, the machine's process table and a
 /// real `git worktree remove`. One repository holds the worktree with every leftover, a
 /// workspace `node_modules` and a workspace `.next` that each hold a link to a folder outside

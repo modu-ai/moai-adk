@@ -753,6 +753,35 @@ mod real_clock {
         assert!(left.is_empty(), "{left:?}");
     }
 
+    /// A queue line is not kept for an apply refusal that only names a path holding the text of
+    /// a temporary reason: here a taken records destination.
+    #[test]
+    fn a_queue_line_of_a_refusal_naming_a_temporary_word_is_used_up() {
+        let e = Env::new();
+        let own = e.worktree("wt-taken");
+        let landing = e.landed_card(&own, Some("card/taken"));
+        let exclude = e.project.join(".git/info/exclude");
+        fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        fs::write(&exclude, "docs/process_in_use.md\n").unwrap();
+        fs::create_dir_all(own.join("docs")).unwrap();
+        fs::write(own.join("docs/process_in_use.md"), "note\n").unwrap();
+        let at = moai_cli::home_workdir::reports_dir(e.home.path(), &e.project)
+            .unwrap()
+            .join("worktree-evidence/wt-taken/docs/process_in_use.md");
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(&at, "an earlier record\n").unwrap();
+
+        let queue = e.queue();
+        fs::write(&queue, "refs/heads/card/taken\n").unwrap();
+        let got = e.clean(&landing);
+        assert!(
+            got.to_string().contains("destination name exists"),
+            "the taken destination did not refuse the apply: {got}"
+        );
+        assert!(own.is_dir(), "{got}");
+        assert_eq!(fs::read_to_string(&queue).unwrap_or_default(), "", "{got}");
+    }
+
     /// A taken file left by a run that died is read by the next run and removed after it.
     #[test]
     fn a_leftover_draining_file_is_read_by_the_next_run() {
