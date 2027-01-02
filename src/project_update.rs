@@ -2686,6 +2686,9 @@ fn undo_order_rows() -> Value {
             {"step": "go-residue", "commands": [
                 "moai go-residue-revert <PROJECT> --receipt <receipt of the go-residue step> --permission-reference <reference>",
             ], "note": "only when a go-residue-apply ran (the user picked it); it puts the moved files back from their backup and leaves an item as a conflict when its place is taken"},
+            {"step": "go-mcp", "commands": [
+                "moai go-mcp-revert --target project --receipt <receipt of the go-mcp step> --permission-reference <reference> <PROJECT>",
+            ], "note": "only when a go-mcp-apply ran (the user picked it); it puts the `.mcp.json` entry back, and runs before go-state-revert sets aside the state folder that holds its receipt"},
             {"step": "go-state", "commands": [
                 "moai go-state-revert-plan <PROJECT> --backup <backup of the go-state step>",
                 "moai go-state-revert --backup <backup of the go-state step> --plan-digest <digest of that plan> --permission-reference <reference> <PROJECT>",
@@ -2767,7 +2770,7 @@ fn go_residue_step(root: &Path, shown: &str, others_pending: bool) -> Result<Ste
             format!(
                 "{} surveyed files are listed; none is a Go file to move now (files in use and \
                  files kept for an unread reader stay; markers, earlier-generation folders and \
-                 files another step owns wait for their own step)",
+                 files this step never moves stay where they are)",
                 survey.items.len(),
             ),
         )

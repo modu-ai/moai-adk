@@ -3,7 +3,7 @@ title: v3.x から v4.x へのマイグレーション
 description: プロジェクトとホームの状態を、MoAI v3.x(Go 世代)から v4.x(Rust 世代)へ移します。
 sidebar:
   order: 3
-source_blob: "21b8450de7456abb46f7ec3b0ecb0fab83ac9d5b"
+source_blob: "6063e6fd2d5fee0e8a4759af307abeb026bee7bb"
 ---
 
 MoAI の 2 つの世代は、どちらも `moai` という名前のコマンドをインストールします。**Go 世代**(v3.x。公開済みの最新リリースは `v3.1.2`)と **Rust 世代**(v4.x。最初のリリースは v4.2650.0 です。[インストール](/ja/start/install/) を見てください)。`moai --version` が 2 つを見分けます — v4 の行は `(rust)` で終わる — そして 2 つの世代は互いを更新しません。ですから、一方からもう一方へ移るマシンは、このページのムーバーコマンドで状態を一緒に移します。
@@ -45,7 +45,7 @@ v3 の `moai update` は v4 を取得しません。v4 のリリースは GitHub
 
 ### プロジェクトの状態
 - `moai go-state-plan`、`moai go-state-apply`:プロジェクトの Go 時代の `.moai/` を、そのそばのバックアップ(`.moai-backup`、その名前が使われていれば `.moai-backup-<UTC>`)へ、プレビューしてから移します。`moai go-state-revert-plan` と `moai go-state-revert` は、フォルダー移動をプレビューして元に戻します。
-- `moai go-residue-apply`、`moai go-residue-revert`:選ばれた Go 世代の残り物(`go-state-plan` のプレビューが見つけた、両方の世代が使えるファイル)を `.moai/backups/` の下のバックアップへ移し、元に戻します。選ばれた集合の外は何も移りません。
+- `moai go-residue-apply`、`moai go-residue-revert`:Go 世代が残したファイル(`moai project-update-plan` の `go-residue` ステップが v3 の manifest を根拠に一覧にするもの)を `.moai/backups/` の下のバックアップへ移し、元に戻します。v3 が書いたバイトのままのファイルはまとめて移せます。編集したファイルは、自分で選んだときだけ移ります。git が追跡しているファイル、ホストの設定、ルートの指示ファイル、`.mcp.json` と `.gitignore` はそのまま残り、調査で読み手が見つかったファイルも残ります。調査が調べるのは、指示ファイルとその `@` import、`.claude/rules`、2 つの設定ファイルとそこに書かれたスクリプト、status line の設定だけです。それ以外の場所(自作の command や Makefile など)だけが読むファイルは一緒に移り、revert で元に戻ります。
 - `moai go-hooks-plan`、`moai go-hooks-apply`、`moai go-hooks-revert`:Go 時代のプロジェクト **フック**(古いセットアップがホストの設定に書き込んだ小さなスクリプト)を、この世代の集合に置き換え、その置き換えを元に戻します。
 - `moai go-settings-plan`、`moai go-settings-apply`、`moai go-settings-revert`:プロジェクト設定から Go 時代の設定キーを取り除き、その取り除きを元に戻します。
 

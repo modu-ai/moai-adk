@@ -594,7 +594,8 @@ fn shape_e_backup_lock_needs_the_leftovers_revert_first() {
     // The printed order always lists the go-residue revert between the move of the Go folder and
     // the generation step, as in `the_printed_undo_order_takes_the_chain_back_to_the_start_bytes`.
     let mut forward = ORDER.to_vec();
-    forward.insert(2, "go-residue");
+    forward.insert(2, "go-mcp");
+    forward.insert(3, "go-residue");
     // The `claude-md` row follows the leftovers row: it is always printed, for the user's pick.
     let mut expected = vec!["leftovers", "claude-md"];
     expected.extend(forward.iter().rev());
@@ -842,9 +843,11 @@ fn the_printed_undo_order_takes_the_chain_back_to_the_start_bytes() {
     // `claude-md` is listed first: it applies after the install steps, on the user's pick only,
     // so this walk, which runs the commands the steps print, never applies it.
     assert!(!w.order.iter().any(|s| s == "claude-md"), "{:?}", w.order);
-    // The printed order always lists the go-residue revert, for an apply that ran; none ran here.
+    // The printed order always lists the go-residue and go-mcp reverts, for an apply that ran;
+    // none ran here.
     let mut reverse = ORDER.to_vec();
-    reverse.insert(2, "go-residue");
+    reverse.insert(2, "go-mcp");
+    reverse.insert(3, "go-residue");
     reverse.reverse();
     reverse.insert(0, "claude-md");
     assert_eq!(printed, reverse, "{}", w.last["undo_order"]);
@@ -923,8 +926,8 @@ fn the_printed_undo_order_takes_the_chain_back_to_the_start_bytes() {
     // other.
     let mut ran = 0;
     for step in steps.iter().filter(|s| s["step"] != "claude-md") {
-        // No go-residue apply ran, so there is no receipt for its printed revert to name.
-        if step["step"] == "go-residue" {
+        // No go-residue or go-mcp apply ran, so there is no receipt for their reverts to name.
+        if step["step"] == "go-residue" || step["step"] == "go-mcp" {
             continue;
         }
         for cmd in step["commands"].as_array().unwrap() {
