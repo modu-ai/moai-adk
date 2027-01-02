@@ -627,3 +627,80 @@ fn a_refused_split_of_a_released_card_writes_nothing() {
         assert_eq!(statuses, ["met", "open"], "{case}: {why}");
     }
 }
+
+/// Card C-1215: a run that stops after the new card was added leaves it behind; the next run
+/// moves the criteria to that card and adds no second one. Here the withdrawal of the old card
+/// fails once (a released card with no met criterion).
+#[test]
+fn a_rerun_after_a_failed_withdrawal_reuses_the_new_card() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    let head = w.landed_head();
+    w.release(&card);
+    w.sql(
+        "CREATE TRIGGER injected BEFORE INSERT ON event WHEN NEW.kind = 'card.withdraw' \
+         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+    let why = refusal(&w.split(&card, &head));
+    assert!(why.contains("is not closed"), "{why}");
+    assert_eq!(w.cards(), 2);
+    w.sql("DROP TRIGGER injected;");
+
+    let answer = result(&w.split(&card, &head));
+    assert_eq!(w.cards(), 2, "{answer}");
+    assert_eq!(answer["reused"], json!(true), "{answer}");
+    assert_eq!(w.state(&card), "hold");
+}
+
+/// The same for a run that stops between two withdrawals of criteria: the criteria still open
+/// move to the card the first run added.
+#[test]
+fn a_rerun_after_a_partial_move_reuses_the_new_card() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two", "three"]);
+    w.met(&card, 1);
+    let head = w.landed_head();
+    w.pass(&card, &head, &["2", "3"]);
+    w.end_lease(&card);
+    w.sql(&format!(
+        "CREATE TRIGGER injected BEFORE UPDATE ON card_ac WHEN NEW.card_id = {} AND NEW.seq = 3 \
+         AND NEW.status = 'withdrawn' BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        number(&card)
+    ));
+    let why = refusal(&w.split(&card, &head));
+    assert!(why.contains("run the same command again"), "{why}");
+    assert_eq!(w.cards(), 2);
+    w.sql("DROP TRIGGER injected;");
+
+    let answer = result(&w.split(&card, &head));
+    assert_eq!(w.cards(), 2, "{answer}");
+    assert_eq!(answer["reused"], json!(true), "{answer}");
+    assert_eq!(answer["moved"], json!([3]), "{answer}");
+    assert_eq!(w.state(&card), "done");
+    let new = answer["new_card"].as_str().unwrap().to_string();
+    let texts: Vec<String> = w.criteria(&new).into_iter().map(|c| c.0).collect();
+    assert_eq!(texts, ["two", "three"]);
+}
+
+/// Card C-1215: a card whose lease ended and whose head carries no PASS verdict cannot close, so
+/// the split is refused before it adds a card or moves a criterion.
+#[test]
+fn a_split_the_close_would_refuse_adds_no_card() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    w.met(&card, 1);
+    let head = w.landed_head();
+    w.end_lease(&card);
+    let events: i64 = w.query("SELECT count(*) FROM event");
+    let why = refusal(&w.split(&card, &head));
+    assert!(why.contains("nothing was moved"), "{why}");
+    assert_eq!(w.cards(), 1, "{why}");
+    assert_eq!(w.state(&card), "review");
+    assert_eq!(
+        w.query::<i64>("SELECT count(*) FROM event"),
+        events,
+        "{why}"
+    );
+    let statuses: Vec<String> = w.criteria(&card).into_iter().map(|c| c.1).collect();
+    assert_eq!(statuses, ["met", "open"]);
+}

@@ -455,12 +455,17 @@ fn marked_releases(
     let mut releases = Vec::new();
     for (seq, reason) in withdraw {
         for note in digit_runs(reason).into_iter().filter(|n| notes.contains(n)) {
-            // A note `card import` brought in never passed the leader's gate of `card note`,
-            // so its marker line releases nothing.
+            // Only a note the ledger records as passed by the leader's gate of `card note`
+            // releases (REQ-8): one written before that record, by another command or brought
+            // in by `card import` releases nothing.
             let body: Option<String> = conn
                 .query_row(
                     "SELECT body FROM card_note \
-                     WHERE card_id = ?1 AND note_id = ?2 AND origin = 'local'",
+                     WHERE card_id = ?1 AND note_id = ?2 AND origin = 'local' \
+                     AND EXISTS (SELECT 1 FROM event e WHERE e.card_id = ?1 \
+                                 AND e.kind = 'card.note' \
+                                 AND json_extract(e.payload, '$.note_id') = ?2 \
+                                 AND json_extract(e.payload, '$.leader_checked') = 1)",
                     rusqlite::params![card_id, note],
                     |r| r.get(0),
                 )
@@ -962,7 +967,11 @@ pub(super) fn close(
             "only the leader releases a verdict hold: give --by {LEADER_BY}"
         )));
     }
-    if !withdraw.is_empty() && req.by != LEADER_BY {
+    // The check `card split` asks before it moves anything writes nothing, whoever splits.
+    if !withdraw.is_empty()
+        && req.by != LEADER_BY
+        && basis != (Withdrawal::Moved { check_only: true })
+    {
         // REQ-4, the rule `card land` applies to its own call: the leader word, literally.
         return Err(unchanged(format!(
             "only the leader withdraws criteria of a landed card: give --by {LEADER_BY}"

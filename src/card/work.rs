@@ -447,7 +447,8 @@ pub fn note_at(
     }
     // SPEC-20261226-landed-card-close REQ-6: a `withdraw-criteria:` line releases verdict holds,
     // so only the leader writes one.
-    if super::finish::has_withdraw_marker(text) {
+    let marker = super::finish::has_withdraw_marker(text);
+    if marker {
         refuse_unless_leader(
             project,
             req.session,
@@ -486,7 +487,13 @@ pub fn note_at(
     if let Some(want) = generation {
         check_generation(ledger.conn(), card_id, want, "a note")?;
     }
-    let note = workflow::add_note(
+    // The record of the leader check goes into the same transaction as the note (REQ-8).
+    let add = if marker {
+        workflow::add_leader_checked_note
+    } else {
+        workflow::add_note
+    };
+    let note = add(
         &mut ledger,
         card_id,
         req.kind,

@@ -480,13 +480,13 @@ fn ended_holders_reference_finishes_with_the_head_and_one_met_per_open_criterion
 }
 
 /// SPEC-20261213-ended-holder-cards AC-10 (REQ-19): a criterion a reviewer holds is never given
-/// to `card finish`, which checks no hold, and clearing a blocked takeover destroys nothing.
+/// to `card finish`, which refuses the close, and clearing a blocked takeover destroys nothing.
 #[test]
 fn ended_holders_reference_never_finishes_a_held_criterion() {
     ended_has("A `verdict_hold(<reviewer>)` criterion is never put in `--met`, whatever evidence there is: only that reviewer's newer PASS of the head which omits it frees it.");
     ended_has("when every open criterion is held, run no `card finish`.");
     ended_has("A held criterion already marked met means no `card finish` until that reviewer's newer PASS");
-    ended_has("`card finish` does not check holds: given every open number, held ones included, it closes the card over the reviewer.");
+    ended_has("`card finish` refuses to close a card while a verdict holds a criterion (`finish_held`): given every open number, held ones included, it writes nothing.");
     ended_has("Clearing it never means deleting drafts or stashes or killing a process.");
 }
 
