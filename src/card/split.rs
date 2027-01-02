@@ -25,9 +25,12 @@
 //! asks every gate of the close and writes nothing, and steps 4 and 5 are one write: the close
 //! withdraws the moved criteria and drops the holds on them, which do not follow to the new card.
 //!
+//! Every gate of the close of step 5 that does not depend on the moved criteria is asked before
+//! step 1, so a split the close would refuse adds no card.
+//!
 //! A stop after step 2 leaves this session holding the card; a stop after step 3 leaves the new
-//! card beside the old criteria. A second run reads the ledger again and moves only what is still
-//! open, so it never copies a criterion twice.
+//! card beside the old criteria. A second run reads the ledger again, moves only what is still
+//! open and moves it to the card the earlier run added: no second card, no criterion twice.
 
 use super::command::{self, open_for_write, AddRequest};
 use super::dispatch::{self, ReclaimRequest};
@@ -69,6 +72,47 @@ struct Before {
     reservation: Option<(i64, String, String, bool)>,
     /// The refusal for a `met` criterion a verdict still holds, when there is one.
     held: Option<String>,
+    /// The cards an earlier run split from this one, newest first, withdrawn and folded ones
+    /// left out.
+    earlier: Vec<Earlier>,
+}
+
+/// A card an earlier `card split` added for the card that is split now.
+struct Earlier {
+    card_id: i64,
+    state: String,
+    criteria: Vec<String>,
+}
+
+/// The cards the `card.add` record of [`command::add_split`] names as split from `name`, with the
+/// criteria still open on each. The body of a card says nothing here: anyone can write it.
+fn earlier_splits(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<Vec<Earlier>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.card_id, c.state FROM card c WHERE EXISTS (SELECT 1 FROM event a \
+                  WHERE a.card_id = c.card_id AND a.kind = 'card.add' \
+                  AND json_extract(a.payload, '$.split_from') = ?1) \
+         AND NOT (c.state = 'hold' AND EXISTS (SELECT 1 FROM event e \
+                  WHERE e.card_id = c.card_id AND e.kind IN ('card.withdraw', 'card.fold'))) \
+         ORDER BY c.card_id DESC",
+    )?;
+    let cards = stmt
+        .query_map([name], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    let mut texts = conn
+        .prepare("SELECT text FROM card_ac WHERE card_id = ?1 AND status = 'open' ORDER BY seq")?;
+    cards
+        .into_iter()
+        .map(|(card_id, state)| {
+            let criteria = texts
+                .query_map([card_id], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(Earlier {
+                card_id,
+                state,
+                criteria,
+            })
+        })
+        .collect()
 }
 
 fn read_before(project: &Path, home: &Path, card_id: i64) -> Result<Before> {
@@ -133,6 +177,7 @@ fn read_before(project: &Path, home: &Path, card_id: i64) -> Result<Before> {
     let held = workflow::verdict_hold_refusal(conn, card_id, &contains, true)
         .map_err(|e| e.to_string())?
         .map(|refusal| refusal.to_string());
+    let earlier = earlier_splits(conn, &input::card_name(card_id)).map_err(sql)?;
     Ok(Before {
         state,
         kind,
@@ -142,6 +187,7 @@ fn read_before(project: &Path, home: &Path, card_id: i64) -> Result<Before> {
         met,
         reservation,
         held,
+        earlier,
     })
 }
 
@@ -219,10 +265,35 @@ pub fn split(
         }
     }
 
+    // A run that stopped after step 3 left its new card: the criteria go to that card.
+    // A done card holds no open criterion (the done guard of the ledger), so it covers none.
+    let reused = before.earlier.iter().find(|card| {
+        before
+            .open
+            .iter()
+            .all(|(_, text)| card.criteria.contains(text))
+    });
+    if let (None, Some(card)) = (reused, before.earlier.first()) {
+        let split = input::card_name(card.card_id);
+        let way = if card.state == "done" {
+            format!(
+                "is done; close {name} with `card finish {name}` on its evidence (or the \
+                 leader's --withdraw) instead"
+            )
+        } else {
+            "does not carry every criterion still open as an open one; add the missing ones to it \
+             (`card criterion-add`) or `card withdraw` it, then run this again"
+                .to_string()
+        };
+        return Err(refused(format!(
+            "{split} was already split from {name} and {way}; nothing was moved"
+        )));
+    }
+
     // 1. Prove and record the landing. With no `--met` this never closes a card that has an
     // open criterion; it refuses a head that git does not show inside the integration branch.
-    // A released card with a met criterion closes in step 5, so every gate of that close is
-    // asked here instead, with nothing written (REQ-2).
+    // A card with a met criterion closes in step 5, so every gate of that close is asked here
+    // first, with nothing written (REQ-2).
     let close_released = released && !withdrawn_whole;
     let request = |generation| FinishRequest {
         session: Some(req.session),
@@ -240,20 +311,25 @@ pub fn split(
             .map(|(seq, _)| (*seq, reason.to_string()))
             .collect()
     };
-    let landing = if close_released {
-        finish::close(
-            project,
-            home,
-            reference,
-            &request(None),
-            &moving("moved"),
-            &[],
-            Withdrawal::Moved { check_only: true },
-        )
-    } else {
-        finish::finish(project, home, reference, &request(None))
-    }
-    .map_err(|why| format!("{why}; nothing was moved"))?;
+    let checked = (!withdrawn_whole)
+        .then(|| {
+            finish::close(
+                project,
+                home,
+                reference,
+                &request(None),
+                &moving("moved"),
+                &[],
+                Withdrawal::Moved { check_only: true },
+            )
+        })
+        .transpose()
+        .map_err(|why| format!("{why}; nothing was moved"))?;
+    let landing = match checked {
+        Some(checked) if close_released => checked,
+        _ => finish::finish(project, home, reference, &request(None))
+            .map_err(|why| format!("{why}; nothing was moved"))?,
+    };
 
     // 2. Hold the card as this session: reclaim it unless this session's own lease is live. A
     // released card is closed by the leader without a reservation.
@@ -314,23 +390,20 @@ pub fn split(
         criteria: &texts,
         by: Some(req.by),
     };
-    let added = match before.spec.as_deref() {
-        Some(spec) => command::add_with_spec(
-            project,
-            home,
-            &add,
-            spec,
-            spec_link::Relation::SplitOf(&name),
-        ),
-        None => command::add(project, home, &add),
-    }
-    .map_err(|why| match generation {
-        Some(generation) => format!(
-            "{why}; this session holds {name} at generation {generation}, no criterion moved"
-        ),
-        None => format!("{why}; the landing is recorded, no criterion moved"),
-    })?;
-    let new_id = new_card_id(&added)?;
+    let (new_id, new_state) = match reused {
+        Some(card) => (card.card_id, card.state.clone()),
+        None => {
+            let added = command::add_split(project, home, &add, before.spec.as_deref(), &name)
+                .map_err(|why| match generation {
+                    Some(generation) => format!(
+                    "{why}; this session holds {name} at generation {generation}, no criterion \
+                     moved"
+                ),
+                    None => format!("{why}; the landing is recorded, no criterion moved"),
+                })?;
+            (new_card_id(&added)?, "draft".to_string())
+        }
+    };
     let new_name = input::card_name(new_id);
 
     // 4. Withdraw each moved criterion on the old card (a card that is withdrawn whole keeps
@@ -374,8 +447,8 @@ pub fn split(
             )
             .map_err(|why| {
                 format!(
-                    "{why}; {new_name} exists with the open criteria, {name} is unchanged: \
-                     withdraw {new_name} or close {name} once the refusal is lifted"
+                    "{why}; {new_name} exists with the open criteria, {name} is unchanged: run \
+                     the same command again once the refusal is lifted"
                 )
             })?
         } else {
@@ -399,7 +472,8 @@ pub fn split(
     Ok(json!({
         "action": "split", "card": name, "card_id": card_id,
         "head": req.head, "by": req.by,
-        "new_card": new_name, "new_card_id": new_id, "new_state": "draft",
+        "new_card": new_name, "new_card_id": new_id, "new_state": new_state,
+        "reused": reused.is_some(),
         "moved": moved, "generation": generation,
         "criteria_left_open": withdrawn_whole,
         "closed": closed, "closed_by": how,

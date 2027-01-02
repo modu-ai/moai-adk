@@ -437,7 +437,25 @@ pub fn actor(given: Option<&str>, action: &str) -> Result<String> {
 
 /// `card add`: a new `draft` card with its criteria and one `card.add` event, in one transaction.
 pub fn add(project: &Path, home: &Path, req: &AddRequest<'_>) -> Result<Value> {
-    insert_card(project, home, req, None, None)
+    insert_card(project, home, req, None, None, None)
+}
+
+/// The card `card split` adds for the criteria still open on `origin`: [`add`], or with `spec`
+/// [`add_with_spec`] as `--split-of`, and the `card.add` event records `split_from`. Only this
+/// call writes that record, so a later split run knows its own card from one that only reads
+/// like it (SPEC-20261226-landed-card-close REQ-2).
+pub(super) fn add_split(
+    project: &Path,
+    home: &Path,
+    req: &AddRequest<'_>,
+    spec: Option<&str>,
+    origin: &str,
+) -> Result<Value> {
+    if let Some(spec) = spec {
+        check_spec(project, spec)?;
+    }
+    let link = spec.map(|spec| (spec, spec_link::Relation::SplitOf(origin)));
+    insert_card(project, home, req, link, None, Some(origin))
 }
 
 /// [`add`] for a person or a lane that types `card add`: the same write after the similar-open-card
@@ -451,7 +469,7 @@ pub fn add_checked(
     req: &AddRequest<'_>,
     differs: &similar::Differs<'_>,
 ) -> Result<Value> {
-    insert_card(project, home, req, None, Some(differs))
+    insert_card(project, home, req, None, Some(differs), None)
 }
 
 /// `card add --spec <SPEC-ID> [--follow-up | --follow-up-of <card> | --split-of <card>]`
@@ -469,7 +487,7 @@ pub fn add_with_spec(
     relation: spec_link::Relation<'_>,
 ) -> Result<Value> {
     check_spec(project, spec)?;
-    insert_card(project, home, req, Some((spec, relation)), None)
+    insert_card(project, home, req, Some((spec, relation)), None, None)
 }
 
 /// [`add_with_spec`] after the similar-open-card screen, as [`add_checked`] is to [`add`].
@@ -482,7 +500,14 @@ pub fn add_with_spec_checked(
     differs: &similar::Differs<'_>,
 ) -> Result<Value> {
     check_spec(project, spec)?;
-    insert_card(project, home, req, Some((spec, relation)), Some(differs))
+    insert_card(
+        project,
+        home,
+        req,
+        Some((spec, relation)),
+        Some(differs),
+        None,
+    )
 }
 
 /// The SPEC a card names is of this generation, can be read and has no error finding.
@@ -512,6 +537,7 @@ fn insert_card(
     req: &AddRequest<'_>,
     link: Option<(&str, spec_link::Relation<'_>)>,
     differs: Option<&similar::Differs<'_>>,
+    split_from: Option<&str>,
 ) -> Result<Value> {
     let card = input::validate_add(&AddInput {
         title: req.title,
@@ -627,6 +653,9 @@ fn insert_card(
             }
             let key = ledger::new_event_key(tx, "card.add", Some(card_id))?;
             let mut payload = json!({"title": card.title, "criteria": card.criteria.len()});
+            if let Some(origin) = split_from {
+                payload["split_from"] = json!(origin);
+            }
             // The reason a card that looks like an open one was added anyway stays on the event.
             if let Some(extra) = named.as_ref().and_then(similar::Named::payload) {
                 payload["differs_from"] = extra["differs_from"].clone();

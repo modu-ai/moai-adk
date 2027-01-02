@@ -681,7 +681,10 @@ enum Action {
     /// and only once its lease ended: its criteria are copied and stay open on the withdrawn
     /// card, and a lease that still runs is refused before anything is written. A card with no
     /// open criterion is refused (use `card finish`). A second run moves only what is still
-    /// open. A `review` card whose reservation is `released` has nothing to reclaim: only
+    /// open, to the card the first run added; it is refused when that card does not carry every
+    /// open criterion. Also refused, with no card added: a state other than `active` or
+    /// `review`, a held `met` criterion, and a close of the split that would be refused (an
+    /// unproven landing, a HOLD, the verdict check of the landing). A `review` card whose reservation is `released` has nothing to reclaim: only
     /// `--by leader` splits it, the old card closes with the moved criteria withdrawn, and
     /// reviewer holds on them do not follow to the new card.
     ///
@@ -1878,7 +1881,12 @@ enum Action {
         /// Withdraw an open criterion with its reason, `N=REASON` (repeat for each; REASON names
         /// a `USER-DECISION` note of the card by number; leader only, a proven-landed card only).
         /// A reviewer hold on N is released only when a named note has a `withdraw-criteria:`
-        /// line listing N.
+        /// line listing N and `card note` recorded that note as the leader's. Refused with
+        /// nothing written: `--by` other than the leader, `--release-hold` or an evidence
+        /// option beside it, a card that changes no repository, a landing git does not prove,
+        /// a reason naming no `USER-DECISION` note, a HOLD, a refusing verdict check. This call
+        /// closes the card, so every other open criterion needs its `--met N=REF` in it, or
+        /// nothing is written.
         #[arg(long = "withdraw")]
         withdraw: Vec<String>,
         /// Release the standing reviewer hold on a criterion, `N=NOTE` (repeat for each; NOTE is

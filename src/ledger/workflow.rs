@@ -467,6 +467,35 @@ pub fn add_note(
     body: &str,
     reference: Option<&str>,
 ) -> Result<Note, WorkflowError> {
+    write_note(w, card_id, kind, author, session, body, reference, false)
+}
+
+/// [`add_note`] for a `withdraw-criteria:` note that `card note` took from the live leader
+/// session: the `card.note` event of the same transaction records that it passed that check, and
+/// a marker line releases a hold only with that record (SPEC-20261226-landed-card-close REQ-8).
+pub fn add_leader_checked_note(
+    w: &mut WriteLedger,
+    card_id: i64,
+    kind: &str,
+    author: &str,
+    session: Option<&str>,
+    body: &str,
+    reference: Option<&str>,
+) -> Result<Note, WorkflowError> {
+    write_note(w, card_id, kind, author, session, body, reference, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_note(
+    w: &mut WriteLedger,
+    card_id: i64,
+    kind: &str,
+    author: &str,
+    session: Option<&str>,
+    body: &str,
+    reference: Option<&str>,
+    leader_checked: bool,
+) -> Result<Note, WorkflowError> {
     let invalid = WorkflowError::InvalidInput;
     if !NOTE_KINDS.contains(&kind) {
         return Err(invalid(format!(
@@ -551,18 +580,15 @@ pub fn add_note(
             params![card_id, kind, author, body, reference, now],
         )?;
         let note_id = tx.last_insert_rowid();
-        reservation::add_event(
-            tx,
-            now,
-            author,
-            card_id,
-            "card.note",
-            // `session` is who wrote the note, whatever `author` claims; `null` without one.
-            &json!({
-                "note_id": note_id, "kind": kind, "ref": reference, "bytes": body.len(),
-                "author": author, "session": session,
-            }),
-        )?;
+        // `session` is who wrote the note, whatever `author` claims; `null` without one.
+        let mut payload = json!({
+            "note_id": note_id, "kind": kind, "ref": reference, "bytes": body.len(),
+            "author": author, "session": session,
+        });
+        if leader_checked {
+            payload["leader_checked"] = json!(true);
+        }
+        reservation::add_event(tx, now, author, card_id, "card.note", &payload)?;
         Ok(Ok(Note {
             note_id,
             card_id,
@@ -3480,7 +3506,9 @@ fn finish_writing(
                         "{text}; the leader releases a hold with `card finish --release-hold \
                          N=<USER-DECISION note number>`, or withdraws the criterion with \
                          `--withdraw`, naming a USER-DECISION note that has a \
-                         `withdraw-criteria: N` line"
+                         `withdraw-criteria: N` line and that `card note` recorded as the \
+                         leader's: one written before that record, or imported, releases \
+                         nothing, so write a new one"
                     )),
                     other => other,
                 }));

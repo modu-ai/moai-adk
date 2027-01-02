@@ -3,7 +3,7 @@ title: 리뷰와 머지
 description: READY 노트 뒤에 일어나는 일 — 정확한 헤드의 독립 리뷰, 판정, 랜딩, 그리고 릴리스 pull request 하나.
 sidebar:
   order: 6
-source_blob: "d8fa1e6017ff31da0cd9bb26bfc5659cd8b2d6c7"
+source_blob: "e282b0b9d03501e99236d62fdc170b7dfc230dab"
 ---
 
 아무것도 말 한마디로 랜딩되지 않습니다. 레인이 tier 2 변경을 제출하면 세 가지가 일어나고, 각각 직전과 다른 세션이 합니다(tier 0·1 변경은 바로 세 번째로 갈 수 있습니다. 아래 리뷰 tier 참고):
@@ -36,7 +36,7 @@ READY 노트가 밝히는 tier는 그 변경 경로의 하한보다 내려가지
 
 `moai card land <card> --head <40hex> --by leader`가 프로젝트의 로컬 통합 브랜치(`.moai/project.yaml`에 정하는, 기본값 `NeXT`)를 compare-and-swap 한 번으로 움직입니다 — 브랜치는 명령이 마지막으로 읽은 곳을 아직 가리킬 때만 움직입니다 — 그리고 같은 호출에서 카드를 닫습니다. tier 2 헤드는 정확히 그 헤드의 독립 PASS가 있어야 하고, 판정이 아직 없는 tier 0·1 헤드는 자기 카드 체크 통과와 테스트 약화 검사 통과로 랜딩합니다. 그 밖에는 거부합니다(`no_pass`, `receipt_missing`, `weakened_test`). `--preflight`는 첫 쓰기까지 모든 거부를 돌려 보고 아무것도 움직이지 않습니다.
 
-움직인 팁은 랜딩에서 한 번 답합니다: 명령은 `stale_base`로 답하고 아무것도 바꾸지 않습니다. 팁 위에 충돌 없이 머지되는 헤드는 `moai card land-queue`가 직접 합칩니다(tip이 첫 부모). 충돌하면(`needs_resolution`) 리더는 어느 워크트리에도 들어가지 않습니다. 리더가 지정한 통합 담당 레인이 자기 워크트리에서 풀어 tree id를 답하고, 리더가 `moai card rejoin <card> --head <40hex> --by leader --resolve-tree <tree>`를 실행하며, 그 결과 머지는 리뷰어의 판정을 받은 뒤 랜딩합니다. `moai card land-batch C-n=<head> … --by leader`는 조건을 갖춘 헤드 2~8개를 합친 결과에 검사 한 번으로 랜딩하고, 합치지 못하거나 혼자 실패한 헤드는 빼고 나머지를 랜딩합니다. `moai card land-queue --by leader`는 고르는 일까지 해 줍니다. 리뷰 중인 카드에서 조건을 갖춘 헤드를 골라 2~8개씩 묶어 위의 배치로 랜딩합니다. 조건을 갖춘 헤드가 하나뿐이면 짝을 기다리고, `--preflight`는 판정만 합니다. 보호 훅 — git의 `reference-transaction` 훅, `moai card guard`로 돕니다 — 가 기본 모드인 `enforce`에서는 통합 브랜치의 그 밖의 모든 변경을 거부하므로, 손으로도 리셋으로도 푸시로도 움직이는 사람은 없습니다. 다른 도구와 브랜치를 함께 쓰는 프로젝트는 `moai card guard-mode`로 `warn`이나 `allow`를 켤 수 있습니다([가드 모드](/ko/setup/host-settings/)).
+움직인 팁은 랜딩에서 한 번 답합니다: 명령은 `stale_base`로 답하고 아무것도 바꾸지 않습니다. 팁 위에 충돌 없이 머지되는 헤드는 `moai card land-queue`가 직접 합칩니다(tip이 첫 부모). 충돌하면(`needs_resolution`) 리더는 어느 워크트리에도 들어가지 않습니다. 리더가 지정한 통합 담당 레인이 자기 워크트리에서 풀어 tree id를 답하고, 리더가 `moai card rejoin <card> --head <40hex> --by leader --resolve-tree <tree>`를 실행하며, 그 결과 머지는 리뷰어의 판정을 받은 뒤 랜딩합니다. `moai card land-batch C-n=<head> … --by leader`는 조건을 갖춘 헤드 2~8개를 합친 결과에 검사 한 번으로 랜딩하고, 합치지 못하거나 혼자 실패한 헤드는 빼고 나머지를 랜딩합니다. `moai card land-queue --by leader`는 고르는 일까지 해 줍니다. 리뷰 중인 카드에서 조건을 갖춘 헤드를 골라 2~8개씩 묶어 위의 배치로 랜딩합니다. 조건을 갖춘 헤드가 하나뿐이면 짝을 기다립니다. `--preflight`는 판정만 하고 아무것도 지우지 않습니다. `--preflight` 없이 돌려 아무것도 랜딩하지 않은 실행은 미뤄진 워크트리 정리를 다시 시도하며, 모든 답의 `cleanup` 블록에 정리 뒤에도 남은 워크트리와 이유가 나옵니다. 보호 훅 — git의 `reference-transaction` 훅, `moai card guard`로 돕니다 — 가 기본 모드인 `enforce`에서는 통합 브랜치의 그 밖의 모든 변경을 거부하므로, 손으로도 리셋으로도 푸시로도 움직이는 사람은 없습니다. 다른 도구와 브랜치를 함께 쓰는 프로젝트는 `moai card guard-mode`로 `warn`이나 `allow`를 켤 수 있습니다([가드 모드](/ko/setup/host-settings/)).
 
 브랜치를 옮기기 전에 랜딩은 새로 들어갈 내용을 검사합니다. 배치는 각 헤드의 카드 체크가 이미 덮지 않은 부분만 돌리며, 돌릴 것이 없을 때도 있습니다. 다만 [프로젝트가 선언한 검사](/ko/workflow/verify/)는 다릅니다. 카드 체크가 무엇을 덮었든, 배치는 어느 헤드든 랜딩하기 전에 합친 커밋에서 이 검사를 돌립니다. 프로젝트의 `origin`이 github.com이고 `.github/workflows/land-gate.yml`이 있으면 이 검사는 GitHub에서 돕니다. `moai`가 랜딩할 커밋을 `candidate/land-<join12>-on-<tip12>`로 푸시하면 워크플로가 Linux와 Windows에서 검사하고, 실행이 끝나면 브랜치를 지웁니다. 빨간색이면 랜딩을 막습니다(배치는 실패한 헤드를 빼고 나머지를 랜딩합니다). 이 워크플로 파일은 `moai`가 만들어 주지 않습니다. 파일이 없거나 github.com `origin`이 없거나 GitHub에서 답이 오지 않으면 검사는 내 컴퓨터에서 돌립니다. `work_flow.land_gate: local`로 두면 항상 로컬에서 돌립니다.
 

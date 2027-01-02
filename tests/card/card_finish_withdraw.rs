@@ -820,3 +820,69 @@ fn a_marker_line_is_written_by_the_leader_only() {
     assert!(message.contains("withdraw-criteria"), "{message}");
     assert_eq!(w.dump(), before, "a refused note wrote nothing");
 }
+
+/// AC-8 of SPEC-20261226-landed-card-close revision 2 (REQ-3, REQ-4, REQ-8): a marked note the
+/// ledger has no leader-check record of, as one written before the revision, releases nothing; a
+/// new note the leader writes with `card note` does.
+#[test]
+fn a_marker_note_without_the_leader_record_releases_nothing() {
+    let w = World::new();
+    let card = w.card_named("fix", "src/", &["first", "second", "third"]);
+    let id = card.trim_start_matches("C-").parse::<i64>().unwrap();
+    w.pass_holding(id, &w.head, &[2]);
+    w.land_unreviewed(&card, &w.head);
+    Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap())
+        .unwrap()
+        .execute(
+            "INSERT INTO card_note (card_id, kind, author, body, ref, created_at) \
+             VALUES (?1, 'decision', 'leader', ?2, 'old-marker', unixepoch())",
+            rusqlite::params![id, "USER-DECISION drop it\nwithdraw-criteria: 2"],
+        )
+        .unwrap();
+    let old = w.count("SELECT max(note_id) FROM card_note");
+    // `card note` wrote such a note with its event, and the event recorded no leader check.
+    Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap())
+        .unwrap()
+        .execute(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES ('old-marker', unixepoch(), 'leader', ?1, 'card.note', \
+                     json_object('note_id', ?2))",
+            rusqlite::params![id, old],
+        )
+        .unwrap();
+    let met = ["1=card review note", "3=card review note"];
+
+    let before = w.dump();
+    let err = w
+        .finish(
+            &card,
+            Some(S_L),
+            "leader",
+            None,
+            &met,
+            &[(2, reason_naming(&[old]))],
+        )
+        .unwrap_err();
+    assert!(err.contains("finish_held"), "{err}");
+    assert!(err.contains("write a new one"), "{err}");
+    assert_eq!(w.dump(), before, "a refused call wrote nothing");
+
+    result(&w.note(
+        &card,
+        S_L,
+        "decision",
+        "USER-DECISION drop it\nwithdraw-criteria: 2",
+    ));
+    let new = w.count("SELECT max(note_id) FROM card_note");
+    let done = w
+        .finish(
+            &card,
+            Some(S_L),
+            "leader",
+            None,
+            &met,
+            &[(2, reason_naming(&[new]))],
+        )
+        .unwrap();
+    assert_eq!(done["closed"], json!(true), "{done}");
+}
