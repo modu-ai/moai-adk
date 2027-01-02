@@ -6116,10 +6116,15 @@ mod tests {
             );
         }
         // A landing asks git again: a list that is behind does not hide the worktree inside.
-        assert_eq!(
-            act_as_landing(&entry("remove"), &primary, &wt),
-            Err("refused: nested_worktree".to_string())
-        );
+        // `trim` first: it runs no file check, so that second read is all that keeps it there.
+        for action in ["trim", "remove"] {
+            assert_eq!(
+                act_as_landing(&entry(action), action, &primary, &wt),
+                Err("refused: nested_worktree".to_string()),
+                "{action}"
+            );
+        }
+        assert!(wt.is_dir() && inner.is_dir());
 
         let state = primary.join(crate::PROJECT_STATE_DIR);
         fs::create_dir_all(&state).unwrap();
@@ -6944,7 +6949,7 @@ mod tests {
                     fs::write(at.join("target/audit-x/findings.json"), "{}\n").unwrap();
                 }
             })));
-            let outcome = act_as_landing(&entry, &primary, &wt);
+            let outcome = act_as_landing(&entry, "remove", &primary, &wt);
             between_steps(None);
             assert_eq!(outcome, Err(format!("refused: {refusal}")), "{kind}");
             assert!(wt.is_dir(), "{kind}");
@@ -7035,6 +7040,7 @@ mod tests {
     #[cfg(unix)]
     fn act_as_landing(
         entry: &Value,
+        action: &str,
         primary: &Path,
         wt: &Path,
     ) -> std::result::Result<&'static str, String> {
@@ -7045,7 +7051,7 @@ mod tests {
         let worktrees = vec![primary.to_path_buf(), wt.to_path_buf()];
         act_on(
             entry,
-            "remove",
+            action,
             &wt.to_string_lossy(),
             primary,
             primary,
