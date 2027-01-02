@@ -265,6 +265,21 @@ mod tests {
         assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
     }
 
+    /// A bundle's preview lists its keys and names no one key as the one read.
+    #[test]
+    fn the_preview_of_a_bundle_lists_the_keys_and_picks_none() {
+        let mut v = dry_run();
+        v.as_object_mut().unwrap().remove("key_source");
+        v["candidates"] = json!([{"name": "work", "live": 2}, {"name": "spare", "live": 0}]);
+        let text = preview_text(&v);
+        assert!(
+            text.contains("one of work (2 live), spare (0 live)"),
+            "{text}"
+        );
+        assert!(!text.contains("read from"), "{text}");
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+    }
+
     #[test]
     fn on_cmd_the_preview_names_no_helper_it_left_out() {
         let mut v = dry_run();
