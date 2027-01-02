@@ -3878,8 +3878,8 @@ thread_local!(static BETWEEN_STEPS: std::cell::RefCell<Option<Box<dyn Fn()>>> =
     const { std::cell::RefCell::new(None) });
 
 /// Test seam: what happens in the worktree after the record moves and after the install delete,
-/// on this thread only.
-#[cfg(test)]
+/// on this thread only. The tests that set it are unix only.
+#[cfg(all(test, unix))]
 fn between_steps(hook: Option<Box<dyn Fn()>>) {
     BETWEEN_STEPS.with(|h| *h.borrow_mut() = hook);
 }
