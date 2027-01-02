@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261226-glm-key-random-share
 title: "GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-26
 branch: spec/glm-key-random-share-r3-20261226
+approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더 채팅", digest: "sha256:be9d686b9c0fe3ebaa5f28d6b9f3516fe49075bbbb2203080bb4212828da6b2b"}
 ---
 
 # GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요
