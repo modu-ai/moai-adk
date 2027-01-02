@@ -1,11 +1,10 @@
 ---
 id: SPEC-20261226-glm-key-random-share
 title: "GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요"
-status: approved
-revision: 2
+status: draft
+revision: 3
 created: 2026-12-26
-branch: spec/glm-key-random-share-20261226
-approval: {by: user, at: 2026-12-26, basis: "2026-12-26 사용자 선택, 리더 채팅: 도움말 문장 수정 허용 (USER-DECISION 노트 16181; digest는 승인 대상 문서의 moai spec show approval_digest를 작성 레인이 직접 읽은 값과 같아요)", digest: "sha256:70d97506ec026b5acc0032b8cce6bfec46396776241d43842e24b9ce71d049b2"}
+branch: spec/glm-key-random-share-r3-20261226
 ---
 
 # GLM 이름 키를 켜진 세션 수로 세어 무작위로 나눠 쓰고 429를 완화해요
@@ -51,7 +50,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-15: The shipped docs shall tell the reader that a value set in a settings file's `env` block wins over the launcher's injected values, because the host writes each `env` entry into the process environment replacing the value inherited from the shell.
 - REQ-16: A dry run, the compose display, `key-which` and `key-status glm` shall show the candidates with their live counts and the picking scheme instead of one next name.
 - REQ-17 (REQ-16): A dry run, the compose display, `key-which` and `key-status glm` shall create no live record, remove none and touch no turn state.
-- REQ-18: A launch with `--key <name>` shall use exactly that named key and hold that name's live record like any other launch · failure: none — a launch whose key comes from the environment variable or an unnamed vault entry records no live record, because no name is known to it.
+- REQ-18: A launch with `--key <name>` shall use exactly that named key and hold that name's live record like any other launch, unless a usable `ANTHROPIC_AUTH_TOKEN` is set in the environment: that value comes first, and `--key` does not replace it · failure: none — a launch whose key comes from the environment variable or an unnamed vault entry records no live record, because no name is known to it.
 - REQ-19: No key value shall appear in any output, log, live-record body, vault answer or test assertion.
 - REQ-20: A value shall reach the vault only through stdin or `--prompt`, as before.
 - REQ-21: The pick distribution, the live records, the counting, the sweep, the pick lock, the `--key` override, the env injection and the value bans shall be pinned by Rust tests that run the built binary with a temporary HOME and an injected seed, and never the user's real vault.
