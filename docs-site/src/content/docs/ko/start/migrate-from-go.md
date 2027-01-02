@@ -3,7 +3,7 @@ title: v3.x에서 v4.x로 마이그레이션
 description: 프로젝트와 홈 상태를 MoAI v3.x(Go 세대)에서 v4.x(Rust 세대)로 옮긴다.
 sidebar:
   order: 3
-source_blob: "ae2e9b6b723ac8318c8bd53aec65bc7c99a3d053"
+source_blob: "6063e6fd2d5fee0e8a4759af307abeb026bee7bb"
 ---
 
 MoAI의 두 세대가 같은 이름의 명령 `moai`를 설치한다. **Go 세대**(v3.x. 공개된 최신 릴리스는 `v3.1.2`)와 **Rust 세대**(v4.x. 첫 릴리스는 v4.2650.0이다. [설치](/ko/start/install/) 참고). `moai --version`이 둘을 구별한다 — v4 줄은 `(rust)`로 끝난다 — 그리고 두 세대는 서로를 갱신하지 않는다. 그러므로 세대를 옮기는 머신은 이 페이지의 무버(mover) 명령으로 상태를 함께 옮긴다.
@@ -45,7 +45,7 @@ v3의 `moai update`는 v4를 가져오지 않는다. v4 릴리스는 GitHub에�
 
 ### 프로젝트 상태
 - `moai go-state-plan`, `moai go-state-apply`: 프로젝트의 Go 시대 `.moai/`를 옆의 백업(`.moai-backup`, 이름이 이미 있으면 `.moai-backup-<UTC>`)으로 미리 보고, 옮긴다. `moai go-state-revert-plan`과 `moai go-state-revert`는 폴더 이동을 미리 보고 되돌린다.
-- `moai go-residue-apply`, `moai go-residue-revert`: Go 세대가 남긴 파일(`moai project-update-plan`의 `go-residue` 단계가 v3 manifest를 근거로 나열한 것)을 `.moai/backups/` 아래 백업으로 옮기고 제자리에 돌려 놓는다. v3가 쓴 바이트 그대로인 파일은 한 묶음으로 옮길 수 있고, 고친 파일은 직접 고를 때만 옮긴다. git이 추적하는 파일, 아직 무언가가 읽는 파일, 호스트 설정, 루트의 지침 파일, `.mcp.json`과 `.gitignore`는 제자리에 남는다.
+- `moai go-residue-apply`, `moai go-residue-revert`: Go 세대가 남긴 파일(`moai project-update-plan`의 `go-residue` 단계가 v3 manifest를 근거로 나열한 것)을 `.moai/backups/` 아래 백업으로 옮기고 제자리에 돌려 놓는다. v3가 쓴 바이트 그대로인 파일은 한 묶음으로 옮길 수 있고, 고친 파일은 직접 고를 때만 옮긴다. git이 추적하는 파일, 호스트 설정, 루트의 지침 파일, `.mcp.json`과 `.gitignore`는 제자리에 남고, 조사에서 읽는 곳이 확인된 파일도 남는다. 조사가 보는 곳은 지침 파일과 그 `@` import, `.claude/rules`, 설정 파일 2개와 거기 적힌 스크립트, status line 설정뿐이다. 그 밖의 곳(직접 만든 command나 Makefile 등)만 읽는 파일은 함께 옮겨지며, 되돌리기로 제자리에 돌아온다.
 - `moai go-hooks-plan`, `moai go-hooks-apply`, `moai go-hooks-revert`: Go 시대 프로젝트 **훅**(오래된 설정이 호스트 설정에 쓴 작은 스크립트)을 이 세대의 집합으로 교체하고, 교체를 되돌린다.
 - `moai go-settings-plan`, `moai go-settings-apply`, `moai go-settings-revert`: 프로젝트 설정의 Go 시대 설정 키를 정리하고, 정리를 되돌린다.
 

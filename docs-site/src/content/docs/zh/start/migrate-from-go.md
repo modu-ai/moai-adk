@@ -3,7 +3,7 @@ title: 从 v3.x 迁移到 v4.x
 description: 把你的项目状态和 home 状态从 MoAI v3.x（Go 世代）迁到 v4.x（Rust 世代）。
 sidebar:
   order: 3
-source_blob: "ae2e9b6b723ac8318c8bd53aec65bc7c99a3d053"
+source_blob: "6063e6fd2d5fee0e8a4759af307abeb026bee7bb"
 ---
 
 MoAI 有两个世代安装同名的命令 `moai`：**Go 世代**（v3.x；它最新发布的发行版是 `v3.1.2`）和 **Rust 世代**（v4.x，首个发行版是 v4.2650.0；见[安装](/zh/start/install/)）。`moai --version` 可以区分两者 — v4 的版本行以 `(rust)` 结尾 — 两个世代不会互相更新，所以一台从一个世代迁到另一个的机器，要用本页的迁移器命令把状态一起搬走。
@@ -46,7 +46,7 @@ v3 的 `moai update` 不会取来 v4。v4 的发行版在 GitHub 上标为 lates
 ### 项目状态
 
 - `moai go-state-plan`、`moai go-state-apply`：先预览，再把项目的 Go 时代 `.moai/` 移到它旁边的备份（`.moai-backup`，该名字已被占用时为 `.moai-backup-<UTC>`）。`moai go-state-revert-plan` 和 `moai go-state-revert` 预览并撤销一次文件夹移动。
-- `moai go-residue-apply`、`moai go-residue-revert`：把 Go 世代留下的文件（`moai project-update-plan` 的 `go-residue` 步骤根据 v3 manifest 列出的文件）移到 `.moai/backups/` 下的备份，并把它们放回去。与 v3 写入时逐字节相同的文件可以整批移动；改过的文件只有在你选中时才移动。git 跟踪的文件、仍有东西在读取的文件、宿主设置、根目录的指令文件、`.mcp.json` 和 `.gitignore` 都留在原处。
+- `moai go-residue-apply`、`moai go-residue-revert`：把 Go 世代留下的文件（`moai project-update-plan` 的 `go-residue` 步骤根据 v3 manifest 列出的文件）移到 `.moai/backups/` 下的备份，并把它们放回去。与 v3 写入时逐字节相同的文件可以整批移动；改过的文件只有在你选中时才移动。git 跟踪的文件、宿主设置、根目录的指令文件、`.mcp.json` 和 `.gitignore` 都留在原处，调查中找到读取方的文件也会保留。调查只查看指令文件及其 `@` 导入、`.claude/rules`、两个设置文件及其中写到的脚本，以及 status line 的配置。只被其他地方（例如你自己写的 command 或 Makefile）读取的文件会一起移走，revert 会把它放回原处。
 - `moai go-hooks-plan`、`moai go-hooks-apply`、`moai go-hooks-revert`：把 Go 时代的项目**钩子**（较早的设置写进宿主设置里的小脚本）替换为这一世代的集合，并撤销替换。
 - `moai go-settings-plan`、`moai go-settings-apply`、`moai go-settings-revert`：从项目设置中清理 Go 时代的设置键，并撤销清理。
 
