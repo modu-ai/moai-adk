@@ -219,8 +219,8 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 세 번째 리뷰 뒤에 더 고친 것:
 
 - 설치 폴더나 빌드 폴더를 지우지 못한 결과에도 `apply_failed` 이유가 붙어 대기열의 행과 이유별 개수에 나와요(REQ-10). 테스트: `land_queue_names_kept_a_failed_install_delete`.
-- 랜딩 정리의 적용 재확인은 git의 워크트리 목록을 다시 읽어, 적용을 시작한 뒤 안에 생긴 워크트리가 있으면 남겨요(REQ-3). 목록을 읽지 못하면 `status_unknown`이에요. 다른 모드는 예전처럼 적용이 처음 읽은 목록만 봐요(REQ-12). 테스트: `what_appears_during_an_install_delete_keeps_the_worktree`의 `nested`, `apply_reads_nesting_and_claims_again_right_before_it_acts`.
-- 위 두 테스트와 뮤턴트는 이 Mac에서 돌리지 못했어요(디스크 여유가 모자라 빌드가 거절돼요). 뮤턴트는 not_run이에요.
+- 랜딩 정리의 적용 재확인은 git의 워크트리 목록을 다시 읽어, 적용을 시작한 뒤 안에 생긴 워크트리가 있으면 남겨요(REQ-3). 목록을 읽지 못하면 `status_unknown`이에요. 다른 모드에서 `trim`은 예전처럼 적용이 처음 읽은 목록만 보고, `remove`는 파일 검사(`ignored_split`)가 예전처럼 목록을 다시 읽어요(REQ-12). 테스트: `what_appears_during_an_install_delete_keeps_the_worktree`의 `nested`, `apply_reads_nesting_and_claims_again_right_before_it_acts`.
+- `land_queue_names_kept_a_failed_install_delete`와 `what_appears_during_an_install_delete_keeps_the_worktree`는 이 Mac에서 돌리지 못해(디스크 여유가 모자라 빌드가 거절돼요) GitHub 카드 검사로 돌렸어요. 뮤턴트 결과는 아래 가드 뮤턴트에 있어요.
 
 관련 테스트(lib의 GC·브랜치·정리·최적화 모듈, 랜딩 정리·증거·삭제 확인·node 정리·카드 정리 대기열·브랜치 GC·워크트리 삭제 통합 테스트, `land_queue_`): 343/343 통과.
 
@@ -253,7 +253,8 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 - 브랜치 tip을 읽는 것과 지우는 것은 원자적이지 않고, git 출력에서 지운 커밋을 읽지 못하면 계획의 tip을 적어요.
 - 목적지 확인과 이동 사이에 목적지나 원본을 바꿔치기하는 경합은 막지 못해요.
 - 원본 쪽 경로의 링크 검사, 기록 목적지가 지울 워크트리 밖인지 보는 검사, 계획 뒤 이동의 재확인은 모든 모드에 걸려요. 지우는 일을 줄이기만 해요.
-- 적용을 시작한 뒤 안에 생긴 워크트리를 git에서 다시 찾는 것은 랜딩 정리에만 있어요. 다른 모드는 적용이 처음 읽은 목록만 봐요(REQ-12).
+- 적용을 시작한 뒤 안에 생긴 워크트리를 재확인이 따로 다시 찾는 것(`nested_since`)은 랜딩 정리에만 있어요. 다른 모드에서 `trim`은 적용이 처음 읽은 목록만 보고, `remove`는 파일 검사가 예전처럼 목록을 다시 읽어요(REQ-12).
+- 마지막 목록 읽기 뒤, 삭제가 끝나기 전에 생긴 워크트리는 막지 못해요.
 
 이번 변경 전부터 있던 동작:
 
@@ -304,5 +305,13 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 - `guard-mutant: card_land_queue_cli::land_queue_names_kept_an_apply_refusal | reason word of an apply refusal | exit 100`
 - `guard-mutant: rules_removed_a_run_folder_with_a_cachedir_tag_is_moved | receipt split of the stray check | exit 100`
 - `guard-mutant: rules_removed_a_run_folder_with_a_cachedir_tag_is_moved | receipt split of the apply re-check | exit 100`
+
+네 번째·다섯 번째 수정의 가드(head `316a3d273f`에 뮤턴트 커밋을 얹어 GitHub 카드 검사로 돌렸고, 뮤턴트는 카드 브랜치에 넣지 않았어요):
+
+- `guard-mutant: card_land_queue_cli::land_queue_names_kept_a_failed_install_delete | reason word of a failed delete | exit 100`
+- `guard-mutant: worktree_gc::tests::apply_reads_nesting_and_claims_again_right_before_it_acts | second read of the worktree list for a landing | exit 100`
+- `guard-mutant: worktree_gc::tests::what_appears_during_an_install_delete_keeps_the_worktree | second read of the worktree list for a landing | exit 100`
+
+두 번째 줄은 랜딩 `trim` 단언이 `trimmed`로 바뀌어 잡았어요. 세 번째 줄의 `nested`는 가드를 지워도 `remove`의 파일 검사가 남겨서, 이유 단어가 `files_outside_build_output`으로 달라지는 것으로 잡혀요.
 
 남은 일: 문서 카드(Plan 10), AC-13 측정.
