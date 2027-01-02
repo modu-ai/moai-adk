@@ -84,23 +84,22 @@ struct Earlier {
     criteria: Vec<String>,
 }
 
-/// How the body of the card a split adds begins: a later run finds that card by it.
-fn split_body_start(name: &str) -> String {
-    format!("Split from {name} after its head ")
-}
-
+/// The cards the `card.add` record of [`command::add_split`] names as split from `name`, with the
+/// criteria still open on each. The body of a card says nothing here: anyone can write it.
 fn earlier_splits(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<Vec<Earlier>> {
-    let start = split_body_start(name);
     let mut stmt = conn.prepare(
-        "SELECT c.card_id, c.state FROM card c WHERE substr(c.body, 1, length(?1)) = ?1 \
+        "SELECT c.card_id, c.state FROM card c WHERE EXISTS (SELECT 1 FROM event a \
+                  WHERE a.card_id = c.card_id AND a.kind = 'card.add' \
+                  AND json_extract(a.payload, '$.split_from') = ?1) \
          AND NOT (c.state = 'hold' AND EXISTS (SELECT 1 FROM event e \
                   WHERE e.card_id = c.card_id AND e.kind IN ('card.withdraw', 'card.fold'))) \
          ORDER BY c.card_id DESC",
     )?;
     let cards = stmt
-        .query_map([&start], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([name], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
-    let mut texts = conn.prepare("SELECT text FROM card_ac WHERE card_id = ?1 ORDER BY seq")?;
+    let mut texts = conn
+        .prepare("SELECT text FROM card_ac WHERE card_id = ?1 AND status = 'open' ORDER BY seq")?;
     cards
         .into_iter()
         .map(|(card_id, state)| {
@@ -268,17 +267,26 @@ pub fn split(
 
     // A run that stopped after step 3 left its new card: the criteria go to that card.
     let reused = before.earlier.iter().find(|card| {
-        before
-            .open
-            .iter()
-            .all(|(_, text)| card.criteria.contains(text))
+        card.state != "done"
+            && before
+                .open
+                .iter()
+                .all(|(_, text)| card.criteria.contains(text))
     });
     if let (None, Some(card)) = (reused, before.earlier.first()) {
         let split = input::card_name(card.card_id);
+        let way = if card.state == "done" {
+            format!(
+                "is done; close {name} with `card finish {name}` on its evidence (or the \
+                 leader's --withdraw) instead"
+            )
+        } else {
+            "does not carry every criterion still open as an open one; add the missing ones to it \
+             (`card criterion-add`) or `card withdraw` it, then run this again"
+                .to_string()
+        };
         return Err(refused(format!(
-            "{split} was already split from {name} and does not carry every criterion still open; \
-             add the missing ones to it (`card criterion-add`) or `card withdraw` it, then run \
-             this again; nothing was moved"
+            "{split} was already split from {name} and {way}; nothing was moved"
         )));
     }
 
@@ -369,9 +377,8 @@ pub fn split(
         None => format!("{name}: remaining criteria"),
     };
     let body = format!(
-        "{}{head12} landed. The criteria below were still open on {name}; each was withdrawn \
-         there with this card as the reason.",
-        split_body_start(&name)
+        "Split from {name} after its head {head12} landed. The criteria below were still open on \
+         {name}; each was withdrawn there with this card as the reason."
     );
     let texts: Vec<String> = before.open.iter().map(|(_, text)| text.clone()).collect();
     let add = AddRequest {
@@ -386,23 +393,14 @@ pub fn split(
     let (new_id, new_state) = match reused {
         Some(card) => (card.card_id, card.state.clone()),
         None => {
-            let added = match before.spec.as_deref() {
-                Some(spec) => command::add_with_spec(
-                    project,
-                    home,
-                    &add,
-                    spec,
-                    spec_link::Relation::SplitOf(&name),
-                ),
-                None => command::add(project, home, &add),
-            }
-            .map_err(|why| match generation {
-                Some(generation) => format!(
+            let added = command::add_split(project, home, &add, before.spec.as_deref(), &name)
+                .map_err(|why| match generation {
+                    Some(generation) => format!(
                     "{why}; this session holds {name} at generation {generation}, no criterion \
                      moved"
                 ),
-                None => format!("{why}; the landing is recorded, no criterion moved"),
-            })?;
+                    None => format!("{why}; the landing is recorded, no criterion moved"),
+                })?;
             (new_card_id(&added)?, "draft".to_string())
         }
     };

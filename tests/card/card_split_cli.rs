@@ -446,6 +446,8 @@ fn a_refused_reclaim_stops_with_nothing_moved() {
     let card = w.review_card_in(&["one", "two"], true);
     w.met(&card, 1);
     let head = w.landed_head();
+    // The close would pass, so the split reaches the reclaim.
+    w.pass(&card, &head, &[]);
     w.end_lease(&card);
     let why = refusal(&w.split(&card, &head));
     assert!(
@@ -466,6 +468,7 @@ fn a_live_lease_of_another_session_moves_nothing() {
     let card = w.review_card(&["one", "two"]);
     w.met(&card, 1);
     let head = w.landed_head();
+    w.pass(&card, &head, &[]);
     let why = refusal(&w.split(&card, &head));
     assert!(
         why.contains("the criteria and the card are unchanged"),
@@ -703,4 +706,91 @@ fn a_split_the_close_would_refuse_adds_no_card() {
     );
     let statuses: Vec<String> = w.criteria(&card).into_iter().map(|c| c.1).collect();
     assert_eq!(statuses, ["met", "open"]);
+}
+
+/// Card C-1215: only a card `card split` recorded as split from this one is reused; a card whose
+/// text only reads like one takes no criterion.
+#[test]
+fn a_card_that_only_reads_like_a_split_is_not_reused() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    let head = w.landed_head();
+    w.release(&card);
+    let texts = ["one".to_string(), "two".to_string()];
+    let body = format!("Split from {card} after its head {} landed.", &head[..12]);
+    moai_cli::card::command::add(
+        &w.project,
+        w.home.path(),
+        &moai_cli::card::command::AddRequest {
+            title: "reads like a split",
+            body: &body,
+            kind: None,
+            priority: None,
+            scope: &[],
+            criteria: &texts,
+            by: Some("someone"),
+        },
+    )
+    .unwrap();
+
+    let answer = result(&w.split(&card, &head));
+    assert_eq!(answer["reused"], json!(false), "{answer}");
+    assert_eq!(w.cards(), 3, "{answer}");
+}
+
+/// Card C-1215: a split card that no longer holds a criterion as open takes it from no rerun; the
+/// run is refused with nothing moved.
+#[test]
+fn a_rerun_is_refused_when_the_split_card_no_longer_holds_a_criterion_open() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    let head = w.landed_head();
+    w.release(&card);
+    w.sql(
+        "CREATE TRIGGER injected BEFORE INSERT ON event WHEN NEW.kind = 'card.withdraw' \
+         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+    refusal(&w.split(&card, &head));
+    w.sql(
+        "DROP TRIGGER injected; \
+         UPDATE card_ac SET status = 'withdrawn', withdrawn_reason = 'dropped' \
+         WHERE card_id = 2 AND seq = 1;",
+    );
+
+    let why = refusal(&w.split(&card, &head));
+    assert!(why.contains("C-2 was already split from C-1"), "{why}");
+    assert!(why.contains("nothing was moved"), "{why}");
+    assert_eq!(w.cards(), 2, "{why}");
+    assert_eq!(w.state(&card), "review");
+}
+
+/// Card C-1215: a split card that is already done is not given criteria again; the rerun is
+/// refused and adds no second card.
+#[test]
+fn a_rerun_is_refused_when_the_split_card_is_done() {
+    let w = World::new();
+    let card = w.review_card(&["one", "two"]);
+    let head = w.landed_head();
+    w.release(&card);
+    w.sql(
+        "CREATE TRIGGER injected BEFORE INSERT ON event WHEN NEW.kind = 'card.withdraw' \
+         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+    refusal(&w.split(&card, &head));
+    // The split card is worked and closed: the ledger asks for met criteria, a landing record
+    // and the state steps up to `done`.
+    w.insert_event("C-2", "leader", "card.landed", &json!({}));
+    w.sql(
+        "DROP TRIGGER injected; \
+         UPDATE card_ac SET status = 'met', evidence_ref = 'checked' WHERE card_id = 2; \
+         UPDATE card SET state = 'ready' WHERE card_id = 2; \
+         UPDATE card SET state = 'active' WHERE card_id = 2; \
+         UPDATE card SET state = 'review' WHERE card_id = 2; \
+         UPDATE card SET state = 'done', closed_at = unixepoch() WHERE card_id = 2;",
+    );
+
+    let why = refusal(&w.split(&card, &head));
+    assert!(why.contains("is done"), "{why}");
+    assert_eq!(w.cards(), 2, "{why}");
+    assert_eq!(w.state(&card), "review");
 }
