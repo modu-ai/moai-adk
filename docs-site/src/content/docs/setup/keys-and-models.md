@@ -32,7 +32,7 @@ A launch that picks a project's bound name stops when that key is absent or unre
 
 GLM answers HTTP 429 with an inner code, and the code picks the fix. `[1302]` is transient burst pressure: another session or request holds the same key at that moment, and the credits are not the problem — every session launched with `moai glm` carries a retry watchdog that waits the burst out, with the wait bounded at 30 minutes. `[1308]` and `[1310]` mean the key's usage is exhausted — its 5-hour or weekly/monthly limit; retrying cannot clear them, the bounded wait ends the request, and the session shows the guidance. Rebind without the exhausted key (`moai key-use glm a,c,d`) and relaunch; `moai glm -a -r <session id> --name agent-<name> --key <other name>` continues the conversation on the new key. z.ai's peak hours are Mon–Fri 14:00–18:00 UTC+8 and the reset times follow that clock, per the [z.ai developer documentation](https://docs.z.ai/devpack/overview) and its [FAQ](https://docs.z.ai/devpack/faq).
 
-Every `moai glm` session also caps concurrent subagents and workflow agents at 4 each (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`). A value already set in the launching shell is kept.
+Every `moai glm` session also caps concurrent subagents and workflow agents at 4 each (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`). A value already set in the launching shell is kept. A value set in a settings file's `env` block wins over the values the launcher injects.
 
 ## The moved-folder warning
 

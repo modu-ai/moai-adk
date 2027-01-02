@@ -3,7 +3,7 @@ title: キーとモデル
 description: GLM のキーをボールトに保存し、プロジェクトをキーまたは束に紐付け、起動が使うキーを確認し、429 に対応し、フォルダ移動のあとに記録し直します。
 sidebar:
   order: 2
-source_blob: "9cb0eff38469ba99d0be5acfbfd18108aacca0a3"
+source_blob: "173e0647ecebeadf04e343179b40953fcda05238"
 ---
 
 `moai glm` は z.ai GLM 上で Claude Code のセッションを走らせます。GLM のセッションにはキーが必須です。キーで止まっているなら、このページの数個のコマンドで解決します。キーを保存し(`key-set`)、プロジェクトを紐付け(`key-use`)、起動が使うキーを確認し(`key-which`)、保存内容を確認・一覧します(`key-status`、`key-list`)。フォルダを移動したときの直し方は下にあります。z.ai に登録するなら[紹介リンク](https://z.ai/subscribe?ic=1NDV03BGWU)を使えます。このリンクで得られる紹介クレジットは、moai-adk のオープンソース開発の資金になります。z.ai には無料モデル(GLM-4.7-Flash、GLM-4.5-Flash)もあります。[z.ai の料金](https://docs.z.ai/guides/overview/pricing)を参照してください。
@@ -33,7 +33,7 @@ GLM のキーは、このマシンの moai 専用キーボールト(`~/.moai/vau
 
 GLM は HTTP 429 に内部コードを付けて応答し、そのコードが対処を決めます。`[1302]` は一時的なリクエストの集中です。その瞬間に同じキーを別のセッションやリクエストが使っているだけで、クレジットは問題ではありません。`moai glm` で起動したセッションには再試行ウォッチドッグが設定され、集中が収まるのを待ってから再試行します(待ち時間の上限は 30 分です)。`[1308]`・`[1310]` はそのキーの使用量を使い切ったものです。5 時間または週・月の上限で、再試行では解消されず、待ち時間の上限がリクエストを終えるとセッションが案内を表示します。使い切ったキーを外して結び付け直し(`moai key-use glm a,c,d`)、セッションを再起動してください。`moai glm -a -r <session id> --name agent-<name> --key <other name>` が同じ会話を新しいキーで続けます。z.ai のピーク時間帯は月–金 14:00–18:00 UTC+8 で、リセット時刻もこの時計に従います。[z.ai 開発者ドキュメント](https://docs.z.ai/devpack/overview)と [FAQ](https://docs.z.ai/devpack/faq) に書かれています。
 
-`moai glm` のセッションは、同時に動くサブエージェントとワークフローのエージェントをそれぞれ 4 に制限します（`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`、`CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`）。起動するシェルに値がすでにある場合は、その値をそのまま使います。
+`moai glm` のセッションは、同時に動くサブエージェントとワークフローのエージェントをそれぞれ 4 に制限します（`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`、`CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`）。起動するシェルに値がすでにある場合は、その値をそのまま使います。設定ファイルの `env` ブロックに書いた値は、ランチャーが設定する値より優先されます。
 
 ## フォルダ移動の警告
 

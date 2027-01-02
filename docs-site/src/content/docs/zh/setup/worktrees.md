@@ -3,7 +3,7 @@ title: 工作树
 description: 创建、移动和清理工作树 — 每个改动一份检出，放在共享的主检出旁边。
 sidebar:
   order: 5
-source_blob: "63a5830026aa122a3c5020601bcb88d6d9914942"
+source_blob: "7727e9ebf424fa054dc567776fb71708d868fc58"
 ---
 
 MoAI 的流程给每个改动一个专属的**工作树**（git 保存在主检出旁边的另一份检出）：通道在自己的工作树里处理自己的卡片，而**主检出**（你克隆下来的文件夹，机器上所有会话共用）绝不会被正在工作的会话写入。新的工作树放在 `<project>/.claude/worktrees/<name>`，每个改动一个文件夹。
@@ -28,7 +28,7 @@ flowchart TD
 
 ## 清理
 
-`moai worktree-remove-plan --integration-ref <ref>` 是针对 `.claude/worktrees/` 直接下一层工作树的只读删除预览：它列出已合并进集成 ref、且没有预留、没有改动、没有锁、没有进程、没有打开文件的工作树。它无法确认的事实会让该工作树被排除在外。可由已跟踪的 lockfile 重新安装的顶层 `node_modules` 不再让工作树被排除在外：它的字节数以 `rebuildable_install` 列出，apply 在 `git worktree remove` 之前一刻删除它（从不跟随链接）。`moai worktree-remove-apply` 用 `git worktree remove` 删除列出的工作树（从不加 force；分支保留），并在删除前一刻重新检查每一个。它需要 plan 的 digest 和一个 permission reference，而且只有用户确认清单之后，leader 才会运行它。通道绝不用手删除工作树：删除要走这一对命令。预览为列出的每个工作树输出一条 `--line <path>:<code>`，应用只处理这些行：只重新计算这些工作树，并在删除前一刻逐个重新检查，所以仓库其他地方的变化不会让它停下。预览之后发生变化或已消失的行会连同原因一起被跳过，其余继续；这些行与 plan 的 digest 不符时，它拒绝执行且不写入任何内容，也绝不删除这些行没有指向的工作树。
+`moai worktree-remove-plan --integration-ref <ref>` 是针对 `.claude/worktrees/` 直接下一层工作树的只读删除预览：它列出已合并进集成 ref、且没有预留、没有改动、没有锁、没有进程、没有打开文件的工作树。它无法确认的事实会让该工作树被排除在外。可由已跟踪的 lockfile 重新安装的顶层 `node_modules` 不再让工作树被排除在外：它的字节数以 `rebuildable_install` 列出，apply 在 `git worktree remove` 之前一刻删除它（从不跟随链接）。`moai worktree-remove-apply` 用 `git worktree remove` 删除列出的工作树（从不加 force），并在删除前一刻重新检查每一个。随后，若被删除工作树的分支已合并、没有在任何地方检出、没有被有效的卡片预留点名、也不是保留名称，就用 `git branch -d` 删除它。它需要 plan 的 digest 和一个 permission reference，而且只有用户确认清单之后，leader 才会运行它。通道绝不用手删除工作树：删除要走这一对命令。预览为列出的每个工作树输出一条 `--line <path>:<code>`，应用只处理这些行：只重新计算这些工作树，并在删除前一刻逐个重新检查，所以仓库其他地方的变化不会让它停下。预览之后发生变化或已消失的行会连同原因一起被跳过，其余继续；这些行与 plan 的 digest 不符时，它拒绝执行且不写入任何内容，也绝不删除这些行没有指向的工作树。
 
 列出的工作树里，除构建产物外可能还留着被忽略的文件。预览会逐个说明这些文件如何处理：`evidence_moves` 是删除前要移到 `~/.moai/reports/<project>/worktree-evidence/<工作树>/` 的记录（检查结果、审计发现、通道笔记），`disposable_rules` 是随工作树一起删除的可丢弃文件种类——旧的检查结果文件夹两边都可能归入。`evidence_reports` 字段给出这个报告文件夹，或说明为什么没有；记录无法移走的工作树会保留。应用时会重新读取这些文件，记录与列出内容不一致的工作树会被拒绝。
 
