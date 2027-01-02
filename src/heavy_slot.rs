@@ -77,7 +77,9 @@
 //! holder's own description handed down to this process, never for the slot file opened anew
 //! (REQ-5). While waiting, and in the one exit line every started COMMAND gets on stderr
 //! (`heavy-slot: <name> exited <code>; …`, 0 included), the load averages and the
-//! free disk space of the working folder are printed (AC-2). A run that passes its time
+//! free disk space of the working folder are printed (AC-2); where macOS answers, the space is
+//! printed as two values, free now and that plus what macOS can reclaim, and only the first is
+//! judged (C-1193). A run that passes its time
 //! limit (`--time-limit`, [`DEFAULT_TIME_LIMIT`] seconds; 0 switches it off) is ended with
 //! its whole process group — TERM, then KILL after a short grace — and the wrapper exits
 //! [`TIMED_OUT`]; the exit line then says `exited 124 (time limit <n>s)`. A machine below `--min-free-gb`
@@ -1575,6 +1577,9 @@ pub struct Memory {
 /// count and limit (SPEC-20261217-check-tool-rules REQ-5; `None` where the system gives none).
 struct Machine {
     free: Option<u64>,
+    /// The injected reclaimable bytes (`reclaim_gb`), for [`machine_line`] alone; never set from
+    /// the real machine and never judged.
+    reclaim: Option<u64>,
     swap: Option<u64>,
     memory: Option<Memory>,
     /// The calling user's live process count (`procs`), or `None` where the system gives none.
@@ -1631,7 +1636,7 @@ struct Machine {
 /// machine that is injected without a `cpu_free_pct` key gives no CPU reading at all. The keys
 /// `card=<C-n>` and `priority=<p0..p3>` give the caller's card rank in place of the ledger,
 /// `rank_from=ledger` asks for the real ledger lookup after all, and `age_cap_secs=<n>` sets the
-/// age cap.
+/// age cap. `reclaim_gb=<n>` is the second disk value macOS would give ([`machine_line`]).
 fn injected_machine() -> Option<Machine> {
     #[cfg(debug_assertions)]
     if let Ok(mut s) = std::env::var("MOAI_TEST_MACHINE") {
@@ -1649,6 +1654,7 @@ fn injected_machine() -> Option<Machine> {
 fn parse_machine(text: &str) -> Machine {
     let mut m = Machine {
         free: None,
+        reclaim: None,
         swap: None,
         memory: None,
         procs: None,
@@ -1668,6 +1674,7 @@ fn parse_machine(text: &str) -> Machine {
     for part in text.trim().split(',') {
         match part.split_once('=') {
             Some(("free_gb", v)) => m.free = v.parse::<u64>().ok().map(|g| g * 1_000_000_000),
+            Some(("reclaim_gb", v)) => m.reclaim = v.parse::<u64>().ok().map(|g| g * 1_000_000_000),
             Some(("swap_pct", v)) => m.swap = v.parse().ok(),
             Some(("pressure", v)) => {
                 m.memory.get_or_insert_with(Memory::default).pressure_level = v.parse().ok()
@@ -1703,6 +1710,7 @@ fn measured(folder: &Path) -> Machine {
     let procs = sys::procs();
     Machine {
         free: sys::free_bytes(folder),
+        reclaim: None,
         swap: sys::swap_pct(),
         memory: sys::memory(),
         procs: procs.map(|(p, _)| p),
@@ -2197,15 +2205,107 @@ pub fn earlier_dir(folder: &Path) -> Option<PathBuf> {
 }
 
 /// `load 1.23/0.98/0.75; disk free 41.2 GiB at <folder>` — what is known of the machine now.
-/// A value the system does not give is shown as `unknown`.
+/// A value the system does not give is shown as `unknown`. Where macOS gives a second reading
+/// the disk part shows both ([`disk_text`]).
 pub fn machine_line(folder: &Path) -> String {
     let load = sys::load()
         .map(|l| format!("{:.2}/{:.2}/{:.2}", l[0], l[1], l[2]))
         .unwrap_or_else(|| "unknown".into());
-    let disk = sys::free_bytes(folder)
-        .map(|b| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64))
-        .unwrap_or_else(|| "unknown".into());
+    let (free, reclaim) = match injected_machine() {
+        Some(m) => (m.free, m.reclaim),
+        None => (sys::free_bytes(folder), reclaimable_bytes(folder)),
+    };
+    let disk = disk_text(free, reclaim);
     format!("load {load}; disk free {disk} at {}", folder.display())
+}
+
+/// The disk part of [`machine_line`] (C-1193). With a usable second value both are in decimal
+/// GB, like the floor. Without one — no reading, 0, or less than what is free now — it is the
+/// one value in GiB.
+fn disk_text(free: Option<u64>, reclaim: Option<u64>) -> String {
+    let Some(free) = free else {
+        return "unknown".into();
+    };
+    match reclaim.filter(|&r| r > 0 && r >= free) {
+        Some(r) => format!(
+            "{:.1} GB ({:.1} GB with what macOS can reclaim)",
+            free as f64 / 1e9,
+            r as f64 / 1e9
+        ),
+        None => format!("{:.1} GiB", free as f64 / (1u64 << 30) as f64),
+    }
+}
+
+/// The space `folder`'s volume would have free once macOS reclaims what it may on its own (the
+/// Finder's "Available"), in bytes; `None` when the system gives no usable answer. It is shown
+/// only: no limit is judged on it (C-1193). CoreFoundation is called directly, so no package is
+/// added for the one key.
+#[cfg(target_os = "macos")]
+fn reclaimable_bytes(folder: &Path) -> Option<u64> {
+    use std::ffi::c_void;
+    use std::os::unix::ffi::OsStrExt;
+    use std::ptr;
+
+    /// `kCFNumberSInt64Type`.
+    const SINT64: isize = 4;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFURLVolumeAvailableCapacityForImportantUsageKey: *const c_void;
+        fn CFURLCreateFromFileSystemRepresentation(
+            allocator: *const c_void,
+            buffer: *const u8,
+            length: isize,
+            is_directory: u8,
+        ) -> *const c_void;
+        fn CFURLCopyResourcePropertyForKey(
+            url: *const c_void,
+            key: *const c_void,
+            value: *mut c_void,
+            error: *mut c_void,
+        ) -> u8;
+        fn CFNumberGetValue(number: *const c_void, kind: isize, value: *mut c_void) -> u8;
+        fn CFRelease(object: *const c_void);
+    }
+
+    let path = folder.as_os_str().as_bytes();
+    // SAFETY: `path` is `path.len()` readable bytes (with a length no NUL is needed) and a NULL
+    // allocator is the default one. The URL returned is ours to release (Create rule).
+    let url = unsafe {
+        CFURLCreateFromFileSystemRepresentation(ptr::null(), path.as_ptr(), path.len() as isize, 1)
+    };
+    if url.is_null() {
+        return None;
+    }
+    let mut number: *const c_void = ptr::null();
+    // SAFETY: `url` is live, the key is a constant string of the framework, and `number` is a
+    // pointer-sized slot the call fills with an object that is ours to release (Copy rule). A
+    // NULL error slot asks for no error object.
+    let found = unsafe {
+        CFURLCopyResourcePropertyForKey(
+            url,
+            kCFURLVolumeAvailableCapacityForImportantUsageKey,
+            (&mut number as *mut *const c_void).cast(),
+            ptr::null_mut(),
+        )
+    };
+    // SAFETY: `url` is the object created above, released once and not used again.
+    unsafe { CFRelease(url) };
+    if found == 0 || number.is_null() {
+        return None;
+    }
+    let mut bytes: i64 = 0;
+    // SAFETY: this key's value is a CFNumber, still live, and `bytes` is the i64 SINT64 asks for.
+    let read = unsafe { CFNumberGetValue(number, SINT64, (&mut bytes as *mut i64).cast()) };
+    // SAFETY: `number` was copied to us above, released once and not used again.
+    unsafe { CFRelease(number) };
+    u64::try_from(bytes).ok().filter(|&b| read != 0 && b > 0)
+}
+
+/// Other systems have no such reading, so their text stays the one-value one.
+#[cfg(not(target_os = "macos"))]
+fn reclaimable_bytes(_folder: &Path) -> Option<u64> {
+    None
 }
 
 #[cfg(unix)]
@@ -6772,6 +6872,61 @@ mod low_space_tests {
         assert!(low_space_line(Some(60 * GB), 61, Path::new("/w"))
             .unwrap()
             .ends_with("the floor is 61 GB"));
+    }
+}
+
+/// C-1193: the disk part of the machine text, and the real macOS reading behind its second
+/// value.
+#[cfg(test)]
+mod disk_text_tests {
+    use super::disk_text;
+
+    const GB: u64 = 1_000_000_000;
+
+    #[test]
+    fn two_values_share_one_decimal_unit() {
+        assert_eq!(
+            disk_text(Some(39_700_000_000), Some(120_400_000_000)),
+            "39.7 GB (120.4 GB with what macOS can reclaim)"
+        );
+        assert_eq!(
+            disk_text(Some(40 * GB), Some(40 * GB)),
+            "40.0 GB (40.0 GB with what macOS can reclaim)"
+        );
+    }
+
+    /// No reading, 0 and a value under what is free now are all "not known".
+    #[test]
+    fn no_second_value_keeps_the_current_text() {
+        for unusable in [None, Some(0), Some(39_699_999_999)] {
+            assert_eq!(
+                disk_text(Some(39_700_000_000), unusable),
+                "37.0 GiB",
+                "{unusable:?}"
+            );
+        }
+        assert_eq!(disk_text(Some(0), Some(0)), "0.0 GiB");
+    }
+
+    #[test]
+    fn no_free_reading_is_unknown() {
+        assert_eq!(disk_text(None, None), "unknown");
+        assert_eq!(disk_text(None, Some(120 * GB)), "unknown");
+    }
+
+    /// macOS answers a value for a folder that exists and nothing for one that does not. The
+    /// printed times are the cost of one reading (`--nocapture` shows them).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_answers_a_reclaimable_reading_for_a_folder() {
+        let d = tempfile::tempdir().unwrap();
+        for _ in 0..5 {
+            let began = std::time::Instant::now();
+            let got = super::reclaimable_bytes(d.path());
+            eprintln!("reclaimable_bytes {got:?} in {:?}", began.elapsed());
+            assert!(got.is_some_and(|b| b > 0), "{got:?}");
+        }
+        assert_eq!(super::reclaimable_bytes(&d.path().join("missing")), None);
     }
 }
 

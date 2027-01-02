@@ -1371,6 +1371,81 @@ fn a_machine_over_the_limits_starts_nothing() {
     }
 }
 
+/// The `machine` text `heavy-slot-status` answers on the machine `machine` describes.
+fn status_machine(dir: &Path, machine: &str) -> String {
+    let out = Command::new(EXE)
+        .env("MOAI_TEST_MACHINE", machine)
+        .args(["heavy-slot-status", "--dir"])
+        .arg(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["result"]["machine"].as_str().unwrap().to_string()
+}
+
+/// C-1193: where macOS gives a second reading, the status text and a disk refusal show both
+/// values in one decimal unit.
+#[test]
+fn status_and_a_disk_refusal_show_both_values() {
+    const BOTH: &str = "disk free 49.0 GB (120.0 GB with what macOS can reclaim) at ";
+    let machine = "free_gb=49,reclaim_gb=120,swap_pct=0";
+    let d = tempfile::tempdir().unwrap();
+    let status = status_machine(d.path(), machine);
+    assert!(status.contains(BOTH), "{status}");
+
+    let ran = d.path().join("ran");
+    let out = run(limited(&d.path().join("slots"), machine, &[], &ran));
+    assert_eq!(out.status.code(), Some(75), "{}", text(&out));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("disk free 49.0 GB at "), "{err}");
+    assert!(err.contains("is below 50 GB"), "{err}");
+    assert!(err.contains(BOTH), "{err}");
+    assert!(!ran.exists(), "ran anyway");
+}
+
+/// C-1193: the floor is judged on the space free now alone, however much macOS could reclaim.
+#[test]
+fn a_reclaimable_value_never_moves_the_floor() {
+    for (machine, flags, starts) in [
+        ("free_gb=49,reclaim_gb=500,swap_pct=0", &[][..], false),
+        ("free_gb=50,reclaim_gb=500,swap_pct=0", &[][..], true),
+        (
+            "free_gb=59,reclaim_gb=500,swap_pct=0",
+            &["--min-free-gb", "60"][..],
+            false,
+        ),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let ran = d.path().join("ran");
+        let out = run(limited(&d.path().join("slots"), machine, flags, &ran));
+        assert_eq!(
+            out.status.code(),
+            Some(if starts { 0 } else { 75 }),
+            "{machine}: {}",
+            text(&out)
+        );
+        assert_eq!(ran.exists(), starts, "{machine}");
+    }
+}
+
+/// C-1193: without a usable second reading (none, 0, or less than what is free now) the
+/// machine text is the one-value text in GiB.
+#[test]
+fn without_a_second_value_the_machine_text_is_unchanged() {
+    let d = tempfile::tempdir().unwrap();
+    for machine in [
+        "free_gb=49,swap_pct=0",
+        "free_gb=49,reclaim_gb=0,swap_pct=0",
+        "free_gb=49,reclaim_gb=48,swap_pct=0",
+    ] {
+        let status = status_machine(d.path(), machine);
+        let want = format!("; disk free 45.6 GiB at {}", d.path().display());
+        assert!(status.starts_with("load "), "{machine}: {status}");
+        assert!(status.ends_with(&want), "{machine}: {status}");
+    }
+}
+
 /// SPEC-20261217-check-tool-rules REQ-5..REQ-7: while the user's live process count reaches
 /// `limit * max_proc_pct / 100` of the user's process limit a slot refuses like the disk rule,
 /// naming the measured count and the limit; under the line, without the key, and without the
