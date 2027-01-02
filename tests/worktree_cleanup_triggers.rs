@@ -758,8 +758,27 @@ mod real_clock {
     #[test]
     fn a_queue_line_of_a_refusal_naming_a_temporary_word_is_used_up() {
         let e = Env::new();
+        // A second commit, so the head has a base a check record can name.
+        fs::write(e.project.join("b.txt"), "b\n").unwrap();
+        git(&e.project, &["add", "b.txt"]);
+        commit(&e.project, "two");
         let own = e.worktree("wt-taken");
         let landing = e.landed_card(&own, Some("card/taken"));
+        // The check record of the head proves the worktree, which lets its records move.
+        let head12 = git(&own, &["rev-parse", "--short=12", "HEAD"]);
+        let base12 = git(&own, &["rev-parse", "--short=12", "HEAD^"]);
+        let (head12, base12) = (head12.trim(), base12.trim());
+        let record = own.join(format!("target/check-affected-{head12}"));
+        fs::create_dir_all(&record).unwrap();
+        fs::write(
+            record.join("summary.txt"),
+            format!(
+                "check-affected base={base12} head={head12} targets=1 scans=listed:1 \
+                 test-threads=4 diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0 test=0 \
+                 result=PASS\n"
+            ),
+        )
+        .unwrap();
         let exclude = e.project.join(".git/info/exclude");
         fs::create_dir_all(exclude.parent().unwrap()).unwrap();
         fs::write(&exclude, "docs/process_in_use.md\n").unwrap();
