@@ -1885,8 +1885,9 @@ fn ensure_live_dir(home: &Path, dir: &Path) -> std::result::Result<(), Blocked> 
 /// [`Claim`] (REQ-3): a new private file (`0600`, a link is not followed) at
 /// `glm-key-live/<name>/<per-session unique>.live`, its body naming the key, the project
 /// folder, the process id and the start time and never a value (REQ-19). The record is made
-/// under the pick lock's critical section, so no launch reads the counts through the gap
-/// between the record's creation and its lock (REQ-7, REQ-8).
+/// and locked under a `.pending` name, which no sweep and no count reads, and is renamed to
+/// its `.live` name only once it is held: no launch and no probe meets an unlocked `.live`
+/// record, with or without the pick lock (REQ-3, REQ-7, REQ-8).
 pub fn record_live(home: &Path, folder: &str, name: &str) -> std::result::Result<Claim, Blocked> {
     record_live_with(home, folder, name, || ())
 }
@@ -1911,10 +1912,11 @@ fn record_live_with<T>(
     let dir = live_dir(home).join(name);
     ensure_live_dir(home, &dir)?;
     let path = live_record_path(home, name, &new_record_name());
-    let file = create_private_new(&path).map_err(|_| {
+    let pending = path.with_extension("pending");
+    let file = create_private_new(&pending).map_err(|_| {
         Blocked::new(
             "key_live_unwritable",
-            format!("{} cannot be created", path.display()),
+            format!("{} cannot be created", pending.display()),
             "check the permissions of your home state folder",
         )
     })?;
@@ -1931,16 +1933,18 @@ fn record_live_with<T>(
         .as_bytes(),
     );
     let _held = before_lock();
-    match file.try_lock() {
-        Ok(()) => Ok(Claim { _file: file }),
-        // The name is this process's own, so no other holder is expected; a lock that cannot
-        // be judged refuses the launch rather than counting it as recorded.
-        Err(_) => Err(Blocked::new(
-            "key_live_unwritable",
-            format!("{} cannot be locked", path.display()),
-            "check the permissions of your home state folder",
-        )),
+    // The name is this process's own, so no other holder is expected; a lock that cannot be
+    // judged, or a record that cannot be published, refuses the launch rather than counting
+    // it as recorded.
+    if file.try_lock().is_ok() && fs::rename(&pending, &path).is_ok() {
+        return Ok(Claim { _file: file });
     }
+    let _ = fs::remove_file(&pending);
+    Err(Blocked::new(
+        "key_live_unwritable",
+        format!("{} cannot be locked", path.display()),
+        "check the permissions of your home state folder",
+    ))
 }
 
 /// Picks one name of the bundle for a launch and holds its live record (REQ-7, REQ-8): under
