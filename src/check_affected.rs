@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod merged;
+mod needles;
 mod site;
 mod tmp;
 mod windows;
+
+use needles::{Body, Found, Needle};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -411,12 +414,8 @@ const EVERY_SOURCE_LINE: &str = "// check-affected: every-source-change";
 const WHEN_CHANGED: &str = "// check-affected: when-changed ";
 
 /// REQ-1: `path` is a source file and the test's own source carries the marker line.
-fn marked_for_source(path: &str, t: &TestFile) -> bool {
-    path.starts_with("src/")
-        && path.ends_with(".rs")
-        // The whole text first: a text without the marker has no line equal to it.
-        && t.text.contains(EVERY_SOURCE_LINE)
-        && t.text.lines().any(|l| l == EVERY_SOURCE_LINE)
+fn marked_for_source(path: &str, body: &Body) -> bool {
+    path.starts_with("src/") && path.ends_with(".rs") && body.marked_every_source()
 }
 
 /// REQ-3, REQ-4: the test holds the name of a command that `path` reaches.
@@ -425,18 +424,53 @@ fn runs_command_of(path: &str, t: &TestFile) -> bool {
 }
 
 /// REQ-8: `path` is under `tools/` and the test's own source holds it as text.
-fn names_tool(path: &str, t: &TestFile) -> bool {
-    path.starts_with("tools/") && t.text.contains(path)
+fn names_tool(path: &str, needle: &Needle, body: &Body) -> bool {
+    path.starts_with("tools/") && body.has(needle)
 }
 
-/// REQ-10: the test's own source declares `path` in a whole line.
-fn declares_path(path: &str, t: &TestFile) -> bool {
-    // The whole text first: a line equal to the marker and the path holds the path, so a text
-    // without the path has no such line.
-    t.text.contains(path)
-        && t.text
-            .lines()
-            .any(|l| l.strip_prefix(WHEN_CHANGED) == Some(path))
+/// Every text one selection call asks the test bodies about: for each changed path the forms the
+/// rules below search for, and the wording its hunks carry. A form left out here is still answered
+/// (see `needles`), only with a search of its own.
+fn needles_of(
+    lib: &str,
+    changed: &[String],
+    hunk_literals: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let member = |out: &mut BTreeSet<String>, key: &str| {
+        out.insert(key.to_string());
+        if let Some((parent, leaf)) = key.rsplit_once("::") {
+            out.insert(format!("{parent}::"));
+            out.insert(leaf.to_string());
+        }
+    };
+    for path in changed {
+        out.insert(path.clone());
+        if let Some(tail) = package_tail(path) {
+            out.insert(tail.to_string());
+        }
+        if let Some(under) = path.strip_prefix("tests/common/") {
+            out.insert(format!("common/{under}"));
+            member(&mut out, &format!("common::{}", stem(under)));
+        }
+        if let Some(rest) = path
+            .strip_prefix("src/")
+            .and_then(|p| p.strip_suffix(".rs"))
+        {
+            let file = rest.rsplit('/').next().unwrap_or(rest);
+            if file.contains('_') {
+                out.insert(format!("\"{file}\""));
+            }
+        }
+        if let Some((_, Some(key))) = module_of(path, lib) {
+            member(&mut out, &key);
+        }
+        if let Some(folder) = folder_module(path) {
+            out.insert(format!("{lib}::{folder}"));
+        }
+        out.extend(hunk_literals.get(path).into_iter().flatten().cloned());
+    }
+    out
 }
 
 /// The test that reads every skill file and every test file for the references they hold.
@@ -447,18 +481,23 @@ const SKILL_REFERENCES_SCAN: &str = "skill_references_scan";
 /// references when a path under `skills/` or a Rust file of `tests/` changes and the tree has that
 /// scan as a test target of its own. Every selection adds them and none loses a test by them
 /// (REQ-5).
-fn binary_rules(changed: &[String], tests: &[TestFile]) -> BTreeSet<String> {
-    let mut out: BTreeSet<String> = tests
+fn binary_rules(changed: &[String], found: &Found) -> BTreeSet<String> {
+    let paths: Vec<(&str, Needle)> = changed
         .iter()
-        .filter(|t| {
-            changed.iter().any(|p| {
-                marked_for_source(p, t)
-                    || runs_command_of(p, t)
-                    || names_tool(p, t)
-                    || declares_path(p, t)
+        .map(|p| (p.as_str(), found.needle(p)))
+        .collect();
+    let tests = found.tests();
+    let mut out: BTreeSet<String> = found
+        .bodies()
+        .filter(|b| {
+            paths.iter().any(|(p, needle)| {
+                marked_for_source(p, b)
+                    || runs_command_of(p, b.file)
+                    || names_tool(p, needle, b)
+                    || b.declares(p)
             })
         })
-        .map(|t| t.name.clone())
+        .map(|b| b.file.name.clone())
         .collect();
     let reads_all =
         |p: &String| p.starts_with("skills/") || (p.starts_with("tests/") && p.ends_with(".rs"));
@@ -708,7 +747,8 @@ pub fn select_pick(
     scan_list: Option<&str>,
     host_os: &str,
 ) -> Selection {
-    select_pick_in(THIS_CRATE, pick, changed, tests, scan_list, host_os)
+    let found = Found::new(tests, &needles_of(THIS_CRATE, changed, &BTreeMap::new()));
+    select_pick_in(THIS_CRATE, pick, changed, &found, scan_list, host_os)
 }
 
 /// [`select_pick`] for a tree whose library crate is `lib`.
@@ -716,10 +756,11 @@ fn select_pick_in(
     lib: &str,
     pick: Pick,
     changed: &[String],
-    tests: &[TestFile],
+    found: &Found,
     scan_list: Option<&str>,
     host_os: &str,
 ) -> Selection {
+    let tests = found.tests();
     // The card set is made by `select_card`; asked here, it is the lane set.
     let pick = if pick == Pick::Card { Pick::Lane } else { pick };
     let mut rust = BTreeSet::new();
@@ -738,18 +779,20 @@ fn select_pick_in(
         // `skills/moai`: that tail names the document too (C-1001, after two red wide checks
         // that the card set had passed).
         let package_tail = package_tail(path);
-        // A whole-text search first: a line is a part of the text, so a text that holds neither
-        // needle has no line that does, and the per-line walk only runs for the few tests that
-        // hold one (the walk built a new searcher for every line of every test).
-        for t in tests.iter().filter(|t| {
-            (t.text.contains(path.as_str()) || package_tail.is_some_and(|p| t.text.contains(p)))
-                && t.text.lines().any(|l| {
-                    !l.contains(WHEN_CHANGED)
-                        && (l.contains(path.as_str())
-                            || package_tail.is_some_and(|p| l.contains(p)))
+        // The lookups first: a line is a part of the text, so a text that holds neither needle
+        // has no line that does, and the per-line walk only runs for the few tests that hold one.
+        let (whole, tail) = (found.needle(path), package_tail.map(|p| found.needle(p)));
+        for b in found.bodies().filter(|b| {
+            b.text_if(b.has(&whole) || tail.as_ref().is_some_and(|n| b.has(n)))
+                .is_some_and(|text| {
+                    text.lines().any(|l| {
+                        !l.contains(WHEN_CHANGED)
+                            && (l.contains(path.as_str())
+                                || package_tail.is_some_and(|p| l.contains(p)))
+                    })
                 })
         }) {
-            rust.insert(t.name.clone());
+            rust.insert(b.file.name.clone());
         }
         // The home-write scan re-classifies every HOME root use in src, so a changed src Rust
         // file can add or change a HOME use and must be re-scanned before landing (C-743 note
@@ -765,7 +808,7 @@ fn select_pick_in(
         // SPEC-20261126-affected-card-readers REQ-1 to REQ-3: the tests that read a changed
         // module join the full set and the lane set.
         rust.extend(
-            source_readers(path, tests, lib)
+            source_readers(path, found, lib)
                 .into_iter()
                 .map(String::from),
         );
@@ -787,11 +830,11 @@ fn select_pick_in(
             let literal = format!("common/{under}");
             let direct = (!under.contains('/') && under != "mod.rs" && under.ends_with(".rs"))
                 .then(|| stem(under));
-            for t in tests.iter().filter(|t| {
-                t.text.contains(literal.as_str())
-                    || direct.is_some_and(|s| t.modules.iter().any(|m| m == s))
+            let literal = found.needle(&literal);
+            for b in found.bodies().filter(|b| {
+                b.has(&literal) || direct.is_some_and(|s| b.file.modules.iter().any(|m| m == s))
             }) {
-                rust.insert(t.name.clone());
+                rust.insert(b.file.name.clone());
             }
         }
         let parts: Vec<&str> = rest.split('/').collect();
@@ -821,10 +864,13 @@ fn select_pick_in(
                 if pick == Pick::Lane && *file != "mod.rs" && file.ends_with(".rs") =>
             {
                 let sub = stem(file);
-                for t in tests.iter().filter(|t| {
-                    t.modules.iter().any(|m| m == "common") && names_common_sub(&t.text, sub)
+                let (head, name) = (found.needle("common::"), found.needle(sub));
+                for b in found.bodies().filter(|b| {
+                    b.file.modules.iter().any(|m| m == "common")
+                        && b.text_if(b.has(&head) && b.has(&name))
+                            .is_some_and(|text| names_common_sub(text, sub))
                 }) {
-                    rust.insert(t.name.clone());
+                    rust.insert(b.file.name.clone());
                 }
             }
             // A module of an area crate (`tests/<area>/<module>.rs`) is the old target `<module>`;
@@ -874,7 +920,7 @@ fn select_pick_in(
             }
         }
     }
-    rust.extend(binary_rules(changed, tests));
+    rust.extend(binary_rules(changed, found));
     let areas = areas_of(tests, &rust);
     Selection {
         rust,
@@ -1156,7 +1202,7 @@ fn names_module(text: &str, key: &str) -> bool {
 /// an underscore (`state_root`) as a whole string literal, such as the key of a command's answer.
 /// A selection only adds these; `mod.rs`, `lib.rs`, `main.rs` and a path that is no
 /// `src/**/*.rs` file name none.
-fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a str> {
+fn source_readers<'a>(path: &str, found: &Found<'a>, lib: &str) -> Vec<&'a str> {
     let Some(rest) = path
         .strip_prefix("src/")
         .and_then(|p| p.strip_suffix(".rs"))
@@ -1170,17 +1216,32 @@ fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a s
     let literal = file.contains('_').then(|| format!("\"{file}\""));
     let word = file.replace('-', "_");
     let key = module_of(path, lib).and_then(|(_, key)| key);
-    tests
-        .iter()
-        .filter(|t| {
-            literal
-                .as_ref()
-                .is_some_and(|l| t.text.contains(l.as_str()))
-                || key
-                    .as_ref()
-                    .is_some_and(|k| name_has_word(&t.name, &word) && names_module(&t.text, k))
+    let literal = literal.as_deref().map(|l| found.needle(l));
+    // A text names `key` only when it holds it whole, or holds both its head and its last part.
+    let head = key
+        .as_deref()
+        .and_then(|k| k.rsplit_once("::"))
+        .map(|(parent, leaf)| (format!("{parent}::"), leaf));
+    let head = head
+        .as_ref()
+        .map(|(parent, leaf)| (found.needle(parent), found.needle(leaf)));
+    let key = key.as_deref().map(|k| (k, found.needle(k)));
+    found
+        .bodies()
+        .filter(|b| {
+            literal.as_ref().is_some_and(|l| b.has(l))
+                || key.as_ref().is_some_and(|(k, whole)| {
+                    name_has_word(&b.file.name, &word)
+                        && b.text_if(
+                            b.has(whole)
+                                || head
+                                    .as_ref()
+                                    .is_some_and(|(parent, leaf)| b.has(parent) && b.has(leaf)),
+                        )
+                        .is_some_and(|text| names_module(text, k))
+                })
         })
-        .map(|t| t.name.as_str())
+        .map(|b| b.file.name.as_str())
         .collect()
 }
 
@@ -1274,6 +1335,32 @@ pub fn select_card_with_registry(
     registry: Option<&RegistryTexts>,
     host_os: &str,
 ) -> CardPick {
+    let found = Found::new(tests, &needles_of(lib, changed, hunk_literals));
+    card_pick(
+        lib,
+        changed,
+        &found,
+        hunk_literals,
+        scan_list,
+        areas_text,
+        registry,
+        host_os,
+    )
+}
+
+/// [`select_card_with_registry`] over bodies already searched.
+#[allow(clippy::too_many_arguments)]
+fn card_pick(
+    lib: &str,
+    changed: &[String],
+    found: &Found,
+    hunk_literals: &BTreeMap<String, BTreeSet<String>>,
+    scan_list: Option<&str>,
+    areas_text: Option<&str>,
+    registry: Option<&RegistryTexts>,
+    host_os: &str,
+) -> CardPick {
+    let tests = found.tests();
     let grew = registry.is_some_and(RegistryTexts::only_grew);
     let mut wide_paths: Vec<(&'static str, String)> = changed
         .iter()
@@ -1290,7 +1377,7 @@ pub fn select_card_with_registry(
         .filter(|p| p.starts_with("tests/") || p.starts_with("skills/") || p.starts_with("docs/"))
         .cloned()
         .collect();
-    let mut rust = select_pick_in(lib, Pick::Lane, &own, tests, None, host_os).rust;
+    let mut rust = select_pick_in(lib, Pick::Lane, &own, found, None, host_os).rust;
     let table = read_area_table(areas_text);
     let mut ignored = BTreeSet::new();
     let mut over_cap: BTreeSet<String> = BTreeSet::new();
@@ -1303,11 +1390,12 @@ pub fn select_card_with_registry(
         .iter()
         .filter(|p| p.as_str() == crate::gate::SCAN_REGISTRY)
     {
+        let named = found.needle(path);
         rust.extend(
-            tests
-                .iter()
-                .filter(|t| t.text.contains(path.as_str()))
-                .map(|t| t.name.clone()),
+            found
+                .bodies()
+                .filter(|b| b.has(&named))
+                .map(|b| b.file.name.clone()),
         );
         if let Some(texts) = registry.filter(|_| grew) {
             rust.extend(texts.added_targets.iter().cloned());
@@ -1328,14 +1416,20 @@ pub fn select_card_with_registry(
         // `mod.rs`, `lib.rs` and `main.rs` name no module a test can call.
         let module = module_of(path, lib);
         let reached: BTreeSet<&str> = match &module {
-            Some((word, key)) => tests
-                .iter()
-                .filter(|t| {
-                    name_has_word(&t.name, word)
-                        || key.as_ref().is_some_and(|k| names_path(&t.text, k))
-                })
-                .map(|t| t.name.as_str())
-                .collect(),
+            Some((word, key)) => {
+                let key = key.as_deref().map(|k| (k, found.needle(k)));
+                found
+                    .bodies()
+                    .filter(|b| {
+                        name_has_word(&b.file.name, word)
+                            || key.as_ref().is_some_and(|(k, whole)| {
+                                b.text_if(b.has(whole))
+                                    .is_some_and(|text| names_path(text, k))
+                            })
+                    })
+                    .map(|b| b.file.name.as_str())
+                    .collect()
+            }
             None => BTreeSet::new(),
         };
         let common = reached.len() > COMMON_WORD_CAP;
@@ -1378,10 +1472,15 @@ pub fn select_card_with_registry(
         // (SPEC-20261125-flow-receipt-revert-slot REQ-5); past the cap too, except for the
         // [`COMMON_FOLDERS`] (SPEC-20261213-common-word-cap REQ-4, REQ-5).
         if let Some(folder) = folder_module(path) {
-            let named: Vec<&str> = tests
-                .iter()
-                .filter(|t| names_path(&t.text, &format!("{lib}::{folder}")))
-                .map(|t| t.name.as_str())
+            let key = format!("{lib}::{folder}");
+            let whole = found.needle(&key);
+            let named: Vec<&str> = found
+                .bodies()
+                .filter(|b| {
+                    b.text_if(b.has(&whole))
+                        .is_some_and(|text| names_path(text, &key))
+                })
+                .map(|b| b.file.name.as_str())
                 .collect();
             let over = named.len() > COMMON_WORD_CAP;
             if !(named.is_empty() || (over && COMMON_FOLDERS.contains(&folder.as_str()))) {
@@ -1397,7 +1496,7 @@ pub fn select_card_with_registry(
         }
         // The tests that read the module join whatever the cap or the area decided, never
         // replacing a pick (SPEC-20261126-affected-card-readers REQ-1, REQ-2, REQ-5).
-        let readers = source_readers(path, tests, lib);
+        let readers = source_readers(path, found, lib);
         if !readers.is_empty() {
             rust.extend(readers.iter().map(|s| s.to_string()));
             if let Some((word, _)) = &module {
@@ -1415,10 +1514,11 @@ pub fn select_card_with_registry(
         let pinned: Vec<&str> = hunk_literals
             .get(path)
             .map(|texts| {
-                tests
-                    .iter()
-                    .filter(|t| texts.iter().any(|s| t.text.contains(s.as_str())))
-                    .map(|t| t.name.as_str())
+                let texts: Vec<Needle> = texts.iter().map(|s| found.needle(s)).collect();
+                found
+                    .bodies()
+                    .filter(|b| texts.iter().any(|s| b.has(s)))
+                    .map(|b| b.file.name.as_str())
                     .collect()
             })
             .unwrap_or_default();
@@ -1455,17 +1555,18 @@ pub fn select_card_with_registry(
     // when-changed declaration marker is the declaration rule's territory alone, so the text
     // match reads only lines without the marker.
     for path in changed {
+        let named = found.needle(path);
         rust.extend(
-            tests
-                .iter()
-                .filter(|t| {
-                    // The whole text first; the lines only for a test that holds the path.
-                    t.text.contains(path.as_str())
-                        && t.text
-                            .lines()
+            found
+                .bodies()
+                .filter(|b| {
+                    // The lookup first; the lines only for a test that holds the path.
+                    b.text_if(b.has(&named)).is_some_and(|text| {
+                        text.lines()
                             .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+                    })
                 })
-                .map(|t| t.name.clone()),
+                .map(|b| b.file.name.clone()),
         );
     }
     // The home-write scan re-classifies every HOME root use in src, so a changed src Rust file
@@ -1481,7 +1582,7 @@ pub fn select_card_with_registry(
     }
     // The tests that drive the built binary join whatever the rules above decided
     // (SPEC-20261126-affected-binary-tests REQ-5).
-    rust.extend(binary_rules(changed, tests));
+    rust.extend(binary_rules(changed, found));
     let mut scans = Scans::None;
     let mut lib_tests = BTreeSet::new();
     if let Some(text) = scan_list {
@@ -1645,18 +1746,27 @@ pub fn choose_with_registry(
     registry: Option<&RegistryTexts>,
     host_os: &str,
 ) -> Chosen {
+    // The bodies are searched once for the whole call, also when the card pick ends in the full
+    // set.
+    let none = BTreeMap::new();
+    let literals = if pick == Pick::Card {
+        hunk_literals
+    } else {
+        &none
+    };
+    let found = Found::new(tests, &needles_of(lib, changed, literals));
     if pick != Pick::Card {
         return Chosen {
             pick,
-            selection: select_pick_in(lib, pick, changed, tests, scan_list, host_os),
+            selection: select_pick_in(lib, pick, changed, &found, scan_list, host_os),
             card: None,
             picks: Vec::new(),
         };
     }
-    let card = select_card_with_registry(
+    let card = card_pick(
         lib,
         changed,
-        tests,
+        &found,
         hunk_literals,
         scan_list,
         areas_text,
@@ -1670,7 +1780,7 @@ pub fn choose_with_registry(
     // set stays the answer there.
     let deferrable = card.wide.as_ref().is_some_and(|w| w.deferrable);
     if card.wide.is_some() && !deferrable {
-        let mut selection = select_pick_in(lib, Pick::Full, changed, tests, scan_list, host_os);
+        let mut selection = select_pick_in(lib, Pick::Full, changed, &found, scan_list, host_os);
         // The full pick reads no module's readers past what its area rule names: the targets the
         // card request took for an over-cap module stay (SPEC-20261213-common-word-cap REQ-6).
         selection.rust.extend(card.over_cap);
@@ -1733,11 +1843,12 @@ pub(crate) fn choice_for(dir: &Path, range: &str, pick: Pick) -> Result<(Pick, S
 /// heads changed as forced (SPEC-20261210-land-delta REQ-2). Reads nothing.
 pub(crate) fn targets_of(facts: &Facts, paths: &[String]) -> BTreeSet<String> {
     let names = crate_names(&facts.root);
+    let needles = needles_of(lib_of(&names), paths, &BTreeMap::new());
     select_pick_in(
         lib_of(&names),
         Pick::Full,
         paths,
-        &facts.tests,
+        &Found::new(&facts.tests, &needles),
         facts.scan_list.as_deref(),
         host_os(),
     )
