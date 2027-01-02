@@ -60,7 +60,10 @@ approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더
 - write: `tests/card/card_finish_withdraw.rs`
 - write: `src/ops/card.rs` (공유 파일, 도움말 줄만 `card line-lease`로)
 - write: `skills/moai/references/flows/ended-holders.md` (`card scope`로 범위를 넓힌 뒤)
-- write: `skills/moai/references/source-manifest.json` (공유 파일, 해시 한 줄만 `card line-lease`로)
+- write: `src/card/command.rs` (분리 카드의 출처 기록, 보안 리뷰 지적)
+- write: `tests/project_update_go_residue_cli.rs`, `tests/leader_route.rs` (문서 문장 고정 테스트)
+- write: `skills/moai/workflows/update.md`, `skills/moai/workflows/leader.md` (C-1215 기준 7과 3단계 지정 문장)
+- write: `docs-site/src/content/docs/{,ko/,ja/,zh/}{workflow/cards.md,setup/worktrees.md,workflow/review-and-merge.md}` (C-1215 기준 4·6·8)
 
 ## Plan
 
@@ -97,32 +100,33 @@ approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더
 
 ## Result
 
-2026-12-26 14:11 KST, 구현 head `bd627d3dd0aa40c9d6f74aa131631936c271d2bf`.
+2027-01-02 17:13 KST, 개정 2판 구현 head `c41d5ca051a7e07a011fd44e365c59b0f83a6fcc`(C-1215).
 
 ### 바뀐 것
 
-- `card split`(`src/card/split.rs`): 예약이 `released`인 랜딩된 `review` 카드는 `--by leader`만 분리해요. `met` 기준이 있으면 카드를 만들기 전에 닫기의 관문을 쓰기 없이 먼저 묻고, 옮긴 기준의 철회와 닫기를 한 번에 써요.
-- `card finish --withdraw`(`src/card/finish.rs`, `src/ledger/workflow.rs`): 이름한 `USER-DECISION` 노트에 `withdraw-criteria:` 줄이 그 기준을 적었을 때만 보류를 풀고 `card.hold_released`를 남겨요. `card import`로 들어온 노트(`origin='import'`)는 보류를 풀지 않아요.
-- `card note`(`src/card/work.rs`): `withdraw-criteria:` 줄은 등록된 리더 세션만 써요.
-- `src/ops/card.rs` 도움말과 `flows/ended-holders.md`. `source-manifest.json`은 이 문서의 해시를 적지 않아 바꾸지 않았어요.
+- `card split`(`src/card/split.rs`, `src/card/command.rs`): 새 카드의 `card.add` 이벤트에 `split_from`을 남기고, 다시 실행하면 그 기록이 있고 남은 기준을 모두 `open`으로 담은 카드를 재사용해요. 본문 글만 같은 카드는 쓰지 않아요. 담지 못하면(`done` 포함) 아무것도 옮기지 않고 거절해요. `met` 기준이 있는 분리는 닫기 검사를 새 카드보다 먼저 물어요.
+- `withdraw-criteria:` 줄(`src/card/work.rs`, `src/ledger/workflow.rs`, `src/card/finish.rs`): `card note`의 리더 확인을 통과한 노트만 같은 트랜잭션에서 `leader_checked`로 기록되고, 기록이 있는 노트만 보류를 풀어요.
+- 도움말(`src/ops/card.rs`), `cards.md`·`worktrees.md`·`review-and-merge.md` 4개 언어, `flows/ended-holders.md`, `workflows/update.md`, `workflows/leader.md` 3단계(리더는 카드를 잡지 못해 `card offer`로 지정하지 않아요). `source-manifest.json`은 파일별 해시가 없어 바꾸지 않았어요.
 
 ### 확인
 
-`cargo test --locked --offline --test card -- card_split_cli:: card_finish_withdraw:: card_finish_release_hold:: card_land_open_criteria::` 결과는 44 passed, 0 failed예요.
+로컬, head `e93360615d`: `cargo test --locked --offline --test card -- card_split_cli:: card_finish_withdraw:: card_finish_release_hold:: card_land_open_criteria::` 51 passed, 0 failed. `leader_route`의 `ended_holders_reference` 6개와 `project_update_go_residue_cli`의 새 테스트 1개 통과. 넓은 검사는 GitHub 카드 검사로 해요.
 
-- AC-1: met — `card_split_cli::`의 분리 테스트(`met` 기준이 있는 카드와 없는 카드)
-- AC-2: met — `card_split_cli::`의 거절 테스트 두 개
+- AC-1: met — `card_split_cli::`의 예약이 `released`인 카드 분리(`met` 있음·없음)
+- AC-2: met — `card_split_cli::`의 거절 테스트(새 카드 없음, 기준·상태 그대로)
 - AC-3: met — `card_finish_withdraw::a_marked_decision_note_releases_the_hold_it_withdraws`
 - AC-4: met — `card_finish_withdraw::only_a_marker_line_releases_a_hold`
 - AC-5: met — `card_finish_withdraw::a_marker_line_is_written_by_the_leader_only`
 - AC-6: met — `card_finish_release_hold::`와 `card_land_open_criteria::` 통과
 - AC-7: not_run — 랜딩 뒤 설치본이 있어야 해요
-- AC-8: not_run — 개정 2의 구현 전이에요
+- AC-8: met — `card_finish_withdraw::a_marker_note_without_the_leader_record_releases_nothing`, 고치기 전에는 옛 노트로 닫혔어요
 
-- 문서 고정 테스트: `--test leader_route --test next_flow_skill_scan` 28·82 passed.
-- 뮤턴트: 표시 줄 검사, `card note` 관문, 분리의 사전 관문, 분리의 리더 확인, 가져온 노트 제외를 하나씩 뺐을 때 해당 테스트가 모두 exit 101로 실패했어요.
+- 고치기 전 실패: 분리 3개와 AC-8 테스트 1개(19 passed, 4 failed), 수정 전 문구에서 `ended-holders.md`·`update.md` 테스트 각 1개 실패.
+- 뮤턴트: 리더 확인 기록, 분리 출처 기록, `open` 기준 필터, 먼저 만든 카드 찾기, 닫기 사전 검사를 하나씩 뺐을 때 해당 테스트가 exit 101이고 대조군은 exit 0이었어요.
 
 ### 남은 것
 
-- 1판 구현(위 head)은 설치 전에 쓰인 `withdraw-criteria:` 줄의 쓴 사람을 다시 확인하지 않고 인정해요. 개정 2(REQ-8, AC-8)가 이 한계를 없애요. 구현하기 전까지는 남아 있어요.
-- D-4(`card criterion --withdraw`의 빈틈)의 후속 한 줄은 카드 노트로 리더에게 넘겨요. 레인 워크트리에서는 `docs/later.md`를 쓸 수 없어요.
+- 재사용할 카드를 확인한 뒤 기준을 철회하기 전에 다른 세션이 그 카드를 withdraw하는 창은 닫지 않았어요(방금 만든 카드에도 원래 있던 창이에요).
+- 이 변경 전에 반쯤 실패한 분리는 출처 기록이 없어 재사용하지 않아요.
+- 범위 밖: `skills/moai/workflows/agent.md`의 "리더가 지정한 카드" 문장, `src/card/ended_holders.rs`의 "finish는 보류를 안 본다" 주석, `CLAUDE.md`의 pin 문장.
+- D-4(`card criterion --withdraw`의 빈틈)의 후속 한 줄은 카드 노트로 리더에게 넘겨요.
