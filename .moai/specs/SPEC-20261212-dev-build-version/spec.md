@@ -120,4 +120,16 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 고치기 전 실패(로컬): `src/headver.rs` 단위 테스트 6개, `installed_floor` 테스트 1개, `auto_update` guard 테스트 2개가 실패했어요. 고친 뒤 `headver.rs` 단위 테스트 23개가 통과했어요. 나머지 테스트의 고친 뒤 결과는 카드 검사에 있어요.
 - glossary, install, statusline의 ko·ja·zh 9개 페이지는 이 변경 전부터 `source_blob`이 뒤처져 있었어요. 옛 원문 이후의 영어 변경이 번역에 모두 있는 것을 확인한 뒤 스탬프를 찍었어요.
 - quickstart 4개 페이지의 `4.2650.0-dev+116`은 그때 설치된 빌드 이름을 적은 HTML 주석이라 그대로 뒀어요.
-- AC-9(빌드해서 `moai --version` 확인)의 판정은 READY 노트에 적어요.
+- 설치된 moai(4.2652.2)의 `build-number next`는 새로 설치하기 전까지 version 글자를 예전 형식으로 보여 줘요. 빌드가 읽는 env 값은 같아요.
+
+개정 2의 AC별 판정이에요. 카드 검사는 GitHub Actions에서 head `1b0c87b317`(코드가 같은 head)로 `result=PASS`였어요.
+
+- AC-1: met — `headver::` 단위 테스트(카드 검사에 포함). 고치기 전에는 6개가 실패했어요.
+- AC-2: met — `build_number_cli` 23개.
+- AC-3: met — `build_number_cli` 23개.
+- AC-4: met — `build_number_cli` 23개.
+- AC-5: met — `headver::` 순서 테스트(`the_plus_and_dot_forms_read_as_one_number_space` 포함).
+- AC-6: met — `auto_update::` guard 테스트, `auto_update_cli` 17개, `update_headver` 6개.
+- AC-7: met — `release_branch_version::claude_md_states_the_build_week_rule_in_flow_8_and_the_headver_section`.
+- AC-8: met — `docs_scans` 20개(로컬 `1b0c87b317`에서도 통과).
+- AC-9: met — `1b0c87b317`을 `MOAI_LOCAL_BUILD=2 MOAI_DEV_SERIAL=0`으로 빌드해 `moai --version`을 읽었어요: `moai 4.2653.0-dev.2 (rust)`.
