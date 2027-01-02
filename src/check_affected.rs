@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod merged;
+mod needles;
 mod site;
 mod tmp;
 mod windows;
