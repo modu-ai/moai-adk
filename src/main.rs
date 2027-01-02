@@ -149,8 +149,9 @@ struct LaunchOpts {
     #[arg(long)]
     model: Option<String>,
     /// Auto-compact window of a `-l` or `-a` launch (a token count from 100000 to 1000000, or like
-    /// `400k` or `1M`); without it the launch passes no window and the host chooses. A launch
-    /// without a role ignores it.
+    /// `400k` or `1M`); without it `cc` passes no window and the host chooses, while `glm`
+    /// passes 1000000 (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) on every launch. A launch without a
+    /// role ignores the option.
     #[arg(long, value_name = "SIZE")]
     autocompact: Option<String>,
     /// Effort (default `medium` on `cc` and `glm`).
@@ -162,9 +163,10 @@ struct LaunchOpts {
     /// for its whole life. `--key NAME` runs this one launch on exactly that named key and
     /// ignores the bound list; the value is read from the vault, never printed. `cc` (claude
     /// host) refuses this flag: named keys are a glm feature. An `ANTHROPIC_AUTH_TOKEN` in the
-    /// environment wins over `--key` and the bound list. A glm launch also turns on a retry
-    /// watchdog and caps concurrent agents, and a value in a settings file's `env` block wins
-    /// over these launcher values. A 429 `[1302]` is transient and the watchdog retries it;
+    /// environment wins over `--key` and the bound list. A glm launch also sets, as defaults, a
+    /// retry watchdog with a 30-minute wait and a cap of 4 concurrent agents; a non-empty value
+    /// already in the shell is kept, and a value in a settings file's `env` block wins over both.
+    /// A 429 `[1302]` is transient and the watchdog retries it;
     /// `[1308]` or `[1310]` means that key's usage is used up and retrying does not clear it, so
     /// bind the other keys and relaunch. Sessions started before this update count as zero until
     /// relaunched.
