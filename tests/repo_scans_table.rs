@@ -1196,10 +1196,12 @@ fn scans_not_running_readers(scans: &[Value]) -> Vec<String> {
 }
 
 /// What marks a test source as reading the repository's test sources, beside naming the
-/// repository root: it names the root's `tests` folder or lists the tracked files
+/// repository root: it names the root's `tests` folder, lists the tracked files or asks the
+/// selection for its facts, which reads every test source
 /// (SPEC-20270101-ci-scan-selection REQ-6). A reader that gets the root from a helper, or from
 /// the working folder, is not seen.
 const TEST_SOURCE_READ: &[&str] = &[
+    "read_facts(",
     "join(\"tests\")",
     "\"src\", \"tests\"",
     "\"tests\", \"src\"",
@@ -1324,6 +1326,8 @@ fn every_test_source_reader_is_selected_on_a_test_change() {
     assert!(missing.is_empty(), "{}", missing.join("\n"));
     let selected = selected_on_a_test_change(&table());
     for reader in [
+        "check_affected_selection",
+        "check_affected_selection_replay",
         "check_affected_test_phases",
         "manifest_merge_driver_cli",
         "release_ci_v4",
@@ -1348,6 +1352,16 @@ fn a_planted_test_reader_is_named_and_a_link_row_clears_it() {
             "fn f(p: &Path) { p.join(\"tests\"); }".to_string(),
         ),
     ];
+    // The selection's facts hold every test source of the folder they read.
+    let facts_reader = vec![(
+        "tests/zz_facts_reader.rs".to_string(),
+        "fn f() { read_facts(Path::new(env!(\"CARGO_MANIFEST_DIR\")), \"HEAD..HEAD\"); }"
+            .to_string(),
+    )];
+    assert_eq!(
+        unselected_test_readers(&json!({"scans": []}), &facts_reader).len(),
+        1
+    );
     let mut doc = json!({"scans": []});
     let missing = unselected_test_readers(&doc, &planted);
     assert_eq!(missing.len(), 1, "{missing:?}");
