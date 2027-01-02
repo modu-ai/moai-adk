@@ -275,16 +275,16 @@ D-1부터 D-4는 2026-12-31에 기본값으로 승인됐어요.
 
 ### 슬라이스 1 (C-762)
 
-확인한 head `175f8665419e2120e13e6036202c2591ccf63cf7`(macOS, 로컬, heavy slot 안). 아래 AC의 verify 명령을 적힌 그대로 돌려 모두 exit 0이었어요. 제출하는 head의 GitHub 카드 검사 결과는 카드 노트와 READY 노트에 적어요.
+확인한 head `698c0e2a13cb1a822a9d92af88ae009c6444089b`(macOS, 로컬, heavy slot 안). 아래 AC의 verify 명령을 적힌 그대로 돌려 모두 exit 0이었어요. 제출하는 head의 GitHub 카드 검사 결과는 카드 노트와 READY 노트에 적어요.
 
 | AC | 결과 | 돌린 테스트 | 범위와 주석 |
 | --- | --- | --- | --- |
 | AC-1 | met | 5 passed | 계약 형식과 거절 |
 | AC-3 | met | 3 passed | `affected_*` |
 | AC-4 | met | 1 passed | "직접 적은 패키지"는 `languages`를 적지 않은 패키지로 봤어요 |
-| AC-5 | met | 4 passed | `widen_*` |
+| AC-5 | met | 5 passed | `widen_*` |
 | AC-6 | 일부 met | 1 passed | 바뀐 것만 도는 것은 확인했어요. 픽스처의 검사는 모두 `change` 단계예요. release 단계 검사까지의 확인은 `project-check --stage`가 생기는 슬라이스 3에서 해야 해요(`not_run`) |
-| AC-7 | met | 2 passed | `records_*` |
+| AC-7 | met | 7 passed | `records_*`. 중단은 실행 중인 `moai`를 끊어서 확인했어요. 선언한 검사에는 시간 제한이 없어서, 시간 초과는 명령이 스스로 실패로 끝나는 경로와 같아요(따로 테스트하지 않았어요) |
 | AC-8 | met | 1 passed | "missing"은 명령이 없는 검사(종료 127)로 읽고 `not_run`으로 적어요. REQ-9의 단어가 넷뿐이라 "unstarted"도 `not_run`이에요 |
 | AC-9 | met | 1 passed | `slot_wait_*` |
 | AC-12 | met | 35 passed | `check_affected_non_rust`, `project_check_cli`, `project_check_lib`는 고치지 않았어요 |
@@ -292,7 +292,7 @@ D-1부터 D-4는 2026-12-31에 기본값으로 승인됐어요.
 | AC-18 | met | 2 passed | bare 실행과 `--full`은 실제로 돌렸어요. 단일 랜딩, land-sync, 묶음은 실제 랜딩을 돌리지 않았어요(`not_run`). 이 경로들이 `Pick::Full`로 부르고(`src/card/land/batch.rs`), 그 선택과 좁힌(delta) 선택이 모두 "전부 실행"이 되는 것을 `contract_run` 테스트로 확인했어요 |
 | AC-19 | met | 2 passed | `ci_plan_*` |
 
-가드 뮤턴트 13개는 baseline(32 passed) 뒤에 하나씩 돌렸고, 모두 테스트가 실패했어요(exit 100).
+가드 뮤턴트 20개는 baseline이 통과한 뒤에 하나씩 돌렸고, 모두 테스트가 실패했어요(exit 100).
 
 #### 설계 문장보다 더한 것 (모두 더 넓게 돌리는 쪽)
 
