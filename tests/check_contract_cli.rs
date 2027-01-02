@@ -1024,3 +1024,171 @@ fn references_that_cannot_be_followed_keep_no_pass() {
     module.base = module.head();
     runs_twice(&module, "apps/web/vendor");
 }
+
+/// One check that logs itself and then runs `then`. The command is a script outside the
+/// repository: one line with both temporary paths would pass the command length limit.
+fn scripted(side: &Path, then: &str) -> impl Fn(&str) -> Value {
+    let script = side.join("gated.sh");
+    let then = then.to_string();
+    move |log: &str| {
+        fs::write(&script, format!("{}\n{then}\n", fake("gated", log))).unwrap();
+        json!([{"id": "gated", "command": format!("sh '{}'", script.display())}])
+    }
+}
+
+/// [`scripted`] whose first run alone does `then`.
+fn gated_once(side: &Path, then: &str) -> impl Fn(&str) -> Value {
+    let first = format!("if [ ! -e \"$0.done\" ]; then\n  : > \"$0.done\"\n  {then}\nfi");
+    scripted(side, &first)
+}
+
+/// AC-7: a pass over a file git neither tracks nor ignores is not kept, so the next run over
+/// the committed files alone starts the check.
+#[test]
+#[cfg(unix)]
+fn records_are_not_kept_over_an_untracked_input() {
+    let checks = |log: &str| json!([{"id": "gated", "command": fake("gated", log)}]);
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    let stray = fixture.repo.path().join("apps/admin/new.ts");
+    fs::write(&stray, "export {};\n").unwrap();
+    assert_eq!(fixture.calls(), ["gated "]);
+
+    fs::remove_file(&stray).unwrap();
+    assert_eq!(fixture.calls(), ["gated "]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+}
+
+/// AC-7: a pass whose inputs changed while its command ran is not kept.
+#[test]
+#[cfg(unix)]
+fn records_are_not_kept_when_an_input_changes_during_the_run() {
+    let side = TempDir::new().unwrap();
+    let checks = gated_once(side.path(), "echo x >> apps/admin/index.ts");
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    assert_eq!(fixture.calls(), ["gated "]);
+
+    git_ok(
+        fixture.repo.path(),
+        &["checkout", "-q", "--", "apps/admin/index.ts"],
+    );
+    assert_eq!(fixture.calls(), ["gated "]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+}
+
+/// AC-7: a pass during which HEAD moved is not kept, though the worktree is clean afterwards.
+#[test]
+#[cfg(unix)]
+fn records_are_not_kept_when_head_moves_during_the_run() {
+    let side = TempDir::new().unwrap();
+    let checks = gated_once(
+        side.path(),
+        "echo x >> apps/admin/index.ts; \
+         git -c user.name=t -c user.email=t@example.com commit -qam during",
+    );
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    let before = fixture.head();
+    assert_eq!(fixture.calls(), ["gated "]);
+    assert_ne!(fixture.head(), before, "the command did not commit");
+
+    git_ok(fixture.repo.path(), &["reset", "-q", "--hard", &before]);
+    assert_eq!(fixture.calls(), ["gated "]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+}
+
+/// REQ-7: a record is reused only while its log is there and it names the inputs asked for.
+#[test]
+#[cfg(unix)]
+fn records_without_a_log_or_of_other_inputs_are_not_reused() {
+    let checks = |log: &str| json!([{"id": "gated", "command": fake("gated", log)}]);
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    assert_eq!(fixture.calls(), ["gated "]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    let records = fixture
+        .home
+        .path()
+        .join(MOAI_DIR)
+        .join("projects/demo/check-records");
+
+    fs::remove_dir_all(records.join("logs")).unwrap();
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, ["gated "]);
+    let reason = entry(&result, "gated", None)["reason"].to_string();
+    assert!(reason.contains("log"), "{result}");
+
+    for file in fs::read_dir(&records).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            record["fingerprint"] = json!("0000");
+            fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        }
+    }
+    let (result, calls) = fixture.run();
+    assert_eq!(calls, ["gated "]);
+    let reason = entry(&result, "gated", None)["reason"].to_string();
+    assert!(reason.contains("unreadable"), "{result}");
+}
+
+/// AC-7: a run stopped while its command ran leaves no pass and ends an earlier pass of the
+/// same inputs.
+#[test]
+#[cfg(unix)]
+fn records_of_a_pass_end_at_a_stopped_run() {
+    let side = TempDir::new().unwrap();
+    let checks = scripted(side.path(), "if [ -e \"$0.hold\" ]; then sleep 5; fi");
+    let fixture = Fixture::new(node_structure(), checks, NODE_FILES);
+    assert_eq!(fixture.calls(), ["gated "]);
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+
+    // A bare run reads no record, so it starts the command again; stop it while that runs.
+    let hold = side.path().join("gated.sh.hold");
+    fs::write(&hold, "").unwrap();
+    let _ = fs::remove_file(fixture.log_path());
+    let mut stopped = fixture
+        .command(&["--keep-going"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while !fs::read_to_string(fixture.log_path())
+        .unwrap_or_default()
+        .contains("gated")
+    {
+        assert!(started.elapsed().as_secs() < 120, "the run never began");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    stopped.kill().unwrap();
+    stopped.wait().unwrap();
+
+    fs::remove_file(&hold).unwrap();
+    assert_eq!(fixture.calls(), ["gated "]);
+}
+
+/// AC-5: a changed contract runs every check and names the profile.
+#[test]
+#[cfg(unix)]
+fn widen_for_a_changed_contract() {
+    let fixture = node();
+    fixture.run();
+
+    let log = fixture.log_path().display().to_string();
+    let mut checks = node_checks(&log);
+    checks[1]["command"] = json!(fake("lint2", &log));
+    fixture.profile(&node_structure(), &checks);
+    fixture.commit("contract");
+    let (result, calls) = fixture.run();
+    assert_eq!(
+        calls,
+        [
+            "lint2 ",
+            "unit apps/admin/",
+            "unit apps/web/",
+            "unit packages/ui/"
+        ]
+    );
+    let reason = entry(&result, "unit", Some("admin"))["reason"]
+        .as_str()
+        .unwrap();
+    assert!(reason.contains("project.yaml"), "{result}");
+}
