@@ -24,7 +24,7 @@
 //!    ledger's newest full-set record reach `work_flow.full_set_every` (default 5) or no record
 //!    exists, else only the part of the join selection that the moving heads' qualified receipts
 //!    do not cover — a qualified receipt is the head's bare full-run PASS or its card-set PASS
-//!    (`selection=card`, written with today's selection rule, `card_rule=3`) with its base an
+//!    (`selection=card`, written with today's selection rule, `card_rule=4`) with its base an
 //!    ancestor and the ledger's runner row confirming the
 //!    line ([`cover`]), and a file two or more moving heads changed forces its targets back in.
 //!    When the receipts cover every join target, no check runs, unless the join holds declared
@@ -3031,7 +3031,7 @@ mod tests {
     }
 
     /// SPEC-20261213-common-word-cap AC-10 (REQ-10): the batch re-derives a card receipt's cover
-    /// with today's selection rule, so a receipt whose line lacks `card_rule=3` (an older rule ran
+    /// with today's selection rule, so a receipt whose line lacks `card_rule=4` (an older rule ran
     /// fewer targets) is no qualified receipt, though the ledger confirms it; with the word it is.
     #[test]
     fn a_card_receipt_without_the_rule_word_is_not_counted() {
@@ -3057,7 +3057,7 @@ mod tests {
             stopped_at: None,
             pass: true,
         });
-        let older = written.replace(" card_rule=3", "");
+        let older = written.replace(" card_rule=4", "");
         let out = project
             .join("target")
             .join(format!("check-affected-{}", short(head)));

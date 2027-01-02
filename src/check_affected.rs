@@ -462,6 +462,15 @@ fn needles_of(
                 out.insert(format!("\"{file}\""));
             }
         }
+        if let Some(test) = path
+            .strip_prefix("tests/")
+            .and_then(|p| p.strip_suffix(".rs"))
+        {
+            let name = test.rsplit('/').next().unwrap_or(test);
+            out.insert(name.to_string());
+            out.insert(format!("\"{name}.rs\""));
+            out.insert(format!("/{name}.rs\""));
+        }
         if let Some((_, Some(key))) = module_of(path, lib) {
             member(&mut out, &key);
         }
@@ -656,6 +665,72 @@ fn scan_library_tests(
         names.clear();
     }
     names
+}
+
+/// Whether `path` is a test target file of the tree that no other test builds from, so a change of
+/// it needs that test alone (SPEC-20270101-ci-scan-selection REQ-1, REQ-2). A path that is no
+/// target of the tree (a helper, a fixture, an area's `main.rs`, a deleted or renamed test) is
+/// not, and neither is a file another test declares as a module, names in a string as
+/// `"<file>.rs"` or as a path from its own folder (`include_str!`, `#[path]`) or, in the same
+/// area crate, reaches by path.
+fn stands_alone(path: &str, found: &Found) -> bool {
+    let file_of = |t: &TestFile| match &t.area {
+        Some(area) => format!("tests/{area}/{}.rs", t.name),
+        None => format!("tests/{}.rs", t.name),
+    };
+    let Some(own) = found.tests().iter().find(|t| file_of(t) == path) else {
+        return false;
+    };
+    let name = own.name.as_str();
+    let (literal, tail) = (format!("\"{name}.rs\""), format!("/{name}.rs\""));
+    let (literal, tail, word) = (
+        found.needle(&literal),
+        found.needle(&tail),
+        found.needle(name),
+    );
+    !found.bodies().filter(|b| file_of(b.file) != path).any(|b| {
+        let area = b.file.area.as_deref();
+        b.file.modules.iter().any(|m| m == name)
+            || b.has(&literal)
+            || b.text_if(b.has(&tail))
+                .is_some_and(|text| spells_file(text, area, path))
+            || (own.area.is_some()
+                && b.file.area == own.area
+                && b.text_if(b.has(&word))
+                    .is_some_and(|text| reaches_sibling(text, name)))
+    })
+}
+
+/// Whether a string of `text`, a source of the test crate `area`, names `path` read from its own
+/// folder: `"../x.rs"` or `"<area>/x.rs"`, as `include_str!` and `#[path]` take them. A path from
+/// the repository root (`"tests/x.rs"`) is not one; the card pick takes the test that spells it
+/// by name.
+fn spells_file(text: &str, area: Option<&str>, path: &str) -> bool {
+    let folder: Vec<&str> = std::iter::once("tests").chain(area).collect();
+    literals_at(text).into_iter().any(|(_, file)| {
+        let mut parts = folder.clone();
+        for part in file.split('/') {
+            match part {
+                ".." => {
+                    parts.pop();
+                }
+                "." => {}
+                _ => parts.push(part),
+            }
+        }
+        parts.join("/") == path
+    })
+}
+
+/// Whether the text of a module reaches its sibling `name`: `crate::<name>`, `super::<name>`,
+/// either inside a `{…}` group, or `<name>::…` after a glob import.
+fn reaches_sibling(text: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    uses_crate_item(text, name)
+        || names_member(text, "super", name)
+        || text
+            .match_indices(&format!("{name}::"))
+            .any(|(at, _)| !text[..at].chars().next_back().is_some_and(ident))
 }
 
 /// Whether `text` names the helper sub-module `common::<sub>`: `common::<sub>…` or `<sub>` as an
@@ -957,9 +1032,10 @@ const COMMON_FOLDERS: [&str; 3] = ["card", "forge", "ledger"];
 /// The word a card run writes on its summary line: the version of the card selection rule it
 /// picked with. The landing batch re-derives a card receipt's cover with its own rule, so it counts
 /// only a receipt that carries this word (SPEC-20261213-common-word-cap REQ-9, REQ-10).
-/// `card_rule=3`: the `card_links` rows and the test-switch scan joined the pick
-/// (SPEC-20270101-ci-scan-selection). A change that alters what the card set picks moves it.
-pub(crate) const CARD_RULE_WORD: &str = "card_rule=3";
+/// `card_rule=4`: a `reads-` scan that only changed test files reach no longer adds its other
+/// targets (SPEC-20270101-ci-scan-selection REQ-1); `card_rule=3` added the `card_links` rows and
+/// the test-switch scan. A change that alters what the card set picks moves it.
+pub(crate) const CARD_RULE_WORD: &str = "card_rule=4";
 
 /// Why `--card` answered the full set: the reason class of the first wide path and every wide path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1594,13 +1670,29 @@ fn card_pick(
                 // them. The card set takes a scan when one of its rule files changed (D-6), and
                 // when a changed `tests/` file is in its scope: such a scan reads the test sources
                 // themselves, so its own rule files stay unchanged while a new test breaks it.
+                // A `reads-` scan that only tests standing alone reach adds nothing: those
+                // tests are picked already (REQ-1, REQ-2 of SPEC-20270101-ci-scan-selection).
+                // Each path is asked once: the answer asks every test body.
+                let alone: BTreeSet<&String> = changed
+                    .iter()
+                    .filter(|p| {
+                        entries
+                            .iter()
+                            .any(|e| e.id.starts_with("reads-") && e.rules.contains(p))
+                            && stands_alone(p, found)
+                    })
+                    .collect();
                 let picked: BTreeSet<String> = entries
                     .into_iter()
                     .filter(|e| {
-                        changed.iter().any(|p| {
-                            e.rules.iter().any(|r| r == p)
-                                || (p.starts_with("tests/") && e.covers(p))
-                        })
+                        let in_scope = |p: &String| p.starts_with("tests/") && e.covers(p);
+                        let mut hits = changed
+                            .iter()
+                            .filter(|p| e.rules.contains(p) || in_scope(p))
+                            .peekable();
+                        hits.peek().is_some()
+                            && !(e.id.starts_with("reads-")
+                                && hits.all(|p| !in_scope(p) && alone.contains(p)))
                     })
                     .flat_map(|e| e.targets)
                     .collect();
@@ -6491,12 +6583,12 @@ mod tests {
             assert_eq!(
                 summary_line_full(&parts, verdict, Some("area:card")),
                 format!(
-                    "{head} card_by=area:card card_rule=3 test-threads=4 diff_check=0 result={word}"
+                    "{head} card_by=area:card card_rule=4 test-threads=4 diff_check=0 result={word}"
                 )
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
-                format!("{head} card_rule=3 test-threads=4 diff_check=0 result={word}")
+                format!("{head} card_rule=4 test-threads=4 diff_check=0 result={word}")
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
@@ -6505,7 +6597,7 @@ mod tests {
         }
         assert_eq!(
             summary_line_by(&parts, Some("none")),
-            format!("{head} card_by=none card_rule=3 test-threads=4 diff_check=0 result=FAIL")
+            format!("{head} card_by=none card_rule=4 test-threads=4 diff_check=0 result=FAIL")
         );
     }
 
@@ -6531,7 +6623,7 @@ mod tests {
         };
         for by in [Some("area:card"), None] {
             let card = line(Pick::Card, by);
-            assert!(card.split(' ').any(|w| w == "card_rule=3"), "{card}");
+            assert!(card.split(' ').any(|w| w == "card_rule=4"), "{card}");
             let base = crate::card::ready_receipt::passed_run_base(&card, &head, true);
             assert!(base.is_ok(), "{card}: {base:?}");
         }

@@ -248,10 +248,14 @@ fn card_set_takes_the_card_links_rows_and_the_other_picks_do_not() {
 /// that must keep the whole scan, and those files.
 fn reads_base(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, String)> {
     const READS: &str = r#",{"id":"reads-zz","always":true,
-      "test_targets":["zz_reader_a","zz_reader_b","zz_reader_c"],"scope":[{"prefix":"data/zz.txt"}],
+      "test_targets":["zz_reader_a","zz_reader_b","zz_reader_c"],
+      "scope":[{"prefix":"data/zz.txt"},{"prefix":"tests/zz_scoped.rs"}],
       "rules":["tests/zz_reader_a.rs","tests/zz_reader_b.rs","tests/zz_reader_c.rs","docs/zz.md",
         "tests/common/zz_help.rs","tests/fixtures/zz/data.rs","tests/zz_area/main.rs",
-        "tests/zz_area/zz_mod.rs"]}]}"#;
+        "tests/zz_area/zz_mod.rs"]},
+      {"id":"zz-other","test_targets":["zz_other_reader"],"rules":["tests/zz_reader_a.rs"]},
+      {"id":"reads-scoped","test_targets":["zz_scope_reader"],
+      "scope":[{"prefix":"tests/zz_reader_a.rs"}],"rules":[]}]}"#;
     let table = format!("{}{READS}", SCANS.strip_suffix("]}").unwrap());
     let mut files = vec![("tools/repo_scans.json", table)];
     for (path, text) in [
@@ -260,6 +264,9 @@ fn reads_base(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, Stri
         ("tests/zz_reader_c.rs", "fn main() {}\n"),
         ("docs/zz.md", "a\n"),
         ("data/zz.txt", "a\n"),
+        ("tests/zz_scoped.rs", "fn main() {}\n"),
+        ("tests/zz_other_reader.rs", "fn main() {}\n"),
+        ("tests/zz_scope_reader.rs", "fn main() {}\n"),
         ("tests/common/zz_help.rs", "// a\n"),
         ("tests/fixtures/zz/data.rs", "// a\n"),
         (
@@ -293,6 +300,10 @@ fn card_set_takes_only_the_changed_readers_of_a_reads_scan() {
     assert!(got.contains("zz_reader_a"), "{got:?}");
     assert!(!got.contains("zz_reader_b"), "{got:?}");
     assert!(!got.contains("zz_reader_c"), "{got:?}");
+    // An entry that is no `reads-` scan keeps its targets, and so does a `reads-` scan that
+    // reads the changed test through its scope.
+    assert!(got.contains("zz_other_reader"), "{got:?}");
+    assert!(got.contains("zz_scope_reader"), "{got:?}");
     for pick in [&["--list"][..], &["--list", "--lane"][..]] {
         let (ok, r) = affected(&one, pick, None);
         assert!(ok, "{r}");
@@ -309,6 +320,15 @@ fn card_set_takes_only_the_changed_readers_of_a_reads_scan() {
     assert!(two.contains("zz_reader_a"), "{two:?}");
     assert!(two.contains("zz_reader_b"), "{two:?}");
     assert!(!two.contains("zz_reader_c"), "{two:?}");
+    // A scope path outside `tests/` is no hit of the card pick, so it does not keep the scan.
+    let beside = card_rust(&Fixture::with(
+        &base,
+        &[
+            ("tests/zz_reader_a.rs", "fn main() { /* b */ }\n"),
+            ("data/zz.txt", "b\n"),
+        ],
+    ));
+    assert!(!beside.contains("zz_reader_c"), "{beside:?}");
     let module = card_rust(&Fixture::with(
         &base,
         &[("tests/zz_area/zz_mod.rs", "pub fn go() { }\n")],
@@ -327,7 +347,11 @@ fn card_set_keeps_the_whole_reads_scan_for_any_other_hit() {
     type Files = &'static [(&'static str, &'static str)];
     let cases: &[(&str, Files, &[(&str, &str)])] = &[
         ("rule file", &[], &[a, ("docs/zz.md", "b\n")]),
-        ("scope", &[], &[a, ("data/zz.txt", "b\n")]),
+        (
+            "scope",
+            &[],
+            &[a, ("tests/zz_scoped.rs", "fn main() { /* b */ }\n")],
+        ),
         ("common", &[], &[a, ("tests/common/zz_help.rs", "// b\n")]),
         (
             "fixtures",
@@ -372,6 +396,27 @@ fn card_set_keeps_the_whole_reads_scan_for_any_other_hit() {
             "sibling group",
             &[("tests/zz_area/zz_user.rs", "use crate::{zz_mod};\n")],
             &[module],
+        ),
+        (
+            "sibling super",
+            &[("tests/zz_area/zz_user.rs", "use super::{zz_mod};\n")],
+            &[module],
+        ),
+        (
+            "sibling after a glob",
+            &[(
+                "tests/zz_area/zz_user.rs",
+                "use super::*;\nfn f() { zz_mod::go(); }\n",
+            )],
+            &[module],
+        ),
+        (
+            "path from another folder",
+            &[(
+                "tests/zz_area/zz_user.rs",
+                "#[path = \"../zz_reader_a.rs\"]\nmod a;\n",
+            )],
+            &[a],
         ),
     ];
     for (case, extra, changed) in cases {

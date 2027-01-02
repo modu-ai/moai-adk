@@ -53,7 +53,7 @@ enum Action {
     /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`) and,
     /// when the range holds a path the card set cannot narrow, `card_deferred=<reason>` (dependencies,
     /// build-settings, common-settings, ledger-storage, permission or audit-floor: the landing's
-    /// wide check covers it), then `card_rule=3` (the card selection rule of the run: the landing
+    /// wide check covers it), then `card_rule=4` (the card selection rule of the run: the landing
     /// batch counts the cover of a card result only when it carries this word),
     /// `test-threads=<n>` (the cap the
     /// `test` step ran with), the exit status of each step in the order they ran, then
