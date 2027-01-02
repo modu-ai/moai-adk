@@ -345,7 +345,8 @@ fn card_set_keeps_the_whole_reads_scan_for_any_other_hit() {
     let a = ("tests/zz_reader_a.rs", "fn main() { /* b */ }\n");
     let module = ("tests/zz_area/zz_mod.rs", "pub fn go() { }\n");
     type Files = &'static [(&'static str, &'static str)];
-    let cases: &[(&str, Files, &[(&str, &str)])] = &[
+    type Changed<'a> = &'a [(&'a str, &'a str)];
+    let cases: &[(&str, Files, Changed)] = &[
         ("rule file", &[], &[a, ("docs/zz.md", "b\n")]),
         (
             "scope",
