@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-dev-build-version
 title: "a development build carries the next release number and counts its build from 1 for each version"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-12
+approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더 채팅", digest: "sha256:8ad381e918a5cbfe833638932a09a48ef2e0d484c343509b3f48943da7ffe151"}
 ---
 
 # a development build carries the next release number and counts its build from 1 for each version
