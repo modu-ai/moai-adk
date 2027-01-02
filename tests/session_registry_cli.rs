@@ -1681,7 +1681,7 @@ fn continue_resumes_an_ended_session_across_worktrees() {
     // REQ-11: an ended `leader` entry of another worktree keeps today's refusal.
     ok(&run_as(
         &fx,
-        &wt_a,
+        &fx.repo,
         Some(&sid(3)),
         &[
             &repo,
@@ -1735,7 +1735,7 @@ fn continue_resumes_an_ended_session_across_worktrees() {
     // coordination window is in charge at a time.
     ok(&run_as(
         &fx,
-        &wt_a,
+        &fx.repo,
         Some(&sid(5)),
         &[
             &repo,
@@ -1749,7 +1749,7 @@ fn continue_resumes_an_ended_session_across_worktrees() {
     ));
     let (kind, message) = refused(&run_as(
         &fx,
-        &wt_a,
+        &fx.repo,
         Some(&sid(6)),
         &[&repo, "--name", "agent-leader", "--continue"],
     ));

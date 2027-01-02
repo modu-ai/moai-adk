@@ -3,7 +3,7 @@ title: 会话
 description: 用 moai cc 和 moai glm 启动会话，了解 leader 与通道两种角色、启动器默认值和用量限制。
 sidebar:
   order: 1
-source_blob: "9f5649237068bf7fef646f83bdd2d2f3cfb10dc0"
+source_blob: "719d9f9b5b21e15f1b92ab5b59ffacbf254000d3"
 ---
 
 MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 高风险改动由另一个会话独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 需要评审的改动，作者、评审者和落地者是三个不同的会话。
@@ -20,7 +20,7 @@ flowchart TB
 会话启动时没有角色；进入角色有两种方式：
 
 - **在普通会话里。** 把 `/moai leader` 或 `/moai agent` 作为消息输入。它们只设置模式，不接受指令文本；工作随后以跨会话消息的形式到达（见 [Leader 与通道会话](/zh/workflow/team/)）。
-- **在启动时。** `moai cc -l` 启动协调窗口，`moai cc -a` 启动一条通道（`moai glm` 同理）。带角色的启动会给会话命名，除非给出 `--permissions`，否则以权限绕过模式（`--dangerously-skip-permissions`）启动，并把第一条输入交给宿主：`-l` 对应 `/moai leader`，`-a` 对应 `/moai agent`。
+- **在启动时。** `moai cc -l` 启动协调窗口，`moai cc -a` 启动一条通道（`moai glm` 同理）。带角色的启动会给会话命名，除非给出 `--permissions`，否则以权限绕过模式（`--dangerously-skip-permissions`）启动，并把第一条输入交给宿主：`-l` 对应 `/moai leader`，`-a` 对应 `/moai agent`。leader 必须位于主检出中；如果项目配置指定了集成分支，还必须处于该分支：在链接工作树或其他分支上运行 `-l`，会在占用名称、写入任何文件之前被拒绝，并给出恢复步骤。leader 的注册和续期也因同样原因被拒绝，会话持有卡片时同样被拒绝。
 
 普通启动接受一个额外的首条提示参数，不过目前没有宿主会接收它；带角色的启动自己把第一条输入交给宿主，所以两者不能同时使用。
 
@@ -46,7 +46,7 @@ flowchart TB
 - `--alias-model`（仅 glm）：把全部四个模型别名（`opus`、`sonnet`、`haiku`、`fable`）都对准本次启动的模型，声明 `model: opus` 的子代理也以与通道相同的模型运行。模型是 `--model`，否则是已保存的 launcher 模型，再否则是角色默认模型；`moai cc` 会拒绝。用 `moai update` 保存为设置 `launcher.glm_alias_model` 后对每次启动都生效；没有该设置时沿用默认表。
 - `--autocompact <SIZE>`：`-l` 或 `-a` 启动的自动压缩窗口，取 100000 到 1000000 的 token 数，或 `400k`、`1M` 这样的写法。不给时 `moai cc` 不传窗口、由宿主决定，`moai glm` 则设为 1000000。没有角色的启动忽略该选项。
 - `--color <WHEN>`：`auto`、`always` 或 `never`。写在命令之前，例如 `moai --color never cc`。
-- `-r`、`--resume [<id>]`：按 id 或名称继续一个会话；不带值时打开宿主的会话选择界面。`-c`、`--continue` 继续当前文件夹里最近的一次对话；两个同时给出会被拒绝。通道用 `moai glm -a -r agent-ruth` 继续自己的对话；不是该通道名称的值，以及带 `-a` 时不带值的 `-r` 或 `-c`，都会被拒绝，并给出要重发的确切命令。leader 用 `moai cc -l -r <id>` 继续。
+- `-r`、`--resume [<id>]`：按 id 或名称继续一个会话；不带值时打开宿主的会话选择界面。`-c`、`--continue` 继续当前文件夹里最近的一次对话；两个同时给出会被拒绝。通道用 `moai glm -a -r agent-ruth` 继续自己的对话；不是该通道名称的值，以及带 `-a` 时不带值的 `-r` 或 `-c`，都会被拒绝，并给出要重发的确切命令。leader 在主检出中用 `moai cc -l -r <id>` 继续。
 - `--key <NAME>`：让本次启动恰好使用那个具名的 glm 密钥。绑定的列表仅在这一次启动中被忽略，该会话也和其他启动一样计入那个密钥的运行中会话。不带 `--key` 启动时，绑定了一组密钥的项目会在本机运行中会话最少的密钥里随机挑一个。这也是被 429 卡住的通道换到另一个密钥上恢复的方式：`moai glm -a -r agent-<name> --key <other key>` 在新密钥上继续同一段对话。这些代码的含义见[密钥与模型](/zh/setup/keys-and-models/)。
 - 继续的会话不会再收到 `/moai agent` 或 `/moai leader` 这条输入 — 它的对话里已经有角色了。模式、effort、顾问和密钥 helper 的选择与新启动相同；`--dry-run` 也会显示继续用的命令。
 

@@ -106,7 +106,13 @@ impl World {
     }
 
     /// A leader entry of the session registry (`session-register --mode leader`).
+    /// A leader stands on the integration branch while it registers (SPEC-20270101-leader-contract
+    /// REQ-2): `HEAD` names `integ` for that one call, then the test's own checkout resumes.
+    /// No branch is created and no file is touched.
     fn leader(&self, name: &str, session: &str) {
+        let head = common::git::git(&self.project, &["symbolic-ref", "HEAD"]);
+        let stand = |at: &str| git_in(&self.project, &["symbolic-ref", "HEAD", at]);
+        stand("refs/heads/integ");
         let out = self.run(
             Some(session),
             &[
@@ -118,6 +124,7 @@ impl World {
                 "leader",
             ],
         );
+        stand(head.trim());
         result(&out);
     }
 

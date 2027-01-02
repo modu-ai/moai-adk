@@ -82,7 +82,13 @@ fn managed_keys() -> impl Iterator<Item = &'static str> {
 pub struct LeaderSettings {
     /// Seconds between leader PR checks. A user-chosen value (default 300 when absent),
     /// not a measured one; the tick itself never sleeps — scheduling is the caller's.
-    pub pr_check_interval_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr_check_interval_secs: Option<u64>,
+    /// Seconds between the leader's re-evaluations of all active work (SPEC-20270101-leader-contract
+    /// REQ-9); the leader texts use ten minutes when it is absent. A moai released before this key
+    /// refuses a profile that names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub round_interval_secs: Option<u64>,
 }
 
 /// One interview decision recorded under `decisions` (REQ-03A-01). `source` says where
@@ -931,9 +937,18 @@ pub const KNOWN_HOSTS: [&str; 3] = ["claude", "codex", "omp"];
 fn validate(p: &Profile) -> Result<()> {
     if p.leader
         .as_ref()
-        .is_some_and(|l| l.pr_check_interval_secs == 0)
+        .is_some_and(|l| l.pr_check_interval_secs == Some(0))
     {
         return Err("leader pr_check_interval_secs must be a positive number".into());
+    }
+    if let Some(leader) = &p.leader {
+        // A block that names neither key was refused before the round interval existed, too.
+        if leader.pr_check_interval_secs.is_none() && leader.round_interval_secs.is_none() {
+            return Err(refused("leader"));
+        }
+        if leader.round_interval_secs == Some(0) {
+            return Err(refused("leader.round_interval_secs"));
+        }
     }
     if let Some(language) = &p.language {
         crate::language::validate(language)?;
@@ -2109,6 +2124,40 @@ pub fn read_profile(root: &Path) -> Result<(Profile, Vec<u8>)> {
     read_profile_in(&KNOWN_HOSTS, root)
 }
 
+/// The integration branch the profile under `root` names, `None` when it names none
+/// (SPEC-20270101-leader-contract REQ-3, REQ-4). Only `work_flow.flow` and
+/// `work_flow.integration_branch` are read, so a partial profile answers `None` instead of
+/// refusing; a profile that cannot be read or is not JSON is an error. `.moai/project.yaml` comes
+/// first: without the untracked generation marker the state folder resolves elsewhere.
+pub fn named_integration_branch(root: &Path) -> Result<Option<String>> {
+    let tracked = root.join(crate::state_root::MOAI_DIR).join("project.yaml");
+    let Some(bytes) = (match read(&tracked)? {
+        Some(bytes) => Some(bytes),
+        None => profile_bytes(root)?,
+    }) else {
+        return Ok(None);
+    };
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        format!(
+            "{}: existing YAML requires preservation review",
+            read_rel(root)
+        )
+    })?;
+    let work = value.get("work_flow");
+    if !work
+        .and_then(|w| w.get("flow"))
+        .and_then(Value::as_str)
+        .is_some_and(is_local_flow)
+    {
+        return Ok(None);
+    }
+    match work.and_then(|w| w.get("integration_branch")) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(branch)) => Ok(Some(branch.clone())),
+        Some(_) => Err(refused("work_flow.integration_branch")),
+    }
+}
+
 /// [`read_profile`] for a place whose active hosts are `active`: retired hosts leave `hosts`, and
 /// a list they emptied reads as `["claude"]` (the file is not changed by a read).
 pub fn read_profile_in(active: &[&str], root: &Path) -> Result<(Profile, Vec<u8>)> {
@@ -2244,7 +2293,8 @@ mod tests {
             package_pin: Some("pin".into()),
             github_issues: Some(true),
             leader: Some(LeaderSettings {
-                pr_check_interval_secs: 300,
+                pr_check_interval_secs: Some(300),
+                round_interval_secs: Some(600),
             }),
             context_max_bytes: Some(1),
             archive_grace_days: Some(7),
@@ -3868,16 +3918,44 @@ mod tests {
         assert_eq!(delta.added, vec!["leader"]);
         let mut p = v2();
         p.leader = Some(LeaderSettings {
-            pr_check_interval_secs: 60,
+            pr_check_interval_secs: Some(60),
+            round_interval_secs: None,
         });
         assert!(validate(&p).is_ok());
         p.leader = Some(LeaderSettings {
-            pr_check_interval_secs: 0,
+            pr_check_interval_secs: Some(0),
+            round_interval_secs: None,
         });
         assert_eq!(
             validate(&p).unwrap_err(),
             "leader pr_check_interval_secs must be a positive number"
         );
+    }
+
+    /// SPEC-20270101-leader-contract REQ-9: the round interval is optional, a block written
+    /// without it keeps its bytes, and zero or an empty block is refused.
+    #[test]
+    fn leader_round_interval_is_optional_and_never_zero() {
+        let read = |text: &str| serde_json::from_str::<LeaderSettings>(text).unwrap();
+        for text in [
+            r#"{"pr_check_interval_secs":60}"#,
+            r#"{"round_interval_secs":600}"#,
+            r#"{"pr_check_interval_secs":60,"round_interval_secs":600}"#,
+        ] {
+            let settings = read(text);
+            assert_eq!(serde_json::to_string(&settings).unwrap(), text);
+            let mut p = v2();
+            p.leader = Some(settings);
+            assert!(validate(&p).is_ok(), "{text}");
+        }
+        for (text, field) in [
+            (r#"{"round_interval_secs":0}"#, "leader.round_interval_secs"),
+            ("{}", "leader"),
+        ] {
+            let mut p = v2();
+            p.leader = Some(read(text));
+            assert_eq!(validate(&p).unwrap_err(), refused(field), "{text}");
+        }
     }
 
     // ---- SPEC-20261121-mixed-profile-read: which profile file a reader opens. ----------------

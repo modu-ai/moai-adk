@@ -527,6 +527,23 @@ pub struct TakeRequest<'a> {
     pub running_dir: Option<&'a Path>,
 }
 
+/// SPEC-20270101-leader-contract REQ-6: the confirmed leader ([`confirm_leader`]) takes and
+/// accepts no card. A session the registry does not confirm is not the leader here, as for every
+/// other command that asks for that proof.
+///
+/// [`confirm_leader`]: super::land::batch::confirm_leader
+pub fn refuse_leader(project: &Path, action: &str, session: &str) -> Result<()> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    if super::land::batch::confirm_leader(project, Some(session), now).is_ok() {
+        return Err(format!(
+            "card {action} refused: this session is the registered leader, and the leader holds no card; a lane takes it. Nothing was changed"
+        ));
+    }
+    Ok(())
+}
+
 /// `card take C-n`: reserves a `ready` card for the holder. Without `--scope` the card's own
 /// write scope is used, read inside the reserving transaction (`reserve_own_scope`), so a
 /// `card scope` at the same moment cannot leave the reservation with the old scope.
@@ -536,6 +553,7 @@ pub struct TakeRequest<'a> {
 /// `require_approved_spec` that warning is a refusal instead, before anything is reserved. The
 /// link is read before the reserving transaction: this is a warning gate, not the merge gate.
 pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>) -> Result<Value> {
+    refuse_leader(project, "take", req.holder)?;
     let card_id = card_id("take", reference)?;
     // Checked as `add --scope` checks it: no absolute path, no `.` or `..` (card C-68 N-e).
     let given = if req.scope.is_empty() {

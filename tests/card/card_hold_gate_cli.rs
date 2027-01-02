@@ -1105,6 +1105,16 @@ impl Fixture {
     /// `session-register --name leader --mode leader` as `S_A`, the session every `cli` call of
     /// this fixture runs as, so that `card finish --by leader` passes the leader gate.
     fn register_leader(&self) {
+        // A leader stands on the integration branch while it registers (SPEC-20270101-leader-
+        // contract REQ-2): `HEAD` names `integ` for this call only; no branch or file changes.
+        let head = git(
+            std::path::Path::new(&self.project),
+            &["symbolic-ref", "HEAD"],
+        );
+        git(
+            std::path::Path::new(&self.project),
+            &["symbolic-ref", "HEAD", "refs/heads/integ"],
+        );
         let out = as_session(
             &self.home,
             &[
@@ -1115,6 +1125,10 @@ impl Fixture {
                 "--mode",
                 "leader",
             ],
+        );
+        git(
+            std::path::Path::new(&self.project),
+            &["symbolic-ref", "HEAD", head.trim()],
         );
         assert_eq!(
             out.status.code(),

@@ -228,6 +228,9 @@ struct ScanEntry {
     always: bool,
     rules: Vec<String>,
     scope: Option<Vec<(String, Vec<String>)>>,
+    /// The texts of a `card_links` row: a changed source file with an added line that holds one
+    /// of them takes the row. No scan reads it.
+    added: Vec<String>,
     /// The library tests its `--lib` checks name, and whether one of them runs the whole library.
     lib_tests: BTreeSet<String>,
     lib_whole: bool,
@@ -312,7 +315,23 @@ impl ScanEntry {
 /// (SPEC-20261123-rust-scans-before-ready REQ-3). `None` for text that is not a scan list.
 fn scan_entries(text: &str) -> Option<Vec<ScanEntry>> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let scans = value.get("scans")?.as_array()?;
+    entries_of(value.get("scans")?.as_array()?)
+}
+
+/// The rows of the `card_links` list of a scan list, read the way scan rows are: a changed path
+/// that is a rule file or in the scope of a row adds the row's test targets to the card set
+/// (SPEC-20270101-ci-scan-selection REQ-3, REQ-5). The landing, lane and full picks read `scans`
+/// alone. A scan list without the key has no row; `None` for a row that cannot be read.
+fn card_link_entries(text: &str) -> Option<Vec<ScanEntry>> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    match value.get("card_links") {
+        None => Some(Vec::new()),
+        Some(rows) => entries_of(rows.as_array()?),
+    }
+}
+
+/// The rows of one list of a scan list; `None` when a row names no check this reader knows.
+fn entries_of(scans: &[serde_json::Value]) -> Option<Vec<ScanEntry>> {
     let strings = |v: Option<&serde_json::Value>| -> Vec<String> {
         v.and_then(|v| v.as_array())
             .map(|a| {
@@ -376,6 +395,7 @@ fn scan_entries(text: &str) -> Option<Vec<ScanEntry>> {
             always: scan.get("always").and_then(|a| a.as_bool()) == Some(true),
             rules: strings(scan.get("rules")),
             scope: (!scope.is_empty()).then_some(scope),
+            added: strings(scan.get("added")),
             lib_tests,
             lib_whole,
         });
@@ -891,7 +911,9 @@ const COMMON_FOLDERS: [&str; 3] = ["card", "forge", "ledger"];
 /// The word a card run writes on its summary line: the version of the card selection rule it
 /// picked with. The landing batch re-derives a card receipt's cover with its own rule, so it counts
 /// only a receipt that carries this word (SPEC-20261213-common-word-cap REQ-9, REQ-10).
-pub(crate) const CARD_RULE_WORD: &str = "card_rule=2";
+/// `card_rule=3`: the `card_links` rows and the test-switch scan joined the pick
+/// (SPEC-20270101-ci-scan-selection). A change that alters what the card set picks moves it.
+pub(crate) const CARD_RULE_WORD: &str = "card_rule=3";
 
 /// Why `--card` answered the full set: the reason class of the first wide path and every wide path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1463,8 +1485,8 @@ pub fn select_card_with_registry(
     let mut scans = Scans::None;
     let mut lib_tests = BTreeSet::new();
     if let Some(text) = scan_list {
-        match scan_entries(text) {
-            Some(entries) => {
+        match scan_entries(text).zip(card_link_entries(text)) {
+            Some((entries, links)) => {
                 lib_tests = scan_library_tests(&entries, changed, &mut units);
                 // A scan's scope is what it reads, often the whole tree; the landing asks for
                 // those receipts (SPEC-20261123-land-repo-scans) and the batch's wide check runs
@@ -1483,6 +1505,20 @@ pub fn select_card_with_registry(
                     .collect();
                 scans = Scans::Listed(picked.len());
                 rust.extend(picked);
+                // The tests that pin what a changed file does, or what a changed source file's
+                // added lines say, linked for the card set only (SPEC-20270101-ci-scan-selection
+                // REQ-3 to REQ-5); a row's target that the tree does not hold is left to the
+                // table test.
+                rust.extend(
+                    links
+                        .into_iter()
+                        .filter(|l| {
+                            l.touched_by(changed)
+                                || l.added.iter().any(|m| hunk_literals.contains_key(m))
+                        })
+                        .flat_map(|l| l.targets)
+                        .filter(|target| tests.iter().any(|t| &t.name == target)),
+                );
             }
             None => {
                 scans = Scans::Unreadable;
@@ -3012,7 +3048,8 @@ pub struct Facts {
     pub added: Vec<String>,
     /// The string literals of the range's added hunk lines, per changed `src/**/*.rs` path, each
     /// at least [`MIN_PINNED_LITERAL`] characters (SPEC-20261217-check-tool-rules REQ-1): the
-    /// wording a test may pin.
+    /// wording a test may pin. A key that is a `card_links` marker holds paths instead
+    /// (see [`hunk_literals`]).
     pub hunk_literals: BTreeMap<String, BTreeSet<String>>,
     /// `tests/areas.toml` and the state-folder allow list, as the checkout holds them.
     pub areas_text: Option<String>,
@@ -3094,10 +3131,14 @@ const MIN_PINNED_LITERAL: usize = 12;
 /// with no context lines; a side git cannot diff (a binary file) and a non-ASCII path (git
 /// quotes the name) contribute nothing, so such a path is judged by the other rules alone. An
 /// unreadable diff is an empty map, which keeps the selection the path rules' answer (REQ-2).
+///
+/// Each of `markers` (the `added` texts of the scan list's `card_links` rows) that an added line
+/// holds is a key of its own, and under it stand the paths of those lines; no marker is a path.
 fn hunk_literals(
     dir: &Path,
     range: &str,
     changed: &[String],
+    markers: &BTreeSet<String>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let Ok(diff) = git(dir, &["diff", "-U0", "--no-renames", range]) else {
@@ -3115,6 +3156,11 @@ fn hunk_literals(
         } else if line.starts_with("diff --git ") {
             current = None;
         } else if let (Some(rest), Some(path)) = (line.strip_prefix('+'), current) {
+            for marker in markers.iter().filter(|m| rest.contains(m.as_str())) {
+                out.entry(marker.clone())
+                    .or_default()
+                    .insert(path.to_string());
+            }
             for text in quoted_texts(rest) {
                 if text.chars().count() >= MIN_PINNED_LITERAL {
                     out.entry(path.to_string()).or_default().insert(text);
@@ -3201,7 +3247,6 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         .filter(|p| dir.join(p).is_file())
         .cloned()
         .collect();
-    let hunk_literals = hunk_literals(dir, &format!("{base}...{head}"), &changed);
     let mut tests = Vec::new();
     let mut moved = Vec::new();
     let mut area_modules = Vec::new();
@@ -3246,6 +3291,14 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
     // (`--test card card_cli::`) is read as the old target `card_cli`.
     let scan_list = read_table(dir, "tools/repo_scans.json", &mut unreadable)
         .map(|text| fold_area_checks(&text, &moved));
+    let markers: BTreeSet<String> = scan_list
+        .as_deref()
+        .and_then(card_link_entries)
+        .into_iter()
+        .flatten()
+        .flat_map(|row| row.added)
+        .collect();
+    let hunk_literals = hunk_literals(dir, &format!("{base}...{head}"), &changed, &markers);
     let registry = changed
         .iter()
         .any(|p| p == crate::gate::SCAN_REGISTRY)
@@ -6327,12 +6380,12 @@ mod tests {
             assert_eq!(
                 summary_line_full(&parts, verdict, Some("area:card")),
                 format!(
-                    "{head} card_by=area:card card_rule=2 test-threads=4 diff_check=0 result={word}"
+                    "{head} card_by=area:card card_rule=3 test-threads=4 diff_check=0 result={word}"
                 )
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
-                format!("{head} card_rule=2 test-threads=4 diff_check=0 result={word}")
+                format!("{head} card_rule=3 test-threads=4 diff_check=0 result={word}")
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
@@ -6341,7 +6394,7 @@ mod tests {
         }
         assert_eq!(
             summary_line_by(&parts, Some("none")),
-            format!("{head} card_by=none card_rule=2 test-threads=4 diff_check=0 result=FAIL")
+            format!("{head} card_by=none card_rule=3 test-threads=4 diff_check=0 result=FAIL")
         );
     }
 
@@ -6367,7 +6420,7 @@ mod tests {
         };
         for by in [Some("area:card"), None] {
             let card = line(Pick::Card, by);
-            assert!(card.split(' ').any(|w| w == "card_rule=2"), "{card}");
+            assert!(card.split(' ').any(|w| w == "card_rule=3"), "{card}");
             let base = crate::card::ready_receipt::passed_run_base(&card, &head, true);
             assert!(base.is_ok(), "{card}: {base:?}");
         }

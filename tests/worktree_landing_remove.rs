@@ -621,7 +621,20 @@ impl World {
     /// accepted only from the session of the registry's live leader entry
     /// (SPEC-20261217-session-registry-cleanup REQ-1), and a finish inside the holder's lease
     /// needs the holder's own session, so the holder is also the registered leader here.
+    ///
+    /// A registration is accepted only on the integration branch and from a session that holds no
+    /// card (SPEC-20270101-leader-contract REQ-2), so HEAD names `integ` and the holder is set
+    /// aside while `S_A` registers; both are restored before the finish.
     fn register_leader(&self) {
+        let path = ledger::ledger_path(self.home.path(), "demo").unwrap();
+        let pass = |from: &str, to: &str| {
+            let conn = Connection::open(&path).unwrap();
+            let sql = "UPDATE reservation SET holder = ?2 WHERE holder = ?1";
+            conn.execute(sql, [from, to]).unwrap();
+        };
+        let head = git(&self.project, &["symbolic-ref", "HEAD"]);
+        git(&self.project, &["symbolic-ref", "HEAD", "refs/heads/integ"]);
+        pass(S_A, "set-aside");
         let out = self.run(
             Some(S_A),
             &[
@@ -633,6 +646,8 @@ impl World {
                 "leader",
             ],
         );
+        pass("set-aside", S_A);
+        git(&self.project, &["symbolic-ref", "HEAD", head.trim()]);
         assert_eq!(
             out.status.code(),
             Some(0),

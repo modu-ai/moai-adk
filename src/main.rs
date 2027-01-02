@@ -1418,6 +1418,15 @@ fn launch(
     if o.resume.is_some() && o.continue_conversation {
         return Err("`--resume` (-r) and `--continue` (-c) cannot be used together: each one alone names what to continue".into());
     }
+    // SPEC-20270101-leader-contract REQ-1, REQ-3: a leader start or resume is refused outside the
+    // primary checkout on the integration branch, before a name is claimed or a file is written.
+    if o.leader {
+        use moai_cli::leader_round::registration::{check_leader_place, RECOVERY};
+        let here = std::env::current_dir()
+            .map_err(|_| "the current directory is unreadable".to_string())?;
+        check_leader_place(&here)
+            .map_err(|why| format!("leader launch refused: {why}. {RECOVERY}"))?;
+    }
     // The resume mode the host flag carries. A role flag beside it keeps the whole shape of a new
     // role launch (name, mode, model, effort, notes), all read from `first_input`; the host
     // command alone leaves the first input out of a resumed conversation.

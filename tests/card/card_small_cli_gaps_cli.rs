@@ -165,6 +165,9 @@ mod finish_note {
 
     const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
     const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+    /// The lane that takes a card: the leader (`S_A`) takes none (SPEC-20270101-leader-contract
+    /// REQ-6).
+    const S_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 
     struct World {
         home: TempHome,
@@ -254,6 +257,24 @@ mod finish_note {
             v["result"].clone()
         }
 
+        /// The leader holds `card` at generation 1: a lane takes it and the fixture rewrites the
+        /// holder of the reservation, since `card take` refuses the confirmed leader.
+        fn leader_holds(&self, card: &str) {
+            let mut take = self
+                .home
+                .command(&["card", "take", card, "--project", &self.p]);
+            let out = take.env(SESSION_VAR, S_B).output().expect("run moai");
+            assert_eq!(out.status.code(), Some(0), "{}", super::text(&out));
+            let mut l = ledger::open_write(self.home.path(), "demo").unwrap();
+            l.with_write_tx(|tx, _| {
+                let rewrite =
+                    format!("UPDATE reservation SET holder = '{S_A}' WHERE status = 'held'");
+                tx.execute_batch(&rewrite)?;
+                Ok(())
+            })
+            .unwrap();
+        }
+
         /// A research card in review with one report note; returns the card, the note's number
         /// and its `ref`.
         fn research_card_with_report(&self) -> (String, i64, String) {
@@ -266,7 +287,7 @@ mod finish_note {
             );
             let card = added["name"].as_str().unwrap().to_string();
             self.ok(None, &["ready", &card]);
-            self.ok(None, &["take", &card]);
+            self.leader_holds(&card);
             let note = self.ok(Some("the finding\n"), &["note", &card, "--kind", "report"]);
             self.ok(None, &["review", &card, "--generation", "1"]);
             (

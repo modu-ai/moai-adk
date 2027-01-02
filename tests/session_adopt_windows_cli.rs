@@ -294,13 +294,15 @@ fn adopt_pair_a_missing_worktree_is_refused() {
 #[test]
 fn adopt_pair_restarted_leader_adopts_the_card_of_the_old_session() {
     let w = world();
-    let card = w.taken(&sid(1), w.wt_a.to_str().unwrap(), "lane-a", "src/lane/");
     result(&w.register(
         &w.project,
         &sid(1),
         LEADER,
         &["--mode", "leader", "--now", "2020-01-01T00:00:00Z"],
     ));
+    // The leader registers before it holds the card (SPEC-20270101-leader-contract REQ-2); its
+    // lease has ended, so `card take` does not see a confirmed leader.
+    let card = w.taken(&sid(1), w.wt_a.to_str().unwrap(), "lane-a", "src/lane/");
 
     let continued = result(&w.register(&w.project, &sid(2), LEADER, &["--continue"]));
     assert_eq!(continued["status"], json!("continued"), "{continued}");
@@ -320,8 +322,21 @@ fn adopt_pair_restarted_leader_adopts_the_card_of_the_old_session() {
 #[test]
 fn adopt_pair_restarted_leader_live_entry_is_refused_at_continue() {
     let w = world();
-    let card = w.taken(&sid(1), w.wt_a.to_str().unwrap(), "lane-a", "src/lane/");
     result(&w.register(&w.project, &sid(1), LEADER, &["--mode", "leader"]));
+    // A leader takes no card (SPEC-20270101-leader-contract REQ-6): another session takes it and
+    // the fixture rewrites the holder to the leader's session.
+    let card = w.taken(&sid(9), w.wt_a.to_str().unwrap(), "lane-a", "src/lane/");
+    let mut l = ledger::open_write(w.home.path(), "demo").unwrap();
+    l.with_write_tx(|tx, _| {
+        let rewrite = format!(
+            "UPDATE reservation SET holder = '{}' WHERE status = 'held'",
+            sid(1)
+        );
+        tx.execute_batch(&rewrite)?;
+        Ok(())
+    })
+    .unwrap();
+    drop(l);
     let registry = w.registry_bytes();
     let ledger_before = w.dump();
 

@@ -2256,6 +2256,7 @@
         "claude_python_adapter_removed",
         "core_rules_2876",
         "docs_installer_paths",
+        "file_places_text",
         "git_hooks_cli",
         "html_report_skill",
         "install_archive_cli",
@@ -2293,6 +2294,7 @@
         "tests/claude_python_adapter_removed.rs",
         "tests/core_rules_2876.rs",
         "tests/docs_installer_paths.rs",
+        "tests/file_places_text.rs",
         "tests/git_hooks_cli.rs",
         "tests/html_report_skill.rs",
         "tests/install_archive_cli.rs",
@@ -2425,6 +2427,7 @@
         "e2e_host_fixture",
         "e2e_temp_home_cli",
         "exe_link_cli",
+        "file_places_text",
         "flow_name_scan",
         "gate_collect",
         "generation_request_record",
@@ -2450,6 +2453,7 @@
         "lane_rules_2879",
         "lane_run_cli",
         "lane_team_names",
+        "leader_contract_text",
         "leader_route",
         "manifest_merge_driver_cli",
         "mode_cards_53",
@@ -2567,6 +2571,7 @@
         "tests/e2e_host_fixture.rs",
         "tests/e2e_temp_home_cli.rs",
         "tests/exe_link_cli.rs",
+        "tests/file_places_text.rs",
         "tests/card/followup_per_spec_rules.rs",
         "tests/gate_collect.rs",
         "tests/flow_name_scan.rs",
@@ -2592,6 +2597,7 @@
         "tests/lane_rules_2879.rs",
         "tests/lane_run_cli.rs",
         "tests/lane_team_names.rs",
+        "tests/leader_contract_text.rs",
         "tests/leader_route.rs",
         "tests/manifest_merge_driver_cli.rs",
         "tests/mode_cards_53.rs",
@@ -4366,6 +4372,49 @@
         }
       ],
       "rejects": "shipped code or configuration that switches thinking off or sends a thinking budget, which Opus 5.6 and Sonnet 5.6 refuse"
+    }
+  ],
+  "card_links": [
+    {
+      "id": "test-source-readers",
+      "why": "these tests read the repository's test sources, which no scan of a tests/ change names; only `check affected --card` reads this list",
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "test_targets": [
+        "check_affected_test_phases",
+        "manifest_merge_driver_cli",
+        "release_ci_v4",
+        "spawn_cap_test",
+        "style_banner_scan",
+        "test_home_guard",
+        "worktree_report"
+      ]
+    },
+    {
+      "id": "glm-session-variables",
+      "why": "launcher_glm_key_file pins the variables the launcher sets from src/session.rs",
+      "rules": [
+        "src/session.rs"
+      ],
+      "test_targets": [
+        "launcher_glm_key_file"
+      ]
+    },
+    {
+      "id": "test-switches",
+      "why": "the switch scan reads every source line that spells a test switch",
+      "added": [
+        "MOAI_TEST_"
+      ],
+      "test_targets": [
+        "test_switch_release_scan"
+      ]
     }
   ]
 }

@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: 并行工作。落地一次。原则、角色、分支、一张卡片的流程，以及一次发行版如何离开这台机器。
 sidebar:
   order: 2
-source_blob: "73fc4287a4a52588c439f7e22b88efe699693021"
+source_blob: "222d6fc17d3b6177556a29e36778c97795debb8e"
 ---
 
 并行工作。落地一次。MoAI 的流程是 **Agentic Git Flow**，在产品自己的文件里叫 *NeXT-Flow*（`skills/moai/references/flows/next-flow.md`）；**NeXT**（New · engineering · eXperience · Together）同时也是**集成分支**的默认名字 — 每个完成的变更都汇入的唯一本地分支，名字由项目在 `.moai/project.yaml` 中设定。
@@ -90,7 +90,7 @@ flowchart TD
 ## 常见问题
 
 **我工作时 tip 移动了。怎么办？**
-工作期间，什么都不用做。从你的 base 继续推进；不要合并，也不要 rebase。到落地时，落地命令以 `stale_base` 拒绝，什么也不改；随后落地者在自己的一份工作树里把你的 head 合并到 tip 上 — tip 作为第一个父提交 — 并落地那次合并。这个合并就是移动过的 tip 唯一需要的接合。
+工作期间，什么都不用做。从你的 base 继续推进；不要合并，也不要 rebase。到落地时，落地命令以 `stale_base` 拒绝，什么也不改；随后 `moai card land-queue` 把你的 head 合并到 tip 上 — tip 作为第一个父提交 — 并落地那次合并。如果合并冲突，负责集成的通道在自己的工作树里解决，结果经过评审后由 leader 落地。这个合并就是移动过的 tip 唯一需要的接合。
 
 **谁可以移动集成分支？**
 没有人能手工移动。只有 leader 会话调用的落地命令（`moai card land`、`land-batch`、`land-queue`）移动 `NeXT`；在默认的 `enforce` 下，守护钩子拒绝其他一切变更，包括针对它的推送或 reset。

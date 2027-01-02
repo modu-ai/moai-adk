@@ -89,7 +89,7 @@ One release pull request goes to `main`. It runs only two checks, `audit-gate` a
 ## Frequently asked questions
 
 **The tip moved while I was working. Now what?**
-Nothing, while you work. Keep going from your base; do not merge or rebase. At landing, the landing command refuses with `stale_base` and changes nothing; the lander then merges your head onto the tip in a worktree of its own — tip as the first parent — and lands that merge. The merge is the only join a moved tip ever needs.
+Nothing, while you work. Keep going from your base; do not merge or rebase. At landing, the landing command refuses with `stale_base` and changes nothing; `moai card land-queue` then joins your head onto the tip — tip as the first parent — and lands that merge. If the join conflicts, the integration lane resolves it in a worktree of its own and the leader lands the result after it is reviewed. The merge is the only join a moved tip ever needs.
 
 **Who may move the integration branch?**
 Nobody by hand. Only the landing commands — `moai card land`, `land-batch` and `land-queue` — called by the leader session, move `NeXT`; in `enforce`, the default, the guard hook refuses every other change, including a push or a reset aimed at it.

@@ -11,7 +11,7 @@ A timer that repeats the leader round (reading the lanes' notes, landing audited
 
 ## Token-saving rules of the leader round
 
-1. **Round pace.** The leader round repeats every 20 minutes. A lane's message is handled when it arrives, not at the next round. The text of a round's timer is a short instruction that names the commands to read, never the whole workflow again. When nothing changed since the last round, the round is one shell call and one line.
+1. **Round pace.** The leader round repeats at the profile's `leader.round_interval_secs`, every 10 minutes when none is set; `internal/leader-io` names the events that run it at once. A lane's message is handled when it arrives, not at the next round. The text of a round's timer is a short instruction that names the commands to read, never the whole workflow again. When nothing changed since the last round, the round is one shell call and one line.
 2. **Clearing a finished lane.** After a card is done or released and nothing of the lane is open, the leader clears the lane with `/clear`. It types the line into the lane's terminal only when the terminal app has a command that sends text to a terminal (its adapter names it) and the lane's terminal handle is confirmed from its screen; otherwise it tells the user in one line to type `/clear` in that lane.
 3. **Context and model.** Each review starts in a fresh context, so the reviewer reads the head and not the author's history. A review or a simple piece of work may use a smaller model than the work it checks.
 4. **Window.** A role launch passes an auto-compact window only when the user gives `--autocompact`; without it the host chooses.

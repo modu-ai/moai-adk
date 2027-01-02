@@ -3,7 +3,7 @@ title: 清理
 description: 释放空间并归档遗留文件。每一步都先预览，只按预览来应用，并尽可能保留字节。
 sidebar:
   order: 2
-source_blob: "df394e7c47512645a677baa03853c73e5c4ea36b"
+source_blob: "762f0f1ea314288555113a71d39d5a74abdc74e6"
 ---
 
 清理命令遵循同一条规则：**先运行 plan，读完它列出的每个路径，再 apply。** plan 预览每一项，不写任何东西；你逐项阅读。apply 只作用于预览过的集合，绑定到它的摘要或令牌，一旦不再匹配就会拒绝执行。大多数 apply 不删除文件，而是把文件移到归档文件夹或 holding 文件夹；有撤销命令的家族可以用它把字节放回去。
@@ -20,7 +20,7 @@ source_blob: "df394e7c47512645a677baa03853c73e5c4ea36b"
 
 **tidy** 家族逐项查看 `~/.moai/` 里的内容：
 
-- `moai tidy-inventory <HOME>` 列出每个顶层条目，附带它的类别（`owned_live`、`owned_stale`、`retired_tool`、`other_product`、`unknown` 或 `protected`）、大小、最近一次变更和原因 — 对每一种会增长的文件夹类型（报告、日志、证据、工作树、构建、receipt），它再加一行，写明数量、大小和越过的阈值。密钥、凭据、链接和特殊文件只按其自身目录数据列出，从不打开或跟随。
+- `moai tidy-inventory <HOME>` 列出每个顶层条目，附带它的类别（`owned_live`、`owned_stale`、`retired_tool`、`other_product`、`unknown` 或 `protected`）、HOME 名称表说明的该名称用途、大小、最近一次变更和原因 — 对每一种会增长的文件夹类型（报告、日志、证据、工作树、构建、receipt），它再加一行，写明数量、大小和越过的阈值。不带 `--measure` 时，报告、日志、证据和 receipt 会读到最深处，包括工作树和构建在内的其他文件夹只读最上面一层。没有读完整的文件夹（例如里面还有文件夹的条目）没有大小（`measured` 为 `false`，`bytes` 为空，已读到的部分在 `seen_bytes`），最近一次变更也只是已读部分的值（`newest_seen_only`）。没有任何文件夹被读完整的类型没有大小、数量和日期，已读到的部分在 `seen_bytes`、`seen_count`、`seen_oldest`、`seen_newest`。`--measure` 会把每个文件夹走到最深处来测量，并让各条目分摊时间上限；被时间截断的文件夹仍为未测量。密钥、凭据、机密文件夹（包括密钥库）、链接和特殊文件只按其自身目录数据列出，从不进入、打开或跟随；下面有机密文件夹的文件夹，无论调整上限还是选项都保持未测量。答复还会统计 `reports` 下不该放在那里的文件（代码、看起来像密钥的名称、大的运行日志、项目文件夹之外的文件），每类给出数量和最多 5 个示例路径，并给出下一步。它不写入任何内容。
 - `moai tidy-plan <HOME>` 预览整理。每个候选项都有动作（`archive`、`delete` 或 `keep`）、使它成为候选的规则，以及保留它的原因。需要 git 证明的内容保留为 `proof_pending`；其他产品的条目、未知条目和受保护条目从不被提议。它提议的唯一的 `delete` 是已退役工具的空文件夹。答复中带有候选列表的 `digest`。
 - `moai tidy-apply <HOME> --confirm <DIGEST> --pick <PATH> …` 只作用于选中的项，并且只有 plan 的摘要仍与 `--confirm` 相同时才执行。`archive` 项被打包成压缩归档，连同 `list.json` 放入 `~/.moai/archive/<UTC>`；先读回来，与列表和源文件比对，之后才逐个删除文件。文件夹只在为空时删除，从不递归删除。名字像密钥、是链接、或含有特殊或不可读部分的项会被整体跳过；Go 会话可能仍在运行时，已退役工具的项也会被跳过。`~/.moai/` 之外的任何东西都不会改变。
 - `moai tidy-restore <HOME> --archive <NAME> --pick <PATH> …` 把 tidy 归档中的文件放回去。每一项在写入它的任何文件之前，先整体对照 `list.json` 检查；每个文件只在原处什么都不存在时才创建，并使用列表中记录的权限和时间。它从不覆盖或删除已存在的东西，并且保留归档。

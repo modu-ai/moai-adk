@@ -105,6 +105,10 @@ pub(crate) fn holds_live_leader(
 ///   lane entry into mode `leader` is such a registration.
 /// - Any other registration is not touched by these rules.
 ///
+/// Every leader write (`requested`, or a renewal of a live leader entry) also stands in the primary
+/// checkout on the integration branch and holds no card (SPEC-20270101-leader-contract REQ-2,
+/// REQ-3): [`check_leader_place`] and the card reservation, both before anything is written.
+///
 /// An entry the scan cannot read fails the call with its message: whether a second window is
 /// live cannot be judged, so nothing is written.
 pub(crate) fn check_leader_rules(
@@ -127,6 +131,11 @@ pub(crate) fn check_leader_rules(
             );
         }
     }
+    if live_leader || requested {
+        check_leader_place(project)
+            .and_then(|()| check_no_card(project, own))
+            .map_err(|why| format!("leader registration refused: {why}. {RECOVERY}"))?;
+    }
     if live_leader || !requested {
         return Ok(());
     }
@@ -141,6 +150,116 @@ pub(crate) fn check_leader_rules(
         )),
         None => Ok(()),
     }
+}
+
+/// The recovery of a leader that stands in the wrong place, named by every refusal
+/// (SPEC-20270101-leader-contract REQ-1, REQ-2, REQ-5).
+pub const RECOVERY: &str = "Recover without losing work: commit your changes by explicit path where you stand, leave a card note, hand the card to a lane (`moai card handoff`) or release it (`moai card release`), release this registration (`moai session-register --show --name leader`, then `moai session-register . --name leader --release --instance <instance>`), `/exit` and keep the worktree, then check the branch of the primary checkout and start a new leader there with `moai cc -l` (without -r or -c). No stash, no reset, no hook turned off.";
+
+/// Whether `folder` or a folder above it holds a `.git` entry. A folder that cannot be examined is
+/// an error, so it is never read as "no repository".
+fn in_repository(folder: &Path) -> Result<bool, String> {
+    let unread = |e: std::io::Error| format!("the checkout cannot be read ({e})");
+    for dir in std::fs::canonicalize(folder).map_err(unread)?.ancestors() {
+        if dir.join(".git").try_exists().map_err(unread)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `folder` is in the primary checkout on the profile's integration branch; the error is
+/// the failed condition. A checkout or a branch that cannot be read is an error that says so, never
+/// a pass (REQ-3); a profile that names no integration branch leaves the branch unchecked (REQ-4).
+/// A folder in no repository has no checkout to stand in, so nothing is judged there.
+// @cc:careful both leader refusals and the round plan's attention item answer from this; a read
+// failure that turned into `Ok` would let a leader start inside a lane's worktree.
+pub fn check_place(folder: &Path) -> Result<(), String> {
+    let unread = |why: String| format!("the checkout cannot be read ({why})");
+    if !in_repository(folder)? {
+        return Ok(());
+    }
+    let out = crate::landcore::worktree::folders(folder).map_err(unread)?;
+    let mut lines = out.lines().map(str::trim);
+    let (Some(own), Some(common), Some(top)) = (lines.next(), lines.next(), lines.next()) else {
+        return Err(unread("git answered no folders".into()));
+    };
+    let real = |p: &str| std::fs::canonicalize(p).map_err(|e| unread(e.to_string()));
+    if real(own)? != real(common)? {
+        return Err("this is a linked worktree, not the primary checkout".into());
+    }
+    let branch_unread = |why: String| format!("the branch cannot be read ({why})");
+    let want = crate::profile::named_integration_branch(Path::new(top))
+        .map_err(|e| branch_unread(format!("the project profile: {e}")))?;
+    let Some(want) = want else {
+        return Ok(());
+    };
+    let want_ref = crate::card::landed::branch_ref(&want)?;
+    let head = crate::landcore::symbolic_target(folder, "HEAD").map_err(branch_unread)?;
+    match head.status.code() {
+        Some(0) => {
+            let on = String::from_utf8_lossy(&head.stdout).trim().to_string();
+            if on == want_ref {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the branch is {on}, not the integration branch {want}"
+                ))
+            }
+        }
+        Some(1) => Err(format!(
+            "HEAD is detached, not on the integration branch {want}"
+        )),
+        _ => Err(branch_unread("git symbolic-ref failed".into())),
+    }
+}
+
+/// [`check_place`] for the leader of `project`: the project folder, and the running folder too
+/// when it belongs to the same repository (a session that stands in a worktree names the primary
+/// checkout as its project). A running folder outside that repository says nothing about it.
+pub fn check_leader_place(project: &Path) -> Result<(), String> {
+    check_place(project)?;
+    let unread = |why: String| format!("the checkout cannot be read ({why})");
+    let here = std::env::current_dir().map_err(|e| unread(e.to_string()))?;
+    // A folder or a project in no repository: the running folder says nothing about it.
+    if !in_repository(&here)? || !in_repository(project)? {
+        return Ok(());
+    }
+    let common = |folder: &Path| -> Result<std::path::PathBuf, String> {
+        let out = crate::landcore::worktree::folders(folder).map_err(unread)?;
+        let line = out.lines().nth(1).map(str::trim).unwrap_or_default();
+        std::fs::canonicalize(line).map_err(|e| unread(e.to_string()))
+    };
+    if common(&here)? == common(project)? {
+        check_place(&here)?;
+    }
+    Ok(())
+}
+
+/// Refused while `own` holds a card reservation, or when the ledger cannot be read (REQ-2,
+/// REQ-3). A project with no ledger holds none.
+fn check_no_card(project: &Path, own: Option<&str>) -> Result<(), String> {
+    let Some(own) = own else {
+        return Ok(());
+    };
+    let unread = |why: String| format!("the card reservation cannot be read ({why})");
+    let root = crate::lane_registry::worktree_of(project)
+        .map_or_else(|| project.to_path_buf(), std::path::PathBuf::from);
+    let Some(id) = crate::project_id::read(&root).map_err(unread)? else {
+        return Ok(());
+    };
+    let home = crate::ledger::command::resolve_home(None).map_err(unread)?;
+    let holders = match crate::ledger::open_read_only(&home, &id) {
+        Ok(opened) => {
+            crate::ledger::adopt::held_holders(opened.conn()).map_err(|e| unread(e.to_string()))?
+        }
+        Err(crate::ledger::LedgerError::Absent) => return Ok(()),
+        Err(e) => return Err(unread(e.to_string())),
+    };
+    if holders.iter().any(|h| h == own) {
+        return Err("this session holds a card reservation".into());
+    }
+    Ok(())
 }
 
 /// The note every `registration` part carries: the renewal is the leader's own act, and the
