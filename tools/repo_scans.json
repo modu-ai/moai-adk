@@ -4373,5 +4373,48 @@
       ],
       "rejects": "shipped code or configuration that switches thinking off or sends a thinking budget, which Opus 5.6 and Sonnet 5.6 refuse"
     }
+  ],
+  "card_links": [
+    {
+      "id": "test-source-readers",
+      "why": "these tests read the repository's test sources, which no scan of a tests/ change names; only `check affected --card` reads this list",
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "test_targets": [
+        "check_affected_test_phases",
+        "manifest_merge_driver_cli",
+        "release_ci_v4",
+        "spawn_cap_test",
+        "style_banner_scan",
+        "test_home_guard",
+        "worktree_report"
+      ]
+    },
+    {
+      "id": "glm-session-variables",
+      "why": "launcher_glm_key_file pins the variables the launcher sets from src/session.rs",
+      "rules": [
+        "src/session.rs"
+      ],
+      "test_targets": [
+        "launcher_glm_key_file"
+      ]
+    },
+    {
+      "id": "test-switches",
+      "why": "the switch scan reads every source line that spells a test switch",
+      "added": [
+        "MOAI_TEST_"
+      ],
+      "test_targets": [
+        "test_switch_release_scan"
+      ]
+    }
   ]
 }

@@ -24,7 +24,7 @@
 //!    ledger's newest full-set record reach `work_flow.full_set_every` (default 5) or no record
 //!    exists, else only the part of the join selection that the moving heads' qualified receipts
 //!    do not cover — a qualified receipt is the head's bare full-run PASS or its card-set PASS
-//!    (`selection=card`, written with today's selection rule, `card_rule=2`) with its base an
+//!    (`selection=card`, written with today's selection rule, `card_rule=3`) with its base an
 //!    ancestor and the ledger's runner row confirming the
 //!    line ([`cover`]), and a file two or more moving heads changed forces its targets back in.
 //!    When the receipts cover every join target, no check runs, unless the join holds declared
@@ -3031,7 +3031,7 @@ mod tests {
     }
 
     /// SPEC-20261213-common-word-cap AC-10 (REQ-10): the batch re-derives a card receipt's cover
-    /// with today's selection rule, so a receipt whose line lacks `card_rule=2` (an older rule ran
+    /// with today's selection rule, so a receipt whose line lacks `card_rule=3` (an older rule ran
     /// fewer targets) is no qualified receipt, though the ledger confirms it; with the word it is.
     #[test]
     fn a_card_receipt_without_the_rule_word_is_not_counted() {
@@ -3057,7 +3057,7 @@ mod tests {
             stopped_at: None,
             pass: true,
         });
-        let older = written.replace(" card_rule=2", "");
+        let older = written.replace(" card_rule=3", "");
         let out = project
             .join("target")
             .join(format!("check-affected-{}", short(head)));
@@ -3081,6 +3081,56 @@ mod tests {
         };
         assert_eq!(counted(&written), Some(true), "{written}");
         assert_eq!(counted(&older), None, "{older}");
+    }
+
+    /// SPEC-20270101-ci-scan-selection: the card set grew (linked tests, the test-switch scan), so
+    /// a line the earlier rule wrote ran fewer targets than today's re-derivation credits: it is
+    /// counted no more than a line with no rule word, though the ledger confirms it.
+    #[test]
+    fn a_card_receipt_of_the_earlier_rule_is_not_counted() {
+        let (dir, range) = crate::check_affected::name_fixture::repo(
+            crate::check_affected::name_fixture::NEW,
+            &[(
+                crate::project_state!("project.yaml"),
+                "{\"schema_version\": 1, \"project_id\": \"demo\"}",
+            )],
+        );
+        let (project, home) = (dir.path().join("p"), dir.path().join("home"));
+        crate::ledger::register(&home, "demo").unwrap();
+        let (base, head) = range.split_once("..").expect("a range");
+        let results = vec![("test".to_string(), 0)];
+        let written = crate::check_affected::summary_line(&crate::check_affected::SummaryParts {
+            base,
+            head,
+            targets: 1,
+            scans: "none",
+            pick: crate::check_affected::Pick::Card,
+            threads: "4",
+            results: &results,
+            stopped_at: None,
+            pass: true,
+        });
+        let earlier = written.replace(crate::check_affected::CARD_RULE_WORD, "card_rule=2");
+        assert_ne!(earlier, written, "the rule word has moved past 2");
+        let out = project
+            .join("target")
+            .join(format!("check-affected-{}", short(head)));
+        std::fs::create_dir_all(&out).unwrap();
+        let cand = Candidate {
+            item: Item {
+                name: "C-1".to_string(),
+                head: head.to_string(),
+                spec: None,
+            },
+            commit: head.to_string(),
+            joined: false,
+        };
+        std::fs::write(out.join("summary.txt"), format!("{earlier}\n")).unwrap();
+        let row = super::super::runner_row::record(&project, &home, &out, &earlier);
+        assert_eq!(row["written"], json!(true), "{row}");
+        let (qualified, refused) = receipt_of(&project, &home, &cand, base);
+        assert!(refused.is_none(), "{earlier}: {refused:?}");
+        assert!(qualified.is_none(), "{earlier}");
     }
 
     /// SPEC-20261210-land-delta REQ-9: the summary of the batch's delta run names `delta=` and
