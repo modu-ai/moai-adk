@@ -2626,3 +2626,76 @@ fn tracked_kept_the_preview_runs_no_fsmonitor_program() {
     fx.update_plan();
     assert!(!marker.exists(), "REQ-5: the preview ran the program");
 }
+
+/// A project `.mcp.json` the v3 manifest records after a merge: the generation's server and one
+/// the user added.
+const V3_MCP: &str = "{\n  \"mcpServers\": {\n    \"moai\": {\n      \"command\": \"moai\",\n      \"args\": [\"mcp-server\"]\n    },\n    \"mine\": {\n      \"command\": \"mine-server\"\n    }\n  }\n}\n";
+/// The same file with only the `moai` member gone, typed by hand.
+const V3_MCP_AFTER: &str =
+    "{\n  \"mcpServers\": {\n    \"mine\": {\n      \"command\": \"mine-server\"\n    }\n  }\n}\n";
+/// A `.gitignore` v3 merged and recorded: template lines and the user's own.
+const V3_GITIGNORE: &str = "# template rules\n*.log\n\n# mine\nsecrets/\nlocal-notes.md\n";
+
+/// The untracked survey frame plus one root file the v3 manifest records with the bytes on disk,
+/// as the earlier generation records a file it merged.
+fn frame_with_a_merged_root_file(rel: &str, body: &str) -> Fx {
+    let mut fx = survey_files();
+    fx.deployed(rel, body);
+    fx.manifest_at(st!("manifest.json"));
+    fx.git_init();
+    fx
+}
+
+/// Applies the proven bundle and checks that it ran: the proven files left their place.
+fn apply_the_proven_bundle(fx: &Fx) {
+    let plan = fx.update_plan();
+    let done = fx.apply_printed(&plan, &[]);
+    assert_eq!(done["result"]["state"], json!("committed"), "{done}");
+    for rel in PROVEN {
+        assert!(!fx.root.join(rel).exists(), "{rel} was not moved");
+    }
+}
+
+/// The project `.mcp.json` belongs to `go-mcp`, which cuts one member: the residue apply leaves
+/// every byte, and `go-mcp-apply` then removes the `moai` member alone.
+#[test]
+fn the_apply_leaves_mcp_json_to_the_mcp_retire() {
+    let fx = frame_with_a_merged_root_file(".mcp.json", V3_MCP);
+    apply_the_proven_bundle(&fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join(".mcp.json")).unwrap(),
+        V3_MCP
+    );
+
+    let planned = fx.run(&["go-mcp-plan", "--target", "project", fx.p()]);
+    let digest = planned["result"]["plan_digest"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no plan digest: {planned}"));
+    let applied = fx.run(&[
+        "go-mcp-apply",
+        "--target",
+        "project",
+        "--plan-digest",
+        digest,
+        "--permission-reference",
+        "test-approval",
+        fx.p(),
+    ]);
+    assert_eq!(applied["result"]["state"], json!("applied"), "{applied}");
+    assert_eq!(
+        fs::read_to_string(fx.root.join(".mcp.json")).unwrap(),
+        V3_MCP_AFTER
+    );
+}
+
+/// `.gitignore` holds the user's own rules beside the template's: the apply never moves it,
+/// also when git tracks no file of the project.
+#[test]
+fn the_apply_leaves_an_untracked_gitignore_where_it_is() {
+    let fx = frame_with_a_merged_root_file(".gitignore", V3_GITIGNORE);
+    apply_the_proven_bundle(&fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        V3_GITIGNORE
+    );
+}

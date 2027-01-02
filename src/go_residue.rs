@@ -115,16 +115,19 @@ pub struct Survey {
     pub listing_cut: bool,
 }
 
-/// Files another step owns: the host settings (the go-settings and claude-settings steps) and
-/// the root instruction files (the go-state and claude-md steps). They are surveyed and shown,
-/// but the apply never moves them.
-const OWNED_ELSEWHERE: [&str; 6] = [
+/// Files the apply never moves, surveyed and shown all the same: the host settings (the
+/// go-settings and claude-settings steps), the root instruction files (the go-state and claude-md
+/// steps), the project `.mcp.json` (`go-mcp` cuts the `moai` member alone) and `.gitignore`,
+/// where v3 merged its rules into the user's own.
+const OWNED_ELSEWHERE: [&str; 8] = [
     ".claude/settings.json",
     ".claude/settings.local.json",
     "CLAUDE.md",
     "CLAUDE.local.md",
     "AGENTS.md",
     "AGENTS.local.md",
+    ".mcp.json",
+    ".gitignore",
 ];
 
 /// The one path guard (SPEC-20261125-go-residue-apply REQ-3), used by the survey, the apply and
