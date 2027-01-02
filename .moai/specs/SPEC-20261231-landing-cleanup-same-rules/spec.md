@@ -314,4 +314,6 @@ D-1부터 D-7까지와 D-10은 사용자가 고르고, 비워 두면 기본값�
 
 두 번째 줄은 랜딩 `trim` 단언이 `trimmed`로 바뀌어 잡았어요. 세 번째 줄의 `nested`는 가드를 지워도 `remove`의 파일 검사가 남겨서, 이유 단어가 `files_outside_build_output`으로 달라지는 것으로 잡혀요.
 
+Windows: head `65dbfdd797`의 `card ci-check --os all`(run 53231995053)에서 테스트 빌드가 `between_steps`를 쓰지 않는다는 오류로 clippy에서 멈췄어요. 이 함수를 부르는 테스트가 모두 unix 전용이라, 함수도 unix에서만 빌드해요. 이 수정 뒤의 결과는 카드 노트에 있어요.
+
 남은 일: 문서 카드(Plan 10), AC-13 측정.
