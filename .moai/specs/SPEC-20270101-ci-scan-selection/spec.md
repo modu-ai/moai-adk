@@ -170,8 +170,21 @@ NeXT `e08854c491`에서 읽었어요.
 - 둘째 head(좁히기)에서 선택이 또 바뀌면 번호를 다시 올려요.
 - `card_rule=2`가 남은 곳: 새 테스트의 의도한 값, 버전 단어를 읽지 않는 예시 줄(`src/card/ready_receipt.rs`, `src/card/ready_receipt_docs.rs`, `tests/card/card_docs_receipt_cli.rs`), 앞선 SPEC 문서 세 개예요.
 
+### 인수 기준
+
+아래 `met`은 적힌 verify 명령을 이 Mac에서 그대로 돌린 것이 아니라, 같은 테스트를 GitHub의 nextest로 돌린 결과예요(2027-01-02, 카드 검사 실행 53248194990, Linux, head `c1099f2261c3`, `result=PASS`).
+
+- AC-1: not_run — 좁히기(둘째 head)의 기준이에요. 이 head에는 그 변경이 없어요.
+- AC-2: met — 실행 53248194990의 nextest에서 `check_affected_selection_replay` 16/16 통과. 적힌 명령을 그대로 돌린 것이 아니라 같은 테스트를 GitHub의 nextest로 돌린 결과예요. 위 "2차 사례" 구멍은 이 재생이 확인하지 않아요.
+- AC-3: met — 실행 53248194990의 nextest에서 `repo_scans_table` 39/39 통과. 적힌 명령을 그대로 돌린 것이 아니라 같은 테스트를 GitHub의 nextest로 돌린 결과예요.
+- AC-4: met — 실행 53248194990의 nextest에서 `check_affected_card_select` 12/12 통과. 적힌 명령을 그대로 돌린 것이 아니라 같은 테스트를 GitHub의 nextest로 돌린 결과예요.
+- AC-5: not_run — 30개 범위의 전후 `--list` 비교를 하지 않았어요.
+- AC-6: not_run — 좁히기 뒤의 기준이에요. 30개 범위의 전후 수치가 없어요.
+
 ### 검증
 
 - 구현 전: `check_affected_card_select`와 `repo_scans_table` 50개 중 새 테스트 5개 실패, 45개 통과.
-- 첫 GitHub 카드 검사(head `1b517e2f25b1`, 실행 53180172696): 실패. 8370개 중 8369개 통과, `test_switch_release_scan` 1개 실패(위 REQ-4의 원인). 수정한 head의 결과는 카드 노트에 적어요.
-- 로컬 타깃 테스트, 뮤턴트, 30개 범위 비교는 `not_run`이에요(디스크 여유 때문이에요).
+- 첫 GitHub 카드 검사(head `1b517e2f25b1`, 실행 53180172696): 실패. 8370개 중 8369개 통과, `test_switch_release_scan` 1개 실패(위 REQ-4의 원인).
+- 수정한 head `e243adcf4e`의 GitHub 카드 검사(실행 53183235020): result=PASS, windows_clippy=not_run.
+- 뮤턴트 9개: 실행 53226956233, 53227607401, 53229262002에서 각각 의도한 테스트가 실패(노트 16431).
+- `not_run`: 적힌 verify 명령의 로컬 실행, 30개 범위 비교, 이 head의 `test_switch_release_scan`.
