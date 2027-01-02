@@ -719,11 +719,12 @@ impl KeySource {
 
 /// The source a launch from the current directory would take the glm key from, or why it would
 /// stop (`key-which`). It is the launcher's own read, and the key is dropped here. A bound
-/// bundle answers the pick the next launch would take, read without recording (REQ-13 of
-/// SPEC-20261209-glm-key-rotation), and no launch's `--key` is known here.
-pub fn glm_key_source() -> Result<KeySource, crate::key_vault::Blocked> {
+/// bundle of two or more names answers `None`: the pick is made at the launch, so no one name
+/// is the source (REQ-16 of SPEC-20261226-glm-key-random-share). No launch's `--key` is known
+/// here.
+pub fn glm_key_source() -> Result<Option<KeySource>, crate::key_vault::Blocked> {
     match glm_token(None, false)? {
-        Some(resolution) => Ok(resolution.source),
+        Some(resolution) => Ok(resolution.candidates.is_none().then_some(resolution.source)),
         None => Err(glm_key_absent()),
     }
 }
@@ -836,8 +837,10 @@ fn glm_token(
                         }));
                     }
                     let peek = crate::key_vault::peek_live(&home, folder, &items)?;
-                    let picked = first_fewest(&peek).unwrap_or_else(|| names[0].clone());
-                    let (token, source) = named_glm_key(&home, &picked)?;
+                    // A display names no key of a bundle (REQ-16). The first listed name
+                    // that reads only gives the answer its shape (a vault key, a pinned
+                    // name), so one broken entry does not stop the display.
+                    let (token, source) = first_readable_glm_key(&home, &items)?;
                     return Ok(Some(GlmKey {
                         token,
                         source,
@@ -901,16 +904,21 @@ fn record_project_folder(home: &std::path::Path) -> String {
     }
 }
 
-/// The pick a bundle display names (REQ-16): the first of the fewest-count candidates, in
-/// the order the pick draws in, so the display's `key_source` names a key a launch could
-/// take while the candidates and the scheme beside it tell the whole story.
-fn first_fewest(peek: &Value) -> Option<String> {
-    let list = peek["candidates"].as_array()?;
-    let fewest = list.iter().filter_map(|c| c["live"].as_u64()).min()?;
-    list.iter()
-        .find(|c| c["live"].as_u64() == Some(fewest))
-        .and_then(|c| c["name"].as_str())
-        .map(String::from)
+/// The first of `names` that reads; when none does, the refusal of the first.
+fn first_readable_glm_key(
+    home: &std::path::Path,
+    names: &[&str],
+) -> Result<(String, KeySource), crate::key_vault::Blocked> {
+    let mut refused = None;
+    for name in names {
+        match named_glm_key(home, name) {
+            Ok(read) => return Ok(read),
+            Err(b) => {
+                refused.get_or_insert(b);
+            }
+        }
+    }
+    Err(refused.unwrap_or_else(glm_key_absent))
 }
 
 /// The stored glm key `name` reads to, with the refusal shapes a project bound to that name
@@ -1649,7 +1657,10 @@ fn compose_resolved(
                 },
             };
             let source = &resolution.source;
-            key_source = Some(source.name());
+            // A bundle display names no one key: its candidates answer instead (REQ-16).
+            if resolution.candidates.is_none() {
+                key_source = Some(source.name());
+            }
             display = resolution.candidates.clone();
             // REQ-2, REQ-7: with a vault key the helper is the credential (not yet
             // under cmd); a token the caller exported is passed on and named as

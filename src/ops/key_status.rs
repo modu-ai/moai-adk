@@ -34,18 +34,17 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         moai_cli::key_vault::command_scope(&args.provider, args.name.as_deref(), args.shared)?;
     let home = moai_cli::key_vault::home()?;
     let mut answer = moai_cli::key_vault::status(&home, &scope, &args.provider)?;
-    // A bound project names its key and points at `moai key-which glm` (REQ-7 of
+    // A project bound to one name names it and points at `moai key-which glm` (REQ-7 of
     // SPEC-20261202-key-cli-usability). No record, an unreadable record, `--name` and
     // `--shared` answer exactly as before (REQ-8).
     // @cc:careful the unreadable-record refusal is dropped here on purpose: the key reads and
     // the launcher already refuse it, and this answer keeps its old shape.
     if let moai_cli::key_vault::Scope::Project(folder) = &scope {
         if let Ok(Some(names)) = moai_cli::key_vault::binding_names(&home, folder) {
-            answer["name"] = serde_json::Value::String(names[0].clone());
             // A bundle of two or more names shows the list, the candidates with their live
-            // counts and the picking scheme, read without recording anything (REQ-16, REQ-17
-            // of SPEC-20261226-glm-key-random-share); a single-name binding answers as
-            // before. The turn record is not read here any more (REQ-10).
+            // counts and the picking scheme, and names no one key, read without recording
+            // anything (REQ-16, REQ-17 of SPEC-20261226-glm-key-random-share); a single-name
+            // binding answers as before. The turn record is not read here any more (REQ-10).
             if names.len() > 1 {
                 let items: Vec<&str> = names.iter().map(String::as_str).collect();
                 // @cc:careful the one-line shape is the vault's private `refusal` (code,
@@ -56,6 +55,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 answer["candidates"] = peek["candidates"].clone();
                 answer["scheme"] = peek["scheme"].clone();
             } else {
+                answer["name"] = serde_json::Value::String(names[0].clone());
                 answer["next"] = serde_json::Value::String(
                     "moai key-which glm says which key a launch from this folder takes".into(),
                 );

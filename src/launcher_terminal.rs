@@ -163,6 +163,19 @@ pub fn preview_text(v: &Value) -> String {
     }
     if let Some(source) = v["key_source"].as_str() {
         out.push_str(&format!("  key      read from {source} (never shown)\n"));
+    } else if let Some(list) = v["candidates"].as_array() {
+        // A bundle dry run names no one key: each name with its live count is one word of
+        // the wrap, so a line never splits a name from its count.
+        let mut parts = vec!["one of".to_string()];
+        parts.extend(list.iter().filter_map(|c| {
+            Some(format!(
+                "{} ({} live),",
+                c["name"].as_str()?,
+                c["live"].as_u64()?
+            ))
+        }));
+        parts.push("picked at launch (never shown)".to_string());
+        out.push_str(&wrap(&parts, "  key      ", "           ", ""));
     }
     let notes = words("notes");
     if !notes.is_empty() {

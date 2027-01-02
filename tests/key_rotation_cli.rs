@@ -1861,6 +1861,35 @@ fn peek_a_broken_first_candidate_does_not_stop_the_displays() {
     sweep_home(h.path(), "broken first candidate");
 }
 
+/// REQ-16, REQ-18: with the variable set, `key-which` of a bundle names no bound key as the
+/// pick the variable bypasses.
+#[test]
+fn peek_key_which_under_the_variable_names_no_bundle_key() {
+    let h = home();
+    store(h.path(), "a", &synthetic("a"));
+    store(h.path(), "b", &synthetic("b"));
+    bind(h.path(), "a,b");
+
+    let out = bin_in(project(), h.path())
+        .args(["key-which", "glm"])
+        .env("ANTHROPIC_AUTH_TOKEN", synthetic("env"))
+        .output()
+        .unwrap();
+    let text = both(&out);
+    assert_no_value(&text, "key-which under the variable");
+    assert!(
+        !text.contains(&synthetic("env")),
+        "the variable's value is never shown"
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).expect("the answer is JSON");
+    assert_eq!(v["result"]["source"], "env:ANTHROPIC_AUTH_TOKEN", "{v}");
+    assert!(v["result"]["name"].is_null(), "{v}");
+    assert!(v["result"]["without_variable"]["name"].is_null(), "{v}");
+    assert!(v["result"]["without_variable"]["source"].is_null(), "{v}");
+    assert!(!candidates(&v).is_empty(), "{v}");
+    sweep_home(h.path(), "key-which under the variable");
+}
+
 /// SPEC-20261226-glm-key-random-share AC-5 (REQ-16, REQ-17): a dry run answers the candidates
 /// with their live counts and the picking scheme, and creates no live folder, no pick lock
 /// and no turn state.
