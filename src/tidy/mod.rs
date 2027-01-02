@@ -20,7 +20,7 @@ pub mod plan;
 pub mod restore;
 pub mod rules;
 
-use inventory::Limits;
+use inventory::{Limits, View};
 use rules::Thresholds;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -66,10 +66,16 @@ pub const DEFAULT_ENTRY_LIMIT: usize = 200_000;
 pub const DEFAULT_TIME_LIMIT_SECS: u64 = 30;
 
 /// What the caller asked: thresholds, memory index paths and the walk limits.
+#[derive(Clone)]
 pub struct Options {
     pub thresholds: Thresholds,
     pub memory: Vec<PathBuf>,
     pub limits: Limits,
+    /// `tidy-inventory --measure`: walk every folder to its full depth. The plan, the apply and
+    /// the update step do not read it.
+    pub measure: bool,
+    /// What the walk is for; only [`run_inventory`] asks for another walk than the plan's.
+    view: View,
 }
 
 impl Options {
@@ -87,6 +93,8 @@ impl Options {
                 entries: entry_limit,
                 seconds: time_limit_secs,
             },
+            measure: false,
+            view: View::Plan,
         })
     }
 }
@@ -104,7 +112,7 @@ fn scan(home: &Path, opts: &Options) -> Result<inventory::Scan, String> {
         Ok(md) if md.is_dir() => {}
         _ => return Err(format!("no `.moai` folder under `{}`", home.display())),
     }
-    inventory::scan(&moai, opts.limits, &opts.thresholds)
+    inventory::scan(&moai, opts.limits, &opts.thresholds, opts.view)
 }
 
 /// The path and a directory handle of `<home>/.moai` itself; a link there is refused. The
@@ -127,16 +135,61 @@ fn open_moai(home: &Path) -> Result<(PathBuf, cap_std::fs::Dir), String> {
 
 /// The inventory of `<home>/.moai`.
 pub fn run_inventory(home: &Path, opts: &Options) -> Result<Value, String> {
-    let scan = scan(home, opts)?;
+    let mut asked = opts.clone();
+    asked.view = View::Inventory {
+        measure: opts.measure,
+    };
+    let scan = scan(home, &asked)?;
+    let reports_check = scan
+        .entries
+        .iter()
+        .find_map(|e| e.findings.as_ref().map(|f| f.json(e.measured)));
     Ok(json!({
         "home": home.display().to_string(),
         "moai": scan.moai.display().to_string(),
         "now": scan.now,
         "entries": scan.entries.iter().map(inventory::entry_json).collect::<Vec<_>>(),
-        "kinds": scan.kinds.iter().map(|r| inventory::kind_json(r, &opts.thresholds)).collect::<Vec<_>>(),
+        "kinds": scan.kinds.iter().map(|r| inventory::inventory_kind_json(r, &scan, &opts.thresholds)).collect::<Vec<_>>(),
+        "reports_check": reports_check,
+        "next": next_steps(&scan, opts.measure),
         "memory_index": memory::rows(&opts.memory),
         "writes": false,
     }))
+}
+
+/// What the reader of the inventory can do next; the inventory itself moves and removes nothing.
+fn next_steps(scan: &inventory::Scan, measure: bool) -> Vec<&'static str> {
+    let mut next = vec![
+        "`moai tidy-plan <HOME>` names what may be archived or deleted; this check moves and removes nothing",
+    ];
+    // A secret folder has no size by design, so it asks for no further step. Nor does a folder
+    // that is unmeasured only because such a folder lies below it.
+    let unmeasured = || {
+        scan.entries
+            .iter()
+            .filter(|e| !e.measured && e.class != "protected")
+    };
+    if unmeasured().any(|e| !e.skipped || e.over_limit || e.unreadable) {
+        next.push(if measure {
+            "a folder is still unmeasured: its reason says why; `--time-limit-secs` and `--entry-limit` raise the limits"
+        } else {
+            "`moai tidy-inventory <HOME> --measure` walks every folder to its full depth"
+        });
+    }
+    if unmeasured().any(|e| e.skipped) {
+        next.push("a folder with a secret folder below stays unmeasured: that folder is never entered, so no limit or option changes this");
+    }
+    if scan
+        .entries
+        .iter()
+        .any(|e| e.findings.as_ref().is_some_and(|f| !f.is_empty()))
+    {
+        next.push("move what does not belong under `reports` by hand: code to the project's `.moai/tools/`, run logs to `<worktree>/target/<name>/`, keys to the vault (`moai key-set <provider> --prompt`)");
+        next.push(
+            "`moai reports-move-plan <PROJECT>` lists earlier reports still inside a project",
+        );
+    }
+    next
 }
 
 /// The tidy plan of `<home>/.moai`.
@@ -168,4 +221,36 @@ pub fn run_plan(home: &Path, opts: &Options) -> Result<Value, String> {
         out["memory_tidy"] = text;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{run_plan, Options, DEFAULT_ENTRY_LIMIT, DEFAULT_TIME_LIMIT_SECS};
+    use std::fs;
+
+    /// The plan, which the apply and the update step use, never walks further because the
+    /// inventory was asked to measure: a folder below a retired tool's stays unread.
+    #[test]
+    fn the_plan_never_measures() {
+        let home = tempfile::tempdir().unwrap();
+        let moai = home.path().join(crate::home_root::MOAI_DIR);
+        fs::create_dir_all(moai.join("cache/v1")).unwrap();
+        fs::write(moai.join("cache/v1/bin"), vec![b'x'; 800]).unwrap();
+        let mut opts = Options::new(
+            &[],
+            Vec::new(),
+            DEFAULT_ENTRY_LIMIT,
+            DEFAULT_TIME_LIMIT_SECS,
+        )
+        .unwrap();
+        // The update step builds its options this way.
+        assert!(!opts.measure);
+        let plain = run_plan(home.path(), &opts).unwrap();
+        opts.measure = true;
+        let asked = run_plan(home.path(), &opts).unwrap();
+        assert_eq!(plain["items"], asked["items"]);
+        assert_eq!(plain["digest"], asked["digest"]);
+        assert_eq!(asked["items"][0]["path"], "cache", "{asked}");
+        assert_eq!(asked["items"][0]["bytes"], 0, "{asked}");
+    }
 }
