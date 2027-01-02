@@ -161,7 +161,13 @@ struct LaunchOpts {
     /// keys with the fewest live sessions on this machine, and a running session keeps its key
     /// for its whole life. `--key NAME` runs this one launch on exactly that named key and
     /// ignores the bound list; the value is read from the vault, never printed. `cc` (claude
-    /// host) refuses this flag: named keys are a glm feature.
+    /// host) refuses this flag: named keys are a glm feature. An `ANTHROPIC_AUTH_TOKEN` in the
+    /// environment wins over `--key` and the bound list. A glm launch also turns on a retry
+    /// watchdog and caps concurrent agents, and a value in a settings file's `env` block wins
+    /// over these launcher values. A 429 `[1302]` is transient and the watchdog retries it;
+    /// `[1308]` or `[1310]` means that key's usage is used up and retrying does not clear it, so
+    /// bind the other keys and relaunch. Sessions started before this update count as zero until
+    /// relaunched.
     #[arg(long, value_name = "NAME")]
     key: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
