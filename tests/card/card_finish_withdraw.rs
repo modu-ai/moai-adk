@@ -840,6 +840,16 @@ fn a_marker_note_without_the_leader_record_releases_nothing() {
         )
         .unwrap();
     let old = w.count("SELECT max(note_id) FROM card_note");
+    // `card note` wrote such a note with its event, and the event recorded no leader check.
+    Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap())
+        .unwrap()
+        .execute(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES ('old-marker', unixepoch(), 'leader', ?1, 'card.note', \
+                     json_object('note_id', ?2))",
+            rusqlite::params![id, old],
+        )
+        .unwrap();
     let met = ["1=card review note", "3=card review note"];
 
     let before = w.dump();

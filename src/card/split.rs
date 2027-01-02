@@ -266,12 +266,12 @@ pub fn split(
     }
 
     // A run that stopped after step 3 left its new card: the criteria go to that card.
+    // A done card holds no open criterion (the done guard of the ledger), so it covers none.
     let reused = before.earlier.iter().find(|card| {
-        card.state != "done"
-            && before
-                .open
-                .iter()
-                .all(|(_, text)| card.criteria.contains(text))
+        before
+            .open
+            .iter()
+            .all(|(_, text)| card.criteria.contains(text))
     });
     if let (None, Some(card)) = (reused, before.earlier.first()) {
         let split = input::card_name(card.card_id);
