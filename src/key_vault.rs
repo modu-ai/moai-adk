@@ -1823,12 +1823,11 @@ fn live_record_held(path: &Path) -> bool {
     }
 }
 
-/// The folder of `key`'s live records, only when the live root and that folder are both real
-/// folders: what a link points to is neither counted nor removed (REQ-9).
-fn live_key_dir(home: &Path, key: &str) -> Option<PathBuf> {
-    let root = live_dir(home);
+/// The folder of `key`'s live records under the live root `root`, only when the root and that
+/// folder are both real folders: what a link points to is neither counted nor removed (REQ-9).
+fn real_key_dir(root: &Path, key: &str) -> Option<PathBuf> {
     let dir = root.join(key);
-    [root.as_path(), dir.as_path()]
+    [root, dir.as_path()]
         .iter()
         .all(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
         .then_some(dir)
@@ -1839,7 +1838,7 @@ fn live_key_dir(home: &Path, key: &str) -> Option<PathBuf> {
 /// counts together. A key with no folder, an unreadable record or a record of a session
 /// started before this change reads zero (REQ-6).
 fn count_live(home: &Path, key: &str) -> u64 {
-    let Some(Ok(entries)) = live_key_dir(home, key).map(fs::read_dir) else {
+    let Some(Ok(entries)) = real_key_dir(&live_dir(home), key).map(fs::read_dir) else {
         return 0;
     };
     entries
@@ -1854,8 +1853,9 @@ fn count_live(home: &Path, key: &str) -> u64 {
 /// session and stays; a record that is not a regular file is neither counted nor removed; a
 /// record that cannot be judged is left untouched.
 fn sweep_live(home: &Path, keys: &[&str]) {
+    let root = live_dir(home);
     for key in keys {
-        let Some(Ok(entries)) = live_key_dir(home, key).map(fs::read_dir) else {
+        let Some(Ok(entries)) = real_key_dir(&root, key).map(fs::read_dir) else {
             continue;
         };
         for path in entries.flatten().map(|e| e.path()) {
@@ -1965,8 +1965,9 @@ fn record_live_with<T>(
     })?;
     check_state_folder(home, true)?;
     // The live root first: a key folder looked up through a linked root reads as a real one.
-    ensure_live_dir(home, &live_dir(home))?;
-    let dir = live_dir(home).join(name);
+    let root = live_dir(home);
+    ensure_live_dir(home, &root)?;
+    let dir = root.join(name);
     ensure_live_dir(home, &dir)?;
     let path = live_record_path(home, name, &new_record_name());
     let pending = path.with_extension("pending");
