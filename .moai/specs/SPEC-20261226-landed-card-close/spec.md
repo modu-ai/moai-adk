@@ -4,6 +4,7 @@ title: "랜딩한 review 카드의 분리와 보류된 기준의 사용자 결�
 status: draft
 revision: 2
 created: 2026-12-26
+branch: spec/card-close-gaps-20270102
 ---
 
 # 랜딩한 review 카드의 분리와 보류된 기준의 사용자 결정 철회
