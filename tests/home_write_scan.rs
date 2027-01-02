@@ -5780,7 +5780,6 @@ const CALL_ROWS: &[Row] = &[
     ("src/card/run_record.rs", "dir", 1, Class::Resolver, "returns the folder of the run records; the writer and the reader both warn or name it and go on, and no result depends on it"),
     ("src/card/run_record.rs", "read_all", 1, Class::Read, "reads the record folder; writes nothing"),
     ("src/card/run_record.rs", "write", 1, Class::BestEffort, "the run record never fails its command: the body calls the write check and a refusal only warns and stops the writing"),
-    ("src/check_contract.rs", "of", 1, Class::Read, "names the record folder and writes nothing; `write` runs the write check before it writes"),
     ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
     ("src/participation.rs", "read_with_bytes", 1, Class::Read, "reads the participation record; writes nothing"),
     ("src/participation.rs", "record_shown", 1, Class::BestEffort, "remembers a shown failure; checks HOME and its caller ignores a refusal"),
