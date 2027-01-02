@@ -147,3 +147,59 @@ none: 고르는 결과와 명령 모양이 같아요. 사용자가 보는 차이
 | D-2 | 표준 라이브러리로 만들어요 | 새 의존성은 `Cargo.toml` 변경이라 카드 범위 밖이에요 | 모듈을 지워요 |
 | D-3 | 저장소 전체 비교는 한 번의 증거로 하고, 남는 테스트는 합성 입력만 써요 | 저장소를 훑는 테스트는 느리고 검사 목록 등록이 필요해요 | 테스트를 더해요 |
 | D-4 | 성공 기준은 dev CPU 합 감소와 release CPU 합 비증가예요 | 테스트는 dev, 사용자는 release를 써요 | 리더나 사용자가 기준을 바꿔요 |
+
+## Result
+
+2027-01-02, 브랜치 `spec/selection-single-pass-20261222`, 시작점 `e243adcf4e`. 코드: `src/check_affected/needles.rs`(Aho–Corasick, std만), `src/check_affected.rs`의 선택 규칙 연결.
+
+### 수용 기준
+
+- AC-1: met — `needles_answer_the_same_as_str_contains` PASS (GitHub 카드 검사, head `95b9181c89`, Linux).
+- AC-2: met — `selection_scans_each_body_once` PASS (같은 실행). 본문 훑기 8 = 본문 8, 직접 검색 0, 표식 해석 8, 본문 넘김 11(손으로 센 값과 같아요).
+- AC-3: met — `selection_rules_search_bodies_only_through_the_needle_set` PASS (같은 실행).
+- AC-4: met — `a_needle_outside_the_set_is_answered_and_counted` PASS (같은 실행).
+- AC-5: met — 130구간 × bare·lane·card = 390답, 다른 답 0. 옛 바이너리를 두 번 돌려도 0. 답 묶음(파일별 sha256 목록)의 sha256은 전후 모두 `342ac5ad364b6ee2e70656d4a44888aab56ff543067a12d81648c8b91a5b12ac`. 구간: `past-failures.tsv` 25, `samples.tsv` 5, NeXT `5b80eed001`의 first-parent merge 100. 비교가 차이를 잡는지: 훑기 안에서 `src/` 검색어를 버린 바이너리는 앞 40구간 120답 중 78답이 달랐어요.
+- AC-6: met — 아래 사유별 등장 수.
+- AC-7: met — `check_affected::` 라이브러리 테스트 128개 PASS (GitHub 카드 검사, head `95b9181c89`). 로컬 `--lib check_affected`는 heavy slot 대기 중 취소해 not_run.
+- AC-8: met — `check_affected_selection_replay` 16개 PASS (샤드 8개 포함, 같은 실행).
+- AC-9: met — 아래 시간 표.
+- AC-10: met — `git diff e243adcf4e HEAD -- Cargo.toml Cargo.lock .config/nextest.toml tests/fixtures` 출력 0줄.
+
+### 사유별 등장 수 (AC-6, 새 바이너리의 card 답 130개)
+
+| 값 | 수 |
+| --- | --- |
+| `card_picks[].by` 앞말: `units` / `module` / `pins` / `area` | 300 / 350 / 199 / 170 |
+| `card_wide.reason`: `audit floor` / 없음 / `common settings` / `build settings` / `ledger storage` / `permission` | 70 / 55 / 2 / 1 / 1 / 1 |
+| `selection`: bare `full`, lane `lane`, card `card` | 130, 130, 130 |
+
+비교에 안 나온 `dependencies`, `area table`, `scan table`은 `tests/check_affected_*.rs`가 덮고, 같은 카드 검사에서 통과했어요.
+
+### 시간 (AC-9, REQ-7·REQ-8, D-4)
+
+`check affected --list --card`, `past-failures.tsv` 25구간, 구간마다 전후를 번갈아 3회, 중앙값의 합. 이 Mac, 1분 부하 28~151.
+
+| 빌드 | CPU 전 → 후 (초) | 실시간 전 → 후 (초) |
+| --- | --- | --- |
+| dev | 62.02 → 25.60 | 71.64 → 30.31 |
+| release | 30.75 → 13.84 | 46.28 → 21.75 |
+
+- 25구간 중 24구간은 CPU가 줄었어요. `30abb0f64bdc..8f7e8e277182` 한 구간은 dev 0.82→0.91, release 0.45→0.46으로 조금 늘었어요. D-4는 합으로 판정해서 통과예요.
+- 옛 바이너리: `e243adcf4e`에서 빌드(dev `382ad6a7…`, release `917669a4…`). 새 바이너리: `7e26f86497`의 선택 코드(dev `21743b3a…`, release `b56eb5e6…`). 그 뒤의 변경은 `mod tests` 안뿐이에요.
+
+### 뮤턴트
+
+| 뮤턴트 | 실패한 테스트 |
+| --- | --- |
+| 검색어를 훑기에 넣지 않아 직접 검색 | `selection_scans_each_body_once` |
+| card 선택이 본문을 한 번 더 훑음 | `selection_scans_each_body_once` |
+| 규칙에 `text.contains` 추가 | `selection_rules_search_bodies_only_through_the_needle_set` |
+| 직접 검색 되돌림 삭제 | `a_needle_outside_the_set_is_answered_and_counted` |
+| 표식의 줄 조건 삭제 | `marks_read_once_answer_as_the_line_rules` |
+| 접미사 연결 삭제 | `needles_answer_the_same_as_str_contains` |
+
+### 구현하며 정한 것
+
+- REQ-3의 "한 프로세스에서 본문마다 한 번"은 선택 호출 한 번 단위로 읽었어요(리더 결정). 배치가 head마다 부르는 선택은 호출마다 다시 훑어요.
+- 증명 (2)의 경계 사례(여러 선언, 주석·문자열 안의 표식, CRLF)는 `marks_read_once_answer_as_the_line_rules`가 옛 줄 조건과 대조해요.
+- not_run: Windows·macOS의 테스트 실행, `windows_clippy`.
