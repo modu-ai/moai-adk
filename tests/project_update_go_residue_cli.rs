@@ -2719,20 +2719,3 @@ fn the_apply_leaves_an_untracked_gitignore_where_it_is() {
         V3_GITIGNORE
     );
 }
-
-/// Card C-1215: a file the v3 update merged with the user's edits reads as the Go tool's own, so
-/// the residue step may move it; the update workflow says so and where to look for the edits.
-#[test]
-fn the_update_workflow_says_a_merged_file_may_move_and_where_to_look() {
-    let workflow = include_str!("../skills/moai/workflows/update.md");
-    let paragraph = workflow
-        .split("**Reading what a Go-generation update left.**")
-        .nth(1)
-        .and_then(|rest| rest.split("\n\n").next())
-        .expect("the paragraph on what a Go-generation update left");
-    assert!(
-        paragraph.contains("the v3 update merged the user's edits into"),
-        "{paragraph}"
-    );
-    assert!(paragraph.contains("backup"), "{paragraph}");
-}

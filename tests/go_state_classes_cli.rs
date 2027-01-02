@@ -1646,6 +1646,23 @@ fn the_project_workflow_names_what_the_restore_check_really_reads() {
     );
 }
 
+/// Card C-1215: a file the v3 update merged with the user's edits reads as the Go tool's own, so
+/// the residue step may move it; the update workflow says so and where to look for the edits.
+#[test]
+fn the_update_workflow_says_a_merged_file_may_move_and_where_to_look() {
+    let workflow = include_str!("../skills/moai/workflows/update.md");
+    let paragraph = workflow
+        .split("**Reading what a Go-generation update left.**")
+        .nth(1)
+        .and_then(|rest| rest.split("\n\n").next())
+        .expect("the paragraph on what a Go-generation update left");
+    assert!(
+        paragraph.contains("the v3 update merged the user's edits into"),
+        "{paragraph}"
+    );
+    assert!(paragraph.contains("backup"), "{paragraph}");
+}
+
 // ---- #2966 audit follow-ups N5 and F3 ----
 
 /// `go-state-apply` run with `umask` set in the child only (the test process keeps its own).

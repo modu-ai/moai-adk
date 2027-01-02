@@ -61,7 +61,7 @@ approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더
 - write: `src/ops/card.rs` (공유 파일, 도움말 줄만 `card line-lease`로)
 - write: `skills/moai/references/flows/ended-holders.md` (`card scope`로 범위를 넓힌 뒤)
 - write: `src/card/command.rs` (분리 카드의 출처 기록, 보안 리뷰 지적)
-- write: `tests/project_update_go_residue_cli.rs`, `tests/leader_route.rs` (문서 문장 고정 테스트)
+- write: `tests/go_state_classes_cli.rs`, `tests/leader_route.rs` (문서 문장 고정 테스트)
 - write: `skills/moai/workflows/update.md`, `skills/moai/workflows/leader.md` (C-1215 기준 7과 3단계 지정 문장)
 - write: `docs-site/src/content/docs/{,ko/,ja/,zh/}{workflow/cards.md,setup/worktrees.md,workflow/review-and-merge.md}` (C-1215 기준 4·6·8)
 
@@ -110,7 +110,7 @@ approval: {by: user, at: 2027-01-02, basis: "2027-01-02 사용자 승인, 리더
 
 ### 확인
 
-로컬, head `e93360615d`: `cargo test --locked --offline --test card -- card_split_cli:: card_finish_withdraw:: card_finish_release_hold:: card_land_open_criteria::` 51 passed, 0 failed. `leader_route`의 `ended_holders_reference` 6개와 `project_update_go_residue_cli`의 새 테스트 1개 통과. 넓은 검사는 GitHub 카드 검사로 해요.
+로컬, head `e93360615d`: `cargo test --locked --offline --test card -- card_split_cli:: card_finish_withdraw:: card_finish_release_hold:: card_land_open_criteria::` 51 passed, 0 failed. `leader_route`의 `ended_holders_reference` 6개와 `go_state_classes_cli`(새 테스트 포함 72개)와 `repo_scans_table` 39개 통과. 넓은 검사는 GitHub 카드 검사로 해요.
 
 - AC-1: met — `card_split_cli::`의 예약이 `released`인 카드 분리(`met` 있음·없음)
 - AC-2: met — `card_split_cli::`의 거절 테스트(새 카드 없음, 기준·상태 그대로)
